@@ -1,0 +1,1619 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+import NotchUsageCore
+
+private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        NotchFirstMousePolicy.acceptsFirstClick(panelIsKey: window?.isKeyWindow ?? false)
+    }
+}
+
+@main
+struct NotchUsageApp {
+    static func main() {
+        let app = NSApplication.shared
+        if CommandLine.arguments.contains("--collection-qa") {
+            app.setActivationPolicy(.regular)
+            let runner = CollectionQualityAssuranceRunner()
+            Task { @MainActor in
+                _ = await runner.run()
+                app.terminate(nil)
+            }
+            app.run()
+            return
+        }
+        if CommandLine.arguments.contains("--picgo-core-worker-check") {
+            app.setActivationPolicy(.prohibited)
+            Task.detached {
+                let worker = PicGoCoreWorker()
+                do {
+                    try await worker.ensureReady()
+                    await worker.shutdown()
+                    print("picgo-core-worker=ready")
+                    exit(EXIT_SUCCESS)
+                } catch {
+                    await worker.shutdown()
+                    print("picgo-core-worker=failed:\(String(describing: error))")
+                    exit(EXIT_FAILURE)
+                }
+            }
+            app.run()
+            return
+        }
+        if let probeIndex = CommandLine.arguments.firstIndex(of: "--canvas-capture-check"),
+           CommandLine.arguments.indices.contains(probeIndex + 1),
+           let url = URL(string: CommandLine.arguments[probeIndex + 1]) {
+            app.setActivationPolicy(.regular)
+            Task { @MainActor in
+                defer { app.terminate(nil) }
+                do {
+                    let article = try await WebCaptureSession().capture(url: url)
+                    let imageCount = article.nodes.reduce(into: 0) { count, node in
+                        if case .image = node { count += 1 }
+                    }
+                    let videoCount = article.nodes.reduce(into: 0) { count, node in
+                        if case .video = node { count += 1 }
+                    }
+                    let assets = article.nodes.compactMap { node -> CanvasCaptureAsset? in
+                        guard case let .canvasPage(asset) = node else { return nil }
+                        return asset
+                    }
+                    let fileSizes = assets.compactMap { asset -> Int? in
+                        (try? asset.fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+                    }
+                    print(
+                        "web-capture title=\(article.metadata.title) nodes=\(article.nodes.count) images=\(imageCount) videos=\(videoCount) canvasPages=\(assets.count) canvasSizes=\(fileSizes)"
+                    )
+                    CanvasCaptureAsset.removeBatch(containing: assets)
+                } catch {
+                    print("canvas-capture failed=\(String(describing: error))")
+                }
+            }
+            app.run()
+            return
+        }
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.regular)
+        app.run()
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let usageStore = UsageStore(fetcher: CodexUsageClient())
+    private let workBuddyConnectionChecker = WorkBuddyConnectionChecker()
+    private let usageCardModel = UsageCardModel()
+    private let workBuddyCardModel = WorkBuddyCardModel()
+    private let codexDispatchModel = CodexDispatchModel()
+    private let transcriptModel = ConversationTranscriptModel()
+    private let chatModelDispatchModel = ChatModelDispatchModel()
+    private let museChatModel = MuseChatModel()
+    private let collectionStatusModel = CollectionStatusModel()
+    private let notionConnectionCardModel = NotionConnectionCardModel()
+    private var cardHostingView: FirstMouseHostingView<UsageCardView>?
+    private var collectionSubmissionQueue = CollectionSubmissionQueue()
+    private var collectionSubmissionTask: Task<Void, Never>?
+    private var collectionQueueFailureCount = 0
+    private var backgroundCollectionStatus: CollectionDropState = .idle
+    private var backgroundCollectionQueueProgress: CollectionQueueProgress?
+    private var activeTaskStatus: CollectionDropState?
+    private var activeCollectionDomain = ""
+    private var activeCollectionArticleTitle = ""
+    private var activeCollectionLogTask: NexusCollectionLogTask?
+    private var clipboardStatusDismissTask: Task<Void, Never>?
+    private var taskRecognitionTask: Task<Void, Never>?
+    private var taskRecognitionID = UUID()
+    private let codexDispatcher = CodexTaskDispatcher()
+    private let chatModelClient = ChatModelClient()
+    private var chatModelConfiguration: ChatModelConfiguration?
+    private var chatReplyTask: Task<Void, Never>?
+    private var chatReplyID: UUID?
+    private let imageTextRecognizer = ImageTextRecognizer()
+    private let didaOpenAPITokenStore = UserDefaultsDidaMCPTokenStore()
+    private let collectionDestinationStore = FileCollectionDestinationStore()
+    private let collectionConfigurationStore = FileCollectionConfigurationStore()
+    private let notionCollectionConfigurationStore = FileNotionCollectionConfigurationStore()
+    private let notionMeetingNotesConfigurationStore = FileNotionMeetingNotesConfigurationStore()
+    private let picGoRuntimeConfigurationStore = PicGoRuntimeConfigurationStore()
+    private let picGoCoreWorker = PicGoCoreWorker()
+    private let notionMeetingNotesGlobalHotKey = NotionMeetingNotesGlobalHotKey()
+    private let notionNoteGlobalHotKey = NotionMeetingNotesGlobalHotKey(identifier: 2)
+    private let webCaptureSession = WebCaptureSession()
+    private let errorLog = NexusErrorLog()
+    private let workspacePreferencesStore: UserDefaultsPopupWorkspacePreferencesStore
+    private var workspacePreferences: PopupWorkspacePreferences
+    private var isCreatingNotionNote = false
+    private let notionPageCreationMetadataCache = NotionPageCreationMetadataCache()
+    private let tickTickCardModel = TickTickCardModel()
+    private lazy var tickTickStore = TickTickStore(
+        fetcher: DidaOpenAPITaskGateway(tokenStore: didaOpenAPITokenStore, includeAllTasksInSnapshot: true),
+        tokenStore: didaOpenAPITokenStore
+    )
+    private lazy var collectionSubmissionService = CollectionSubmissionService(
+        configurationStore: collectionConfigurationStore
+    )
+    private lazy var notionMeetingNotesLauncher = NotionMeetingNotesLauncher(
+        store: notionMeetingNotesConfigurationStore,
+        pageCreator: NotionMeetingNotesPageCreator(metadataCache: notionPageCreationMetadataCache),
+        opener: { Self.openNotionMeetingNotesURL($0) }
+    )
+    private lazy var notionNoteLauncher = NotionNoteLauncher(
+        store: notionMeetingNotesConfigurationStore,
+        pageCreator: NotionNotePageCreator(metadataCache: notionPageCreationMetadataCache),
+        opener: { Self.openNotionMeetingNotesURL($0) }
+    )
+    private lazy var overlay = NotchOverlayController(
+        onExpanded: { [weak self] in
+            self?.refresh(force: false)
+        },
+        onDropSourceText: { [weak self] sourceText in
+            self?.cancelTaskRecognition()
+            self?.setTaskStatus(.idle)
+            self?.submitCollection(sourceText)
+        },
+        onDropTaskContent: { [weak self] content in
+            self?.processIncomingContent(content)
+        },
+        isCollectionEnabled: { [weak self] in
+            self?.workspacePreferences.webCollectionEnabled ?? false
+        },
+        isCollectionConfigured: { [weak self] in
+            self?.hasCollectionConfiguration ?? false
+        },
+        isTaskInputAvailable: { [weak self] in
+            self?.isTaskInputAvailable ?? false
+        },
+        onCollectionStatusChanged: { [weak self] state in
+            self?.setCollectionStatus(state)
+        },
+        onTaskStatusChanged: { [weak self] state in
+            self?.setTaskStatus(state)
+        }
+    )
+    private var statusItem: NSStatusItem?
+    private weak var notionMeetingNotesMenuItem: NSMenuItem?
+    private weak var notionNoteMenuItem: NSMenuItem?
+    private var refreshTimer: Timer?
+    private var workBuddyConnectionCheckID = 0
+    private var tickTickSettingsWindow: TickTickSettingsWindowController?
+    private var popupWorkspaceSettingsWindow: PopupWorkspaceSettingsWindowController?
+    private var codexDirectoryPanel: NSOpenPanel?
+    private var isChoosingCodexDirectory = false
+
+    override init() {
+        let store = UserDefaultsPopupWorkspacePreferencesStore()
+        workspacePreferencesStore = store
+        workspacePreferences = (try? store.load()) ?? .default
+        super.init()
+        codexDispatchModel.directory = workspacePreferences.codexDefaultDirectoryURL
+        refreshNotionConnectionStatus()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        terminateOtherInstances()
+        configureApplicationMenu()
+        let layout = currentCardLayout
+        overlay.onTranscriptPlacementChanged = { [weak self] side, topInset in
+            guard let model = self?.transcriptModel else { return }
+            if model.side != side { model.side = side }
+            if model.topInset != topInset { model.topInset = topInset }
+        }
+        overlay.onFloatingBallPositionChanged = { [weak self] position, displayID in
+            self?.saveFloatingBallPosition(position, displayID: displayID)
+        }
+        overlay.onOpenConfiguration = { [weak self] in
+            self?.openPopupWorkspaceSettings()
+        }
+        refreshOverlayLayout()
+        rebuildCardContent(cardHeight: layout.cardHeight)
+        configureStatusItem()
+        if workspacePreferences.museComposerEnabled {
+            museChatModel.connectOnFirstUse()
+        }
+        _ = registerNotionMeetingNotesHotKey(workspacePreferences.notionMeetingNotesShortcut)
+        _ = registerNotionNoteHotKey(workspacePreferences.notionNoteShortcut)
+        if LaunchPresentationPolicy.shouldOpenSettings(
+            isReopen: false,
+            hasVisibleEntry: statusItem?.isVisible == true
+        ) {
+            openPopupWorkspaceSettings()
+        }
+        refresh(force: false)
+        prewarmNotionPageCreationMetadata()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            _ = self?.preparedCodexDirectoryPanel()
+        }
+        refreshTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refresh(force: false) }
+        }
+    }
+
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        refreshOverlayLayout()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        refreshTimer?.invalidate()
+        stopChatModelReply()
+        museChatModel.shutdown()
+        cancelTaskRecognition()
+        notionMeetingNotesGlobalHotKey.stop()
+        notionNoteGlobalHotKey.stop()
+        overlay.stop()
+        let worker = picGoCoreWorker
+        let didStopWorker = DispatchSemaphore(value: 0)
+        Task.detached {
+            await worker.shutdown()
+            didStopWorker.signal()
+        }
+        _ = didStopWorker.wait(timeout: .now() + 0.5)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if LaunchPresentationPolicy.shouldOpenSettings(
+            isReopen: true,
+            hasVisibleEntry: statusItem?.isVisible == true
+        ) {
+            openPopupWorkspaceSettings()
+        }
+        return false
+    }
+
+    private func configureApplicationMenu() {
+        let mainMenu = NSMenu()
+        let application = NSMenuItem()
+        let menu = NSMenu(title: "Nexus")
+        let settings = menu.addItem(
+            withTitle: "配置弹出工作台…",
+            action: #selector(openPopupWorkspaceSettingsFromMenu),
+            keyEquivalent: ","
+        )
+        settings.target = self
+        menu.addItem(.separator())
+        let quitItem = menu.addItem(withTitle: "退出 Nexus", action: #selector(quit), keyEquivalent: "q")
+        quitItem.target = self
+        application.submenu = menu
+        mainMenu.addItem(application)
+        NSApp.mainMenu = mainMenu
+    }
+
+    private func configureStatusItem() {
+        guard workspacePreferences.menuBarIconEnabled else {
+            if let statusItem {
+                NSStatusBar.system.removeStatusItem(statusItem)
+                self.statusItem = nil
+            }
+            notionMeetingNotesMenuItem = nil
+            notionNoteMenuItem = nil
+            return
+        }
+        guard statusItem == nil else {
+            updateNotionMeetingNotesMenuShortcut()
+            updateNotionNoteMenuShortcut()
+            return
+        }
+
+        let item = StatusItemFactory.make(autosaveName: "com.lucasfong.codex-notch.status-item")
+
+        let menu = NSMenu()
+        menu.addItem(withTitle: "立即刷新", action: #selector(refreshNow), keyEquivalent: "r")
+
+        let openMeetingNotes = menu.addItem(
+            withTitle: "新建 Notion 会议记录",
+            action: #selector(createNotionMeetingRecord),
+            keyEquivalent: ""
+        )
+        openMeetingNotes.target = self
+        notionMeetingNotesMenuItem = openMeetingNotes
+        updateNotionMeetingNotesMenuShortcut()
+
+        let openNote = menu.addItem(
+            withTitle: "新建 Notion 笔记",
+            action: #selector(createNotionNote),
+            keyEquivalent: ""
+        )
+        openNote.target = self
+        notionNoteMenuItem = openNote
+        updateNotionNoteMenuShortcut()
+
+        let openCodex = menu.addItem(withTitle: "打开 Codex", action: #selector(openCodex), keyEquivalent: "")
+        openCodex.isEnabled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex") != nil
+
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "配置弹出工作台…", action: #selector(openPopupWorkspaceSettingsFromMenu), keyEquivalent: ",")
+
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "退出 Nexus", action: #selector(quit), keyEquivalent: "q")
+        item.menu = menu
+        statusItem = item
+    }
+
+    private func updateNotionMeetingNotesMenuShortcut() {
+        guard let menuItem = notionMeetingNotesMenuItem else { return }
+        applyMenuShortcut(workspacePreferences.notionMeetingNotesShortcut, to: menuItem)
+    }
+
+    private func updateNotionNoteMenuShortcut() {
+        guard let menuItem = notionNoteMenuItem else { return }
+        applyMenuShortcut(workspacePreferences.notionNoteShortcut, to: menuItem)
+    }
+
+    private func applyMenuShortcut(_ shortcut: NotionMeetingNotesShortcut, to menuItem: NSMenuItem) {
+        guard let keyEquivalent = shortcut.menuKeyEquivalent else {
+            menuItem.keyEquivalent = ""
+            return
+        }
+
+        menuItem.keyEquivalent = keyEquivalent
+        var modifierMask: NSEvent.ModifierFlags = []
+        if shortcut.includesControl { modifierMask.insert(.control) }
+        if shortcut.includesOption { modifierMask.insert(.option) }
+        if shortcut.includesShift { modifierMask.insert(.shift) }
+        if shortcut.includesCommand { modifierMask.insert(.command) }
+        menuItem.keyEquivalentModifierMask = modifierMask
+    }
+
+    @objc private func refreshNow() {
+        refresh(force: true)
+    }
+
+    @objc private func openCodex() {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    @objc private func createNotionMeetingRecord() {
+        // Menu-bar and global-shortcut paths do not flow through UsageCardView's action
+        // callback. Hide the nonactivating panel before launching Notion in every path.
+        overlay.dismissCardAfterAction()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let result = await notionMeetingNotesLauncher.createAndOpenMeeting()
+            if result.requiresConfiguration {
+                openPopupWorkspaceSettings(section: .notion)
+            }
+        }
+    }
+
+    @objc private func createNotionNote() {
+        guard !isCreatingNotionNote else { return }
+        // Keep the Nexus panel from remaining above the Notion window while the page opens.
+        overlay.dismissCardAfterAction()
+        isCreatingNotionNote = true
+        notionConnectionCardModel.noteActionStatus = "正在新建 Notion 笔记…"
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { isCreatingNotionNote = false }
+            let result = await notionNoteLauncher.createAndOpenNote()
+            switch result {
+            case .opened:
+                notionConnectionCardModel.noteActionStatus = "已新建 Notion 笔记"
+            case .notConfigured, .invalidConfiguration, .creationFailed:
+                notionConnectionCardModel.noteActionStatus = "请先配置 Notion 笔记数据库"
+                openPopupWorkspaceSettings(section: .notion)
+            case .openFailed:
+                notionConnectionCardModel.noteActionStatus = "笔记已创建，但无法自动打开"
+            }
+        }
+    }
+
+    private static func openNotionMeetingNotesURL(_ url: URL) -> Bool {
+        if let notionApplication = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "notion.id") {
+            let configuration = NSWorkspace.OpenConfiguration()
+            NSWorkspace.shared.open(
+                [url],
+                withApplicationAt: notionApplication,
+                configuration: configuration
+            )
+            return true
+        }
+        return NSWorkspace.shared.open(url)
+    }
+
+    @objc private func openPopupWorkspaceSettingsFromMenu() {
+        openPopupWorkspaceSettings()
+    }
+
+    private func openPopupWorkspaceSettings(section: PopupWorkspaceSettingsSection? = nil) {
+        if let popupWorkspaceSettingsWindow {
+            popupWorkspaceSettingsWindow.update(
+                preferences: workspacePreferences,
+                codexConnectionState: codexConnectionState,
+                workBuddyConnectionState: workBuddyConnectionState,
+                tickTickConnectionState: tickTickConnectionState
+            )
+            popupWorkspaceSettingsWindow.show(section: section)
+            NSApp.activate(ignoringOtherApps: true)
+            refreshWorkBuddyConnection()
+            return
+        }
+
+        let controller = PopupWorkspaceSettingsWindowController(
+            initialPreferences: workspacePreferences,
+            museChatModel: museChatModel,
+            codexConnectionState: codexConnectionState,
+            workBuddyConnectionState: workBuddyConnectionState,
+            tickTickConnectionState: tickTickConnectionState,
+            onPreferencesChanged: { [weak self] preferences in
+                self?.updateWorkspacePreferences(preferences)
+            },
+            onSelectCodexDefaultDirectory: { [weak self] in
+                self?.selectCodexDirectory(isDefault: true)
+            },
+            onTestCodexConnection: { [weak self] in
+                self?.refreshCodex(force: true)
+            },
+            onTestWorkBuddyConnection: { [weak self] in
+                self?.refreshWorkBuddyConnection(force: true)
+            },
+            onChatModelConfigurationChanged: { [weak self] in
+                self?.refreshChatModelConfiguration()
+            },
+            onConfigureTickTick: { [weak self] in
+                self?.openTickTickSettings()
+            },
+            onMeetingNotesShortcutChanged: { [weak self] shortcut in
+                self?.updateNotionMeetingNotesShortcut(shortcut) ?? false
+            },
+            onNoteShortcutChanged: { [weak self] shortcut in
+                self?.updateNotionNoteShortcut(shortcut) ?? false
+            },
+            onMeetingNotesConfigurationChanged: { [weak self] in
+                self?.refreshNotionConnectionStatus()
+                self?.prewarmNotionPageCreationMetadata()
+            },
+            onNotionCollectionConfigurationChanged: { [weak self] in
+                self?.refreshNotionConnectionStatus()
+            },
+            collectionDestinationStore: collectionDestinationStore,
+            collectionConfigurationStore: collectionConfigurationStore,
+            notionCollectionConfigurationStore: notionCollectionConfigurationStore,
+            notionMeetingNotesConfigurationStore: notionMeetingNotesConfigurationStore,
+            onDisconnect: { [weak self] in
+                self?.disconnectTickTick()
+            },
+            onDownloadErrorLog: { [weak self] in
+                self?.downloadErrorLog()
+            },
+            onQuit: { [weak self] in
+                self?.quit()
+            }
+        )
+        popupWorkspaceSettingsWindow = controller
+        controller.show(section: section)
+        NSApp.activate(ignoringOtherApps: true)
+        refreshWorkBuddyConnection()
+    }
+
+    private func registerNotionMeetingNotesHotKey(_ shortcut: NotionMeetingNotesShortcut) -> Bool {
+        notionMeetingNotesGlobalHotKey.start(shortcut: shortcut) { [weak self] in
+            Task { @MainActor in self?.createNotionMeetingRecord() }
+        }
+    }
+
+    private func registerNotionNoteHotKey(_ shortcut: NotionMeetingNotesShortcut) -> Bool {
+        notionNoteGlobalHotKey.start(shortcut: shortcut) { [weak self] in
+            Task { @MainActor in self?.createNotionNote() }
+        }
+    }
+
+    private func prewarmNotionPageCreationMetadata() {
+        let store = notionMeetingNotesConfigurationStore
+        let cache = notionPageCreationMetadataCache
+        Task.detached(priority: .utility) {
+            guard let configuration = try? store.load(), configuration.isReady else { return }
+            await cache.prewarm(configuration: configuration)
+        }
+    }
+
+    private func refreshNotionConnectionStatus() {
+        let collectionConfiguration = try? notionCollectionConfigurationStore.load()
+        let meetingNotesConfiguration = (try? notionMeetingNotesConfigurationStore.load()) ?? .init()
+        notionConnectionCardModel.status = NotionConnectionStatus(
+            collectionConfiguration: collectionConfiguration ?? nil,
+            meetingNotesConfiguration: meetingNotesConfiguration
+        )
+    }
+
+    private func updateNotionMeetingNotesShortcut(_ shortcut: NotionMeetingNotesShortcut) -> Bool {
+        let previous = workspacePreferences.notionMeetingNotesShortcut
+        guard registerNotionMeetingNotesHotKey(shortcut) else {
+            _ = registerNotionMeetingNotesHotKey(previous)
+            return false
+        }
+        var updatedPreferences = workspacePreferences
+        updatedPreferences.notionMeetingNotesShortcut = shortcut
+        updateWorkspacePreferences(updatedPreferences)
+        return true
+    }
+
+    private func updateNotionNoteShortcut(_ shortcut: NotionMeetingNotesShortcut) -> Bool {
+        let previous = workspacePreferences.notionNoteShortcut
+        guard registerNotionNoteHotKey(shortcut) else {
+            _ = registerNotionNoteHotKey(previous)
+            return false
+        }
+        var updatedPreferences = workspacePreferences
+        updatedPreferences.notionNoteShortcut = shortcut
+        updateWorkspacePreferences(updatedPreferences)
+        return true
+    }
+
+    private func openTickTickSettings() {
+        let snapshot = tickTickCardModel.state.snapshot
+        let controller = TickTickSettingsWindowController(
+            projects: snapshot?.projects ?? [],
+            selectedProjectID: snapshot?.defaultProjectID,
+            appearance: workspacePreferences.appearance,
+            onTestConnection: { [weak self] token in
+                guard let self else { return .failed("应用已退出") }
+                return await self.testTickTickConnection(token: token)
+            }
+        ) { [weak self] token, projectID in
+            self?.saveTickTickSettings(token: token, projectID: projectID)
+        }
+        tickTickSettingsWindow = controller
+        controller.showWindow(self)
+        controller.window?.makeKeyAndOrderFront(self)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func disconnectTickTick() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            setTickTickCardState(await tickTickStore.disconnect())
+        }
+    }
+
+    private var activeCollectionDestination: CollectionDestination {
+        guard workspacePreferences.webCollectionEnabled else { return .disabled }
+        return (try? collectionDestinationStore.load()) ?? .disabled
+    }
+
+    private var hasCollectionConfiguration: Bool {
+        switch activeCollectionDestination {
+        case .disabled:
+            false
+        case .cubox:
+            (try? collectionConfigurationStore.load()) != nil
+        case .notion:
+            (try? notionCollectionConfigurationStore.load())??.isReady ?? false
+        }
+    }
+
+    private func submitCollection(_ sourceText: String) {
+        guard workspacePreferences.webCollectionEnabled,
+              URL(string: sourceText)?.host != nil else { return }
+        collectionSubmissionQueue.enqueue(sourceText)
+        startNextCollectionSubmissionIfNeeded()
+        refreshCollectionQueueStatus()
+    }
+
+    private func collectClipboardLink() {
+        guard let content = IncomingContentReader.read(from: NSPasteboard.general) else {
+            showClipboardCollectionStatus(.clipboardEmpty)
+            return
+        }
+
+        switch content {
+        case let .httpsURL(url):
+            let validator = CollectionDropMachine(
+                isCollectionEnabled: { [weak self] in self?.workspacePreferences.webCollectionEnabled ?? false },
+                isConfigured: { [weak self] in self?.hasCollectionConfiguration ?? false }
+            )
+            guard validator.dropped(url: url.absoluteString) else {
+                switch validator.state {
+                case .invalidLink:
+                    showClipboardCollectionStatus(.clipboardInvalidLink)
+                case .idle, .notConfigured:
+                    showClipboardCollectionStatus(.clipboardNotConfigured)
+                default:
+                    showClipboardCollectionStatus(.clipboardInvalidLink)
+                }
+                return
+            }
+            processIncomingContent(content)
+
+        case .invalidURL:
+            processIncomingContent(content)
+
+        case .text, .images, .invalidImage:
+            processIncomingContent(content)
+        }
+    }
+
+    private var isTaskInputAvailable: Bool {
+        chatModelConfiguration != nil && tickTickCardModel.state.canWriteTasks
+    }
+
+    private func processIncomingContent(_ content: IncomingContent) {
+        switch content {
+        case let .httpsURL(url):
+            cancelTaskRecognition()
+            setTaskStatus(.idle)
+            submitCollection(url.absoluteString)
+        case .invalidURL:
+            cancelTaskRecognition()
+            setTaskStatus(.idle)
+            showClipboardCollectionStatus(.clipboardInvalidLink)
+        case let .text(text):
+            beginTaskRecognition(text: text)
+        case let .images(images):
+            beginTaskRecognition(images: images)
+        case .invalidImage:
+            cancelTaskRecognition()
+            setTaskStatus(.idle)
+            overlay.setTaskStatus(.unreadableImage)
+        }
+    }
+
+    private func beginTaskRecognition(text: String) {
+        cancelTaskRecognition()
+        guard isTaskInputAvailable else {
+            overlay.setTaskStatus(.taskInputUnavailable)
+            return
+        }
+        let recognitionID = UUID()
+        taskRecognitionID = recognitionID
+        overlay.setTaskStatus(.recognizingTask)
+        taskRecognitionTask = Task { @MainActor [weak self] in
+            await self?.runTaskExtraction(text: text, recognitionID: recognitionID)
+        }
+    }
+
+    private func beginTaskRecognition(images: [Data]) {
+        cancelTaskRecognition()
+        guard isTaskInputAvailable else {
+            overlay.setTaskStatus(.taskInputUnavailable)
+            return
+        }
+        let recognitionID = UUID()
+        taskRecognitionID = recognitionID
+        overlay.setTaskStatus(.recognizingTask)
+        let recognizer = imageTextRecognizer
+        taskRecognitionTask = Task { @MainActor [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                var recognizedTexts: [String] = []
+                var readableImageCount = 0
+                var failedToReadImage = false
+                for image in images {
+                    let text: String
+                    do {
+                        text = try recognizer.recognizeText(in: image)
+                    } catch {
+                        failedToReadImage = true
+                        break
+                    }
+                    readableImageCount += 1
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { recognizedTexts.append(trimmed) }
+                }
+                return (recognizedTexts.joined(separator: "\n\n"), readableImageCount, failedToReadImage)
+            }.value
+            guard let self, self.taskRecognitionID == recognitionID else { return }
+            guard !result.2 else {
+                self.finishTaskRecognition(.unreadableImage, recognitionID: recognitionID)
+                return
+            }
+            guard result.1 > 0 else {
+                self.finishTaskRecognition(.unreadableImage, recognitionID: recognitionID)
+                return
+            }
+            guard !result.0.isEmpty else {
+                self.finishTaskRecognition(.imageTextNotFound, recognitionID: recognitionID)
+                return
+            }
+            await self.runTaskExtraction(text: result.0, recognitionID: recognitionID)
+        }
+    }
+
+    private func runTaskExtraction(text: String, recognitionID: UUID) async {
+        guard taskRecognitionID == recognitionID, !Task.isCancelled else { return }
+        guard let configuration = chatModelConfiguration else {
+            finishTaskRecognition(.taskInputUnavailable, recognitionID: recognitionID)
+            return
+        }
+        do {
+            let response = try await chatModelClient.complete(
+                configuration: configuration,
+                messages: [.init(role: .user, content: TaskContentRecognition.prompt(for: text))]
+            )
+            guard taskRecognitionID == recognitionID, !Task.isCancelled else { return }
+            switch TaskContentRecognition.result(from: response) {
+            case let .task(title, description, scheduledDate):
+                await addRecognizedTickTickTask(
+                    title, description: description, scheduledDate: scheduledDate, recognitionID: recognitionID
+                )
+            case .noActionableTask:
+                finishTaskRecognition(.noActionableTask, recognitionID: recognitionID)
+            case .invalidResponse:
+                finishTaskRecognition(.taskFailed, recognitionID: recognitionID)
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            finishTaskRecognition(.taskFailed, recognitionID: recognitionID)
+        }
+    }
+
+    private func addRecognizedTickTickTask(
+        _ title: String,
+        description: String?,
+        scheduledDate: Date?,
+        recognitionID: UUID
+    ) async {
+        guard taskRecognitionID == recognitionID, !Task.isCancelled else { return }
+        let state = await tickTickStore.add(
+            title: title,
+            description: description,
+            scheduledDate: scheduledDate,
+            now: .now
+        )
+        guard taskRecognitionID == recognitionID, !Task.isCancelled else { return }
+        setTickTickCardState(state)
+        if case .loaded = state {
+            finishTaskRecognition(.taskAdded(title: title), recognitionID: recognitionID)
+        } else {
+            finishTaskRecognition(.taskFailed, recognitionID: recognitionID)
+        }
+    }
+
+    private func cancelTaskRecognition() {
+        taskRecognitionID = UUID()
+        taskRecognitionTask?.cancel()
+        taskRecognitionTask = nil
+    }
+
+    private func finishTaskRecognition(_ state: CollectionDropState, recognitionID: UUID) {
+        guard taskRecognitionID == recognitionID else { return }
+        taskRecognitionID = UUID()
+        taskRecognitionTask = nil
+        overlay.setTaskStatus(state)
+    }
+
+    private func showClipboardCollectionStatus(_ state: CollectionDropState) {
+        clipboardStatusDismissTask?.cancel()
+        clipboardStatusDismissTask = nil
+        setCollectionStatus(state)
+        guard collectionSubmissionQueue.progress == nil else { return }
+
+        clipboardStatusDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            guard !Task.isCancelled, let self else { return }
+            defer { self.clipboardStatusDismissTask = nil }
+            guard self.collectionSubmissionQueue.progress == nil,
+                  self.backgroundCollectionStatus == state else { return }
+            self.setCollectionStatus(.idle)
+        }
+    }
+
+    private func startNextCollectionSubmissionIfNeeded() {
+        guard collectionSubmissionTask == nil,
+              let sourceText = collectionSubmissionQueue.startNext() else {
+            return
+        }
+        activeCollectionDomain = URL(string: sourceText)?.host ?? "网页"
+        activeCollectionArticleTitle = ""
+        let queueProgress = collectionSubmissionQueue.progress
+        let logTask = URL(string: sourceText).map {
+            errorLog.beginCollectionTask(
+                sourceURL: $0,
+                queuePosition: queueProgress?.current,
+                queueTotal: queueProgress?.total
+            )
+        }
+        activeCollectionLogTask = logTask
+        refreshCollectionQueueStatus()
+        collectionSubmissionTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let result = await self.performCollectionSubmission(sourceText, task: logTask) { [weak self] title in
+                guard let self else { return }
+                self.activeCollectionArticleTitle = title
+                self.refreshCollectionQueueStatus()
+            }
+            guard !Task.isCancelled else { return }
+            self.finishQueuedCollectionSubmission(result)
+        }
+    }
+
+    private func finishQueuedCollectionSubmission(_ result: CollectionSubmissionResult) {
+        collectionSubmissionTask = nil
+        if let activeCollectionLogTask {
+            errorLog.finish(activeCollectionLogTask, outcome: .init(result))
+        }
+        activeCollectionLogTask = nil
+        if !isSuccessfulCollectionSubmission(result) {
+            collectionQueueFailureCount += 1
+        }
+        let didDrainQueue = collectionSubmissionQueue.finishCurrent()
+        guard !didDrainQueue else {
+            activeCollectionDomain = ""
+            activeCollectionArticleTitle = ""
+            let terminalResult: CollectionSubmissionResult = collectionQueueFailureCount == 0 ? result : .failed
+            collectionQueueFailureCount = 0
+            overlay.finishCollectionSubmission(terminalResult)
+            return
+        }
+        startNextCollectionSubmissionIfNeeded()
+    }
+
+    private func refreshCollectionQueueStatus() {
+        guard let progress = collectionSubmissionQueue.progress else { return }
+        let detail = activeCollectionArticleTitle.isEmpty ? activeCollectionDomain : activeCollectionArticleTitle
+        setCollectionStatus(.submitting(domain: detail), queueProgress: progress)
+    }
+
+    private func isSuccessfulCollectionSubmission(_ result: CollectionSubmissionResult) -> Bool {
+        switch result {
+        case .submitted, .savedToNotion, .savedLinkOnly:
+            true
+        case .notConfigured, .invalidLink, .inProgress, .unconfirmed, .failed:
+            false
+        }
+    }
+
+    private func performCollectionSubmission(
+        _ sourceText: String,
+        task: NexusCollectionLogTask?,
+        onArticleCaptured: @escaping @MainActor (String) -> Void = { _ in }
+    ) async -> CollectionSubmissionResult {
+        switch activeCollectionDestination {
+        case .disabled:
+            return .notConfigured
+        case .cubox:
+            errorLog.record(.cuboxSubmissionStarted, task: task)
+            let result = await collectionSubmissionService.submit(sourceText: sourceText)
+            if case .unconfirmed = result {
+                errorLog.record(.cuboxSubmissionFailed, task: task)
+            } else if case .failed = result {
+                errorLog.record(.cuboxSubmissionFailed, task: task)
+            }
+            return result
+        case .notion:
+            return await submitNotionCollection(sourceText, task: task, onArticleCaptured: onArticleCaptured)
+        }
+    }
+
+    private func submitNotionCollection(
+        _ sourceText: String,
+        task: NexusCollectionLogTask?,
+        onArticleCaptured: @escaping @MainActor (String) -> Void
+    ) async -> CollectionSubmissionResult {
+        guard let configuration = try? notionCollectionConfigurationStore.load(),
+              configuration.isReady,
+              let sourceURL = URL(string: sourceText) else {
+            return .notConfigured
+        }
+        let writer = NotionPageWriter(configuration: configuration)
+        errorLog.record(.notionSchemaCheckStarted, task: task)
+        do {
+            try await writer.validateSchema()
+        } catch {
+            errorLog.record(
+                .notionSchemaCheckFailed,
+                task: task,
+                detail: .notionSchemaCheckFailure(error as? NotionPageWriterError ?? .transportFailed)
+            )
+            return .failed
+        }
+        let article: WebArticle
+        do {
+            errorLog.record(.webCaptureStarted, task: task)
+            article = try await webCaptureSession.capture(url: sourceURL)
+            let notionBatches = article.notionBlockBatches()
+            errorLog.record(
+                .webCaptureSucceeded,
+                task: task,
+                title: article.metadata.title,
+                detail: .webCaptureOutput(
+                    nodeCount: article.nodes.count,
+                    imageCount: article.nodes.reduce(into: 0) { count, node in
+                        if case .image = node { count += 1 }
+                    },
+                    videoCount: article.nodes.reduce(into: 0) { count, node in
+                        if case .video = node { count += 1 }
+                    },
+                    notionBlockCount: notionBatches.reduce(0) { $0 + $1.count },
+                    notionBatchCount: notionBatches.count
+                )
+            )
+            onArticleCaptured(article.metadata.title)
+        } catch {
+            if let captureError = error as? WebCaptureSessionError,
+               case let .captureFailed(stage) = captureError {
+                errorLog.record(stage.errorLogEvent, task: task)
+            } else {
+                errorLog.record(.webCaptureFailed, task: task)
+            }
+            guard let fallback = WebArticle.validated(
+                metadata: .init(title: sourceURL.host ?? "网页收藏", sourceURL: sourceURL),
+                nodes: [.paragraph("正文未能解析，已保存原始链接。")]
+            ) else {
+                return .invalidLink
+            }
+            do {
+                errorLog.record(.notionFallbackWriteStarted, task: task)
+                let result = try await writer.writeMinimumLink(article: fallback)
+                guard result == .minimumLinkSaved else {
+                    errorLog.record(.notionFallbackWriteFailed, task: task)
+                    return .failed
+                }
+                errorLog.record(.notionFallbackWriteSucceeded, task: task)
+                return .savedLinkOnly
+            } catch {
+                errorLog.record(.notionFallbackWriteFailed, task: task)
+                return .failed
+            }
+        }
+
+        let notionBatches = article.notionBlockBatches()
+        let notionWriteDetail = NexusCollectionLogDetail.notionWriteInput(
+            blockCount: notionBatches.reduce(0) { $0 + $1.count },
+            batchCount: notionBatches.count
+        )
+        errorLog.record(.notionCollectionWriteStarted, task: task, detail: notionWriteDetail)
+
+        if articleRequiresPicGoHosting(article) {
+            do {
+                try await picGoCoreWorker.ensureReady()
+            } catch {
+                errorLog.record(.picGoImageUploadFailed, task: task)
+                return .failed
+            }
+        }
+        let runtimeConfigURL: URL
+        do {
+            errorLog.record(.picGoRuntimeConfigurationStarted, task: task)
+            runtimeConfigURL = try picGoRuntimeConfigurationStore.write(configuration.picGo)
+        } catch {
+            errorLog.record(.picGoRuntimeConfigurationFailed, task: task)
+            return .failed
+        }
+        defer { try? picGoRuntimeConfigurationStore.clear() }
+        let uploader = PicGoImageUploader(picGoConfigPath: runtimeConfigURL.path, imageHost: picGoCoreWorker)
+        let result = await NotionCollectionCoordinator(
+            imageUploader: uploader,
+            canvasAssetUploader: uploader,
+            writer: writer,
+            onImageUploadStarted: { [errorLog, task] imageCount in
+                errorLog.record(
+                    .picGoImageUploadStarted,
+                    task: task,
+                    detail: .picGoImageInput(imageCount: imageCount)
+                )
+            },
+            onImageUploadSucceeded: { [errorLog, task] imageCount in
+                errorLog.record(
+                    .picGoImageUploadSucceeded,
+                    task: task,
+                    detail: .picGoImageOutput(imageCount: imageCount)
+                )
+            },
+            onImageUploadFailure: { [errorLog, task] imageCount in
+                errorLog.record(
+                    .picGoImageUploadFailed,
+                    task: task,
+                    detail: .picGoImageInput(imageCount: imageCount)
+                )
+            },
+            onFullWriteFailure: { [errorLog, task] error in
+                errorLog.record(
+                    .notionCollectionWriteFailed,
+                    task: task,
+                    detail: .notionWriteFailure(error)
+                )
+            }
+        ).save(article)
+        if result == .savedToNotion {
+            errorLog.record(.notionCollectionWriteSucceeded, task: task, detail: notionWriteDetail)
+        }
+        return result
+    }
+
+    private func articleRequiresPicGoHosting(_ article: WebArticle) -> Bool {
+        article.metadata.coverURL != nil || article.nodes.contains { node in
+            switch node {
+            case .image, .canvasPage:
+                true
+            case .paragraph, .richText, .code, .video, .heading, .listItem, .quote:
+                false
+            }
+        }
+    }
+
+    private func downloadErrorLog() {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.plainText]
+        panel.nameFieldStringValue = "Nexus-error-log-\(formatter.string(from: .now)).txt"
+        panel.canCreateDirectories = true
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url, let self else { return }
+            do {
+                guard let data = self.errorLog.exportText().data(using: .utf8) else {
+                    self.errorLog.record(.errorLogExportFailed)
+                    return
+                }
+                try data.write(to: url, options: .atomic)
+            } catch {
+                self.errorLog.record(.errorLogExportFailed)
+            }
+        }
+    }
+
+    @objc private func quit() {
+        NSApp.terminate(nil)
+    }
+
+    private func saveTickTickSettings(token: String, projectID: String?) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            setTickTickCardState(.loading(nil))
+            setTickTickCardState(await tickTickStore.replaceToken(token))
+            if projectID != nil {
+                setTickTickCardState(await tickTickStore.setDefaultProject(projectID))
+            }
+            tickTickSettingsWindow?.close()
+        }
+    }
+
+    private func testTickTickConnection(token: String) async -> TickTickConnectionTestOutcome {
+        let temporaryStore = EphemeralDidaMCPTokenStore(token: token)
+        let gateway = DidaOpenAPITaskGateway(tokenStore: temporaryStore)
+        let tester = DidaMCPConnectionTester(fetcher: gateway)
+        do {
+            return .connected(try await tester.test(now: .now, calendar: .current))
+        } catch let error as DidaOpenAPIError {
+            return .failed(connectionTestMessage(for: error))
+        } catch {
+            return .failed("暂时无法连接滴答清单 Open API")
+        }
+    }
+
+    private func connectionTestMessage(for error: DidaOpenAPIError) -> String {
+        switch error {
+        case .unauthorized:
+            "Open API Token 无效或已失效"
+        case .unavailable:
+            "暂时无法连接滴答清单 Open API"
+        case .invalidResponse:
+            "滴答清单 Open API 返回的任务数据无法解析"
+        case .rejectedRequest:
+            "滴答清单 Open API 拒绝了请求"
+        case .notConnected:
+            "请输入 Open API Token 后再测试"
+        }
+    }
+
+    private func refresh(force: Bool) {
+        refreshChatModelConfiguration()
+        refreshCodex(force: force)
+        refreshTickTick(force: force)
+        refreshWorkBuddyConnection(force: force)
+    }
+
+    private func refreshWorkBuddyConnection(force: Bool = false) {
+        guard workspacePreferences.workBuddyStatusEnabled || force else {
+            workBuddyConnectionCheckID += 1
+            workBuddyConnectionState = .unchecked
+            updatePopupWorkspaceSettingsWindow()
+            return
+        }
+        workBuddyConnectionCheckID += 1
+        let checkID = workBuddyConnectionCheckID
+        workBuddyConnectionState = .checking
+        updatePopupWorkspaceSettingsWindow()
+
+        Task { [weak self] in
+            guard let self else { return }
+            let status = await workBuddyConnectionChecker.check()
+            guard checkID == workBuddyConnectionCheckID else { return }
+
+            switch status {
+            case let .available(version):
+                workBuddyConnectionState = .available(version)
+            case let .unavailable(message):
+                workBuddyConnectionState = .unavailable(message)
+            }
+            updatePopupWorkspaceSettingsWindow()
+        }
+    }
+
+    private var workBuddyConnectionState: WorkBuddyConnectionState {
+        get { workBuddyCardModel.state }
+        set { workBuddyCardModel.state = newValue }
+    }
+
+    private func refreshCodex(force: Bool) {
+        guard PopupWorkspaceRefreshPolicy.allows(.codexUsage, preferences: workspacePreferences) else { return }
+        setCodexCardState(.loading(usageCardModel.state.snapshot))
+        Task { [weak self] in
+            guard let self else { return }
+            let state: LoadState
+            if force {
+                state = await usageStore.refresh(now: .now)
+            } else {
+                state = await usageStore.refreshIfStale(now: .now, maxAge: 300)
+            }
+            guard PopupWorkspaceRefreshPolicy.allows(.codexUsage, preferences: workspacePreferences) else { return }
+            setCodexCardState(state)
+        }
+    }
+
+    private func refreshTickTick(force: Bool) {
+        guard PopupWorkspaceRefreshPolicy.allows(.tickTickTasks, preferences: workspacePreferences) else { return }
+        setTickTickCardState(.loading(tickTickCardModel.state.snapshot))
+        Task { [weak self] in
+            guard let self else { return }
+            let state = await tickTickStore.refreshIfStale(now: .now, maxAge: force ? 0 : 300)
+            guard PopupWorkspaceRefreshPolicy.allows(.tickTickTasks, preferences: workspacePreferences) else { return }
+            setTickTickCardState(state)
+        }
+    }
+
+    private func openTickTickTask(_ task: TickTickTask) {
+        var allowedIDCharacters = CharacterSet.alphanumerics
+        allowedIDCharacters.insert(charactersIn: "-_")
+        guard let projectID = task.projectID.addingPercentEncoding(withAllowedCharacters: allowedIDCharacters),
+              let taskID = task.id.addingPercentEncoding(withAllowedCharacters: allowedIDCharacters) else { return }
+        guard var taskURL = URLComponents(string: "https://dida365.com/webapp/") else { return }
+        taskURL.fragment = "p/\(projectID)/tasks/\(taskID)"
+        guard let url = taskURL.url else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    private func completeTickTickTask(_ task: TickTickTask) {
+        guard PopupWorkspaceRefreshPolicy.allows(.tickTickTasks, preferences: workspacePreferences) else { return }
+        setTickTickCardState(.loading(tickTickCardModel.state.snapshot))
+        Task { [weak self] in
+            guard let self else { return }
+            let state = await tickTickStore.complete(task)
+            guard PopupWorkspaceRefreshPolicy.allows(.tickTickTasks, preferences: workspacePreferences) else { return }
+            setTickTickCardState(state)
+        }
+    }
+
+    private func addTickTickTask(_ title: String, projectID: String) {
+        guard PopupWorkspaceRefreshPolicy.allows(.tickTickTasks, preferences: workspacePreferences),
+              workspacePreferences.showsQuickAdd,
+              !tickTickCardModel.isAddingTask else { return }
+        tickTickCardModel.isAddingTask = true
+        Task { [weak self] in
+            guard let self else { return }
+            defer { tickTickCardModel.isAddingTask = false }
+            let state = await tickTickStore.add(title: title, projectID: projectID, now: .now)
+            guard PopupWorkspaceRefreshPolicy.allows(.tickTickTasks, preferences: workspacePreferences) else { return }
+            setTickTickCardState(state)
+        }
+    }
+
+    private var currentCardLayout: NotchCardLayout {
+        let visibleTasks = TickTickNotchPresentation.visibleTasks(
+            for: tickTickCardModel.state,
+            range: workspacePreferences.tickTickTaskRange
+        )
+        return NotchCardLayout.resolve(
+            preferences: workspacePreferences,
+            taskCount: visibleTasks.count,
+            hasTickTickMessage: tickTickMessage != nil,
+            showsTickTickContent: showsTickTickContent,
+            hasCollectionStatus: collectionStatusModel.state.showsBottomStatus
+        )
+    }
+
+    private var showsTickTickContent: Bool {
+        TickTickNotchPresentation.showsTaskContent(for: tickTickCardModel.state)
+    }
+
+    private var tickTickMessage: String? {
+        TickTickNotchPresentation.secondaryMessage(for: tickTickCardModel.state)
+    }
+
+    private func refreshOverlayLayout() {
+        let layout = currentCardLayout
+        overlay.apply(
+            preferences: workspacePreferences,
+            cardHeight: layout.cardHeight,
+            appearance: workspacePreferences.appearance
+        )
+    }
+
+    private func setTickTickCardState(_ state: TickTickLoadState) {
+        tickTickCardModel.state = state
+        refreshOverlayLayout()
+        updatePopupWorkspaceSettingsWindow()
+    }
+
+    private func setCollectionStatus(_ state: CollectionDropState, queueProgress: CollectionQueueProgress? = nil) {
+        backgroundCollectionStatus = state
+        if case .submitting = state {
+            backgroundCollectionQueueProgress = queueProgress ?? backgroundCollectionQueueProgress
+        } else {
+            backgroundCollectionQueueProgress = nil
+        }
+        refreshCollectionStatusPresentation()
+    }
+
+    private func setTaskStatus(_ state: CollectionDropState) {
+        activeTaskStatus = state == .idle ? nil : state
+        refreshCollectionStatusPresentation()
+    }
+
+    private func refreshCollectionStatusPresentation() {
+        if let activeTaskStatus {
+            collectionStatusModel.state = activeTaskStatus
+            collectionStatusModel.queueProgress = nil
+        } else if let activeProgress = collectionSubmissionQueue.progress {
+            let detail = activeCollectionArticleTitle.isEmpty ? activeCollectionDomain : activeCollectionArticleTitle
+            collectionStatusModel.state = .submitting(domain: detail)
+            collectionStatusModel.queueProgress = activeProgress
+        } else {
+            collectionStatusModel.state = backgroundCollectionStatus
+            collectionStatusModel.queueProgress = backgroundCollectionQueueProgress
+        }
+        refreshOverlayLayout()
+    }
+
+    private func setCodexCardState(_ state: LoadState) {
+        usageCardModel.state = state
+        refreshOverlayLayout()
+        updatePopupWorkspaceSettingsWindow()
+    }
+
+    private func updatePopupWorkspaceSettingsWindow() {
+        popupWorkspaceSettingsWindow?.update(
+            preferences: workspacePreferences,
+            codexConnectionState: codexConnectionState,
+            workBuddyConnectionState: workBuddyConnectionState,
+            tickTickConnectionState: tickTickConnectionState
+        )
+    }
+
+    private var tickTickConnectionState: TickTickConnectionState {
+        switch tickTickCardModel.state {
+        case .disconnected:
+            .unconfigured
+        case .loading:
+            .checking
+        case .loaded:
+            .connected
+        case .failed, .incompatible, .reconnectRequired:
+            .reconnectRequired
+        }
+    }
+
+    private var codexConnectionState: CodexConnectionState {
+        guard workspacePreferences.codexUsageEnabled else { return .disabled }
+        switch usageCardModel.state {
+        case .loading:
+            return .checking
+        case .loaded:
+            return .connected
+        case let .failed(cached: _, message: message):
+            return .unavailable(message)
+        }
+    }
+
+    private func saveFloatingBallPosition(_ position: FloatingBallPosition, displayID: String?) {
+        workspacePreferences.floatingBallPosition = position
+        workspacePreferences.floatingBallDisplayID = displayID
+        try? workspacePreferencesStore.save(workspacePreferences)
+        updatePopupWorkspaceSettingsWindow()
+    }
+
+    private func updateWorkspacePreferences(_ preferences: PopupWorkspacePreferences) {
+        var contentPreferences = preferences
+        contentPreferences.useWorkspaceOrder(from: workspacePreferences)
+        contentPreferences.tickTickTaskRange = workspacePreferences.tickTickTaskRange
+        contentPreferences.workspaceEntryMode = workspacePreferences.workspaceEntryMode
+        contentPreferences.floatingBallPosition = workspacePreferences.floatingBallPosition
+        contentPreferences.floatingBallDisplayID = workspacePreferences.floatingBallDisplayID
+        let updatesOnlyCardPresentation = contentPreferences == workspacePreferences
+        let overlayLayoutChanged = workspacePreferences.tickTickTaskRange != preferences.tickTickTaskRange
+            || workspacePreferences.workspaceEntryMode != preferences.workspaceEntryMode
+            || workspacePreferences.floatingBallPosition != preferences.floatingBallPosition
+            || workspacePreferences.floatingBallDisplayID != preferences.floatingBallDisplayID
+        let defaultDirectoryChanged = workspacePreferences.codexDefaultDirectoryPath != preferences.codexDefaultDirectoryPath
+        workspacePreferences = preferences
+        if let selected = transcriptModel.selectedChat {
+            transcriptModel.selectedChat = preferences.activeConversation(preferred: selected)
+        }
+        if let source = transcriptModel.source, !preferences.canShowTranscript(source, preferred: transcriptModel.selectedChat) {
+            setTranscript(nil)
+        }
+        if defaultDirectoryChanged {
+            codexDispatchModel.directory = preferences.codexDefaultDirectoryURL
+        }
+        try? workspacePreferencesStore.save(preferences)
+        if updatesOnlyCardPresentation, let cardHostingView {
+            var content = cardHostingView.rootView
+            content.preferences = preferences
+            cardHostingView.rootView = content
+            if overlayLayoutChanged { refreshOverlayLayout() }
+            updatePopupWorkspaceSettingsWindow()
+            return
+        }
+        configureStatusItem()
+        refreshOverlayLayout()
+        rebuildCardContent()
+        tickTickSettingsWindow?.applyAppearance(preferences.appearance)
+        updatePopupWorkspaceSettingsWindow()
+        refresh(force: false)
+    }
+
+    private func rebuildCardContent(cardHeight: CGFloat? = nil) {
+        let layout = currentCardLayout
+        overlay.onSelectTranscript = { [weak self] in
+            guard let self, let source = transcriptModel.source else { return false }
+            let hasMessages = switch source {
+            case .codex: !codexDispatchModel.turns.isEmpty
+            case .chatModel: !chatModelDispatchModel.turns.isEmpty
+            case .workBuddy: !workBuddyCardModel.conversation.turns.isEmpty
+            case .muse: !museChatModel.transcript.messages.isEmpty
+            }
+            guard hasMessages else { return false }
+            transcriptModel.selectsText = true
+            return true
+        }
+        let hostingView = FirstMouseHostingView(rootView: UsageCardView(
+                model: usageCardModel,
+                tickTickModel: tickTickCardModel,
+                workBuddyModel: workBuddyCardModel,
+                codexDispatchModel: codexDispatchModel,
+                transcriptModel: transcriptModel,
+                chatModelDispatchModel: chatModelDispatchModel,
+                museChatModel: museChatModel,
+                collectionStatusModel: collectionStatusModel,
+                notionConnectionModel: notionConnectionCardModel,
+                preferences: workspacePreferences,
+                onOpenConfiguration: { [weak self] in self?.openPopupWorkspaceSettings() },
+                onComplete: { [weak self] task in self?.completeTickTickTask(task) },
+                onOpenTickTickTask: { [weak self] task in self?.openTickTickTask(task) },
+                onRefreshTickTick: { [weak self] in self?.refreshTickTick(force: true) },
+                onAdd: { [weak self] title, projectID in self?.addTickTickTask(title, projectID: projectID) },
+                onCreateNotionMeetingRecord: { [weak self] in self?.createNotionMeetingRecord() },
+                onCreateNotionNote: { [weak self] in self?.createNotionNote() },
+                onCollectClipboard: { [weak self] in self?.collectClipboardLink() },
+                onSendCodex: { [weak self] prompt in
+                    guard let self else { return false }
+                    return await self.sendCodexTask(prompt)
+                },
+                onSendChatModel: { [weak self] prompt in self?.sendChatModelMessage(prompt) ?? false },
+                onStopChatModel: { [weak self] in self?.stopChatModelReply() },
+                onNewChatModelConversation: { [weak self] in self?.resetChatModelConversation() },
+                onOpenChatModelSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .chatModel) },
+                onOpenMuseSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .muse) },
+                onActionTriggered: { [weak self] in self?.overlay.dismissCardAfterAction() },
+                onComposerFocusChanged: { [weak self] isFocused in self?.overlay.setComposerFocused(isFocused) },
+                onActivateChatComposer: { [weak self] in self?.overlay.activateChatComposer() ?? false },
+                onCardHeightChanged: { [weak self] height in
+                    self?.applyCardHeight(height)
+                },
+                onTranscriptVisibilityChanged: { [weak self] source in self?.setTranscript(source) }
+            ))
+        cardHostingView = hostingView
+        overlay.setCardContent(
+            hostingView,
+            cardHeight: cardHeight ?? layout.cardHeight
+        )
+    }
+
+    private func preparedCodexDirectoryPanel() -> NSOpenPanel {
+        if let panel = codexDirectoryPanel { return panel }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "选择目录"
+        codexDirectoryPanel = panel
+        return panel
+    }
+
+    private func selectCodexDirectory(isDefault: Bool) {
+        guard !isChoosingCodexDirectory else { return }
+        isChoosingCodexDirectory = true
+        overlay.setModalInteractionActive(true)
+        let panel = preparedCodexDirectoryPanel()
+        panel.message = isDefault ? "选择 Codex 任务默认工作目录" : "选择 Codex 任务的工作目录"
+        panel.directoryURL = isDefault ? workspacePreferences.codexDefaultDirectoryURL : codexDispatchModel.directory
+        NSApp.activate(ignoringOtherApps: true)
+        panel.begin { [weak self] result in
+            Task { @MainActor in
+                guard let self else { return }
+                self.isChoosingCodexDirectory = false
+                self.overlay.setModalInteractionActive(false)
+                guard result == .OK, let directory = panel.url else { return }
+                if isDefault {
+                    var preferences = self.workspacePreferences
+                    preferences.codexDefaultDirectoryPath = directory.path
+                    self.updateWorkspacePreferences(preferences)
+                } else {
+                    self.codexDispatchModel.directory = directory
+                }
+            }
+        }
+    }
+
+    private func setTranscript(_ source: WorkspaceTranscriptSource?) {
+        if let source {
+            guard workspacePreferences.canShowTranscript(source, preferred: transcriptModel.selectedChat) else { return }
+            if workspacePreferences.visibleConversationSources.contains(source) { transcriptModel.selectedChat = source }
+        }
+        transcriptModel.selectsText = false
+        overlay.positionTranscript(source)
+        transcriptModel.source = source
+    }
+
+    private func sendCodexTask(_ prompt: String) async -> Bool {
+        guard let directory = codexDispatchModel.directory, !codexDispatchModel.isSending else { return false }
+        codexDispatchModel.toolbarStatus = nil
+        if workspacePreferences.codexDefaultDirectoryPath == nil && directory == workspacePreferences.codexDefaultDirectoryURL {
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            } catch {
+                codexDispatchModel.replyStatus = "无法创建默认目录，请选择其他目录"
+                setTranscript(.codex)
+                return false
+            }
+        }
+        let control = CodexChatControl()
+        codexDispatchModel.chatControl = control
+        codexDispatchModel.isSending = true
+        defer {
+            codexDispatchModel.isSending = false
+            codexDispatchModel.isStopping = false
+            codexDispatchModel.chatControl = nil
+            if codexDispatchModel.directory != directory { codexDispatchModel.resetConversation() }
+        }
+        codexDispatchModel.turns.append(ChatModelTurn(prompt: prompt))
+        setTranscript(.codex)
+        let index = codexDispatchModel.turns.count - 1
+        codexDispatchModel.replyStatus = "正在发送…"
+        var accepted = false
+        var needsAttention = false
+        do {
+            for try await event in codexDispatcher.chat(prompt: prompt, workingDirectory: directory,
+                                                        threadID: codexDispatchModel.threadID, control: control) {
+                switch event {
+                case .accepted(let threadID):
+                    accepted = true
+                    codexDispatchModel.threadID = threadID
+                    if !codexDispatchModel.isStopping { codexDispatchModel.replyStatus = "Codex 正在回复…" }
+                case .delta(let text):
+                    codexDispatchModel.turns[index].reply += text
+                case .working(let active):
+                    if !needsAttention && !codexDispatchModel.isStopping {
+                        codexDispatchModel.replyStatus = active ? "Codex 正在用工具…" : "Codex 正在处理…"
+                    }
+                case .needsAttention:
+                    needsAttention = true
+                    if !codexDispatchModel.isStopping { codexDispatchModel.replyStatus = "本轮需要额外确认" }
+                }
+            }
+            if !needsAttention {
+                codexDispatchModel.replyStatus = codexDispatchModel.turns[index].reply.isEmpty ? "已完成，未返回文本" : "可以继续追问"
+            }
+            return true
+        } catch {
+            let chatError = error as? CodexChatError
+            if !codexDispatchModel.isStopping { errorLog.record(.codexDispatchFailed) }
+            if !accepted { codexDispatchModel.turns.removeLast() }
+            if chatError == .interrupted && codexDispatchModel.isStopping {
+                codexDispatchModel.replyStatus = "已停止本轮"
+            } else if chatError == .timedOut {
+                codexDispatchModel.replyStatus = "长时间无响应，可继续追问"
+            } else if needsAttention {
+                codexDispatchModel.replyStatus = "本轮需要额外确认"
+            } else if (error as? CodexTaskDispatchError) == .invalidDirectory {
+                codexDispatchModel.replyStatus = "目录不可用，请重新选择"
+            } else {
+                codexDispatchModel.replyStatus = accepted ? "回复中断，可以继续追问" : "发送未确认，请重试"
+            }
+            return accepted
+        }
+    }
+
+    private func sendChatModelMessage(_ prompt: String) -> Bool {
+        guard chatReplyTask == nil, let configuration = chatModelConfiguration else { return false }
+
+        let turn = ChatModelTurn(prompt: prompt)
+        let messages = chatModelDispatchModel.history + [.init(role: .user, content: prompt)]
+        if let previous = chatModelDispatchModel.turns.last, !previous.completed, previous.prompt == prompt {
+            chatModelDispatchModel.turns.removeLast()
+        }
+        chatModelDispatchModel.turns.append(turn)
+        setTranscript(.chatModel)
+        chatModelDispatchModel.isSending = true
+        chatModelDispatchModel.errorMessage = nil
+        chatReplyID = turn.id
+
+        let client = chatModelClient
+        chatReplyTask = Task { @MainActor [weak self] in
+            do {
+                let reply = try await client.stream(configuration: configuration, messages: messages) { [weak self] delta in
+                    await self?.appendChatModelDelta(delta, turnID: turn.id)
+                }
+                guard let self, self.chatReplyID == turn.id,
+                      let index = self.chatModelDispatchModel.turns.indices.last else { return }
+                self.chatModelDispatchModel.turns[index].reply = reply
+                self.chatModelDispatchModel.turns[index].completed = true
+                self.finishChatModelReply()
+            } catch {
+                guard let self, self.chatReplyID == turn.id else { return }
+                self.chatModelDispatchModel.errorMessage =
+                    (error as? ChatModelError)?.errorDescription ?? "模型回复中断，可以重试。"
+                self.finishChatModelReply()
+            }
+        }
+        return true
+    }
+
+    private func appendChatModelDelta(_ text: String, turnID: UUID) {
+        guard chatReplyID == turnID, let index = chatModelDispatchModel.turns.indices.last else { return }
+        chatModelDispatchModel.turns[index].reply += text
+    }
+
+    private func finishChatModelReply() {
+        chatReplyID = nil
+        chatReplyTask = nil
+        chatModelDispatchModel.isSending = false
+    }
+
+    private func stopChatModelReply() {
+        guard let chatReplyTask else { return }
+        chatReplyTask.cancel()
+        finishChatModelReply()
+    }
+
+    private func resetChatModelConversation() {
+        stopChatModelReply()
+        chatModelDispatchModel.turns = []
+        chatModelDispatchModel.errorMessage = nil
+        if transcriptModel.source == .chatModel { setTranscript(nil) }
+    }
+
+    private func refreshChatModelConfiguration() {
+        let configuration = ChatModelConfigurationStore().load()
+        guard configuration != chatModelConfiguration else { return }
+        resetChatModelConversation()
+        if taskRecognitionTask != nil {
+            cancelTaskRecognition()
+            overlay.setTaskStatus(.idle)
+        }
+        chatModelConfiguration = configuration
+        chatModelDispatchModel.modelName = configuration?.model
+    }
+
+    private func applyCardHeight(_ cardHeight: CGFloat) {
+        overlay.apply(
+            preferences: workspacePreferences,
+            cardHeight: cardHeight,
+            appearance: workspacePreferences.appearance
+        )
+    }
+
+    private func terminateOtherInstances() {
+        guard let bundleIdentifier = Bundle.main.bundleIdentifier else { return }
+        let currentProcessIdentifier = Int32(ProcessInfo.processInfo.processIdentifier)
+        let applications = NSWorkspace.shared.runningApplications
+        let processIdentifiers = Set(
+            DuplicateInstanceResolver.processIdentifiersToTerminate(
+                bundleIdentifier: bundleIdentifier,
+                currentProcessIdentifier: currentProcessIdentifier,
+                instances: applications.map {
+                    ApplicationInstance(
+                        bundleIdentifier: $0.bundleIdentifier,
+                        processIdentifier: Int32($0.processIdentifier)
+                    )
+                }
+            )
+        )
+
+        for application in applications where processIdentifiers.contains(Int32(application.processIdentifier)) {
+            application.terminate()
+        }
+    }
+}

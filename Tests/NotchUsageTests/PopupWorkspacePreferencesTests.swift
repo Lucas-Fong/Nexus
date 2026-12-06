@@ -1,0 +1,393 @@
+import Carbon.HIToolbox
+import Foundation
+import NotchUsageCore
+
+@MainActor
+enum PopupWorkspacePreferencesTests {
+    static func run() {
+        TestCase.run("Codex default directory persists and older settings use the dedicated directory") {
+            codexDefaultDirectoryPersists()
+        }
+        TestCase.run("workspace preferences default without changing existing connection settings") {
+            defaultPreferencesDoNotChangeExistingConnectionSettings()
+        }
+        TestCase.run("workspace preferences hide quick add without forgetting its choice") {
+            quickAddDependencyPreservesStoredChoice()
+        }
+        TestCase.run("workspace preferences preserve the TickTick task range and migrate older settings") {
+            let data = try JSONEncoder().encode(PopupWorkspacePreferences.default)
+            var settings = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+            TestCase.expectEqual(settings["tickTickTaskRange"] as? String, "todayAndOverdue")
+            settings.removeValue(forKey: "tickTickTaskRange")
+            settings["appearance"] = "dark"
+            let legacyData = try JSONSerialization.data(withJSONObject: settings)
+            let migrated = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: legacyData)
+            TestCase.expectEqual(migrated.tickTickTaskRange, .todayAndOverdue)
+            TestCase.expectEqual(migrated.appearance, .dark)
+
+            let (defaults, suiteName) = makeDefaults()
+            defer { removeDefaults(defaults, suiteName: suiteName) }
+            var updated = migrated
+            updated.tickTickTaskRange = .nextThreeDays
+            try UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults).save(updated)
+            let reloaded = try UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults).load()
+            TestCase.expectEqual(reloaded, updated)
+        }
+        TestCase.run("workspace settings default and persist Codex task composer visibility") {
+            codexComposerVisibilityDefaultsAndRoundTrips()
+        }
+        TestCase.run("workspace settings default and persist chat model composer visibility") {
+            chatModelComposerVisibilityDefaultsAndRoundTrips()
+        }
+        TestCase.run("workspace refresh policy skips disabled modules") {
+            refreshPolicySkipsDisabledModules()
+        }
+        TestCase.run("existing workspace settings show WorkBuddy status by default") {
+            existingSettingsDefaultWorkBuddyStatusToEnabled()
+        }
+        TestCase.run("workspace preferences round trip through local app settings") {
+            preferencesRoundTripThroughLocalAppSettings()
+        }
+        TestCase.run("workspace appearance resolves the system setting before applying it") {
+            appearanceResolvesSystemSetting()
+        }
+        TestCase.run("workspace settings preserve raw quick-add choice across a fresh local store") {
+            settingsRoundTripPreservesRawQuickAddChoice()
+        }
+        TestCase.run("workspace identifies the first visible module for its settings entry") {
+            primaryVisibleModuleFollowsVisibleModuleOrder()
+        }
+        TestCase.run("workspace settings retain a disabled menu-bar entry") {
+            menuBarEntryVisibilityRoundTripsThroughLocalAppSettings()
+        }
+        TestCase.run("existing workspace settings enable the menu-bar entry by default") {
+            existingSettingsDefaultMenuBarEntryToEnabled()
+        }
+        TestCase.run("workspace settings default and persist drag collection") {
+            collectionDragDefaultsAndRoundTrips()
+        }
+        TestCase.run("workspace settings persist the editable meeting-notes shortcut") {
+            meetingNotesShortcutDefaultsAndRoundTrips()
+        }
+        TestCase.run("workspace settings persist a separate editable Notion note shortcut") {
+            notionNoteShortcutDefaultsAndRoundTrips()
+        }
+    }
+
+    private static func codexDefaultDirectoryPersists() {
+        let (defaults, suiteName) = makeDefaults()
+        defer { removeDefaults(defaults, suiteName: suiteName) }
+        let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+        let original = try? store.load()
+        TestCase.expectEqual(original?.codexDefaultDirectoryURL, FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Codex/Nexus", isDirectory: true))
+        var changed = original ?? .default
+        changed.codexDefaultDirectoryPath = "/tmp/my-codex-project"
+        try? store.save(changed)
+        let restored = try? UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults).load()
+        TestCase.expectEqual(restored?.codexDefaultDirectoryURL.path, "/tmp/my-codex-project")
+    }
+
+    private static func defaultPreferencesDoNotChangeExistingConnectionSettings() {
+        let (defaults, suiteName) = makeDefaults()
+        defer { removeDefaults(defaults, suiteName: suiteName) }
+        defaults.set("existing-token", forKey: "dida-token")
+        defaults.set("work", forKey: "dida-project")
+
+        let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+
+        TestCase.expectEqual(try? store.load(), .default)
+        TestCase.expectEqual(defaults.string(forKey: "dida-token"), "existing-token")
+        TestCase.expectEqual(defaults.string(forKey: "dida-project"), "work")
+    }
+
+    private static func quickAddDependencyPreservesStoredChoice() {
+        let preferences = PopupWorkspacePreferences(
+            tickTickTasksEnabled: false,
+            quickAddEnabled: true
+        )
+
+        TestCase.expectEqual(preferences.quickAddEnabled, true)
+        TestCase.expectEqual(preferences.normalized.quickAddEnabled, false)
+        TestCase.expectEqual(preferences.showsQuickAdd, false)
+    }
+
+    private static func codexComposerVisibilityDefaultsAndRoundTrips() {
+        let (defaults, suiteName) = makeDefaults()
+        defer { removeDefaults(defaults, suiteName: suiteName) }
+        let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+        let legacyPreferences = """
+        {
+          "notchEnabled": true,
+          "codexUsageEnabled": true,
+          "tickTickTasksEnabled": false,
+          "quickAddEnabled": false,
+          "appearance": "system"
+        }
+        """.data(using: .utf8)!
+        defaults.set(legacyPreferences, forKey: "com.lucasfong.codex-notch.popup-workspace-preferences")
+
+        TestCase.expectEqual(try? store.load().codexComposerEnabled, true)
+
+        let hiddenComposer = PopupWorkspacePreferences(codexComposerEnabled: false)
+        try? store.save(hiddenComposer)
+
+        TestCase.expectEqual(try? UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults).load().codexComposerEnabled, false)
+    }
+
+    private static func chatModelComposerVisibilityDefaultsAndRoundTrips() {
+        let (defaults, suiteName) = makeDefaults()
+        defer { removeDefaults(defaults, suiteName: suiteName) }
+        let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+        let legacyPreferences = """
+        {
+          "notchEnabled": true,
+          "codexUsageEnabled": true,
+          "tickTickTasksEnabled": false,
+          "quickAddEnabled": false,
+          "appearance": "system"
+        }
+        """.data(using: .utf8)!
+        defaults.set(legacyPreferences, forKey: "com.lucasfong.codex-notch.popup-workspace-preferences")
+
+        TestCase.expectEqual(try? store.load().chatModelComposerEnabled, true)
+
+        let hiddenComposer = PopupWorkspacePreferences(chatModelComposerEnabled: false)
+        try? store.save(hiddenComposer)
+
+        TestCase.expectEqual(try? UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults).load().chatModelComposerEnabled, false)
+    }
+
+    private static func refreshPolicySkipsDisabledModules() {
+        let preferences = PopupWorkspacePreferences(
+            codexUsageEnabled: true,
+            tickTickTasksEnabled: false
+        )
+
+        TestCase.expectEqual(PopupWorkspaceRefreshPolicy.allows(.codexUsage, preferences: preferences), true)
+        TestCase.expectEqual(PopupWorkspaceRefreshPolicy.allows(.tickTickTasks, preferences: preferences), false)
+        TestCase.expectEqual(PopupWorkspaceRefreshPolicy.allows(.workBuddyStatus, preferences: preferences), true)
+    }
+
+    private static func preferencesRoundTripThroughLocalAppSettings() {
+        let (defaults, suiteName) = makeDefaults()
+        defer { removeDefaults(defaults, suiteName: suiteName) }
+        defaults.set("existing-token", forKey: "dida-token")
+        let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+        let expected = PopupWorkspacePreferences(
+            notchEnabled: false,
+            codexUsageEnabled: false,
+            tickTickTasksEnabled: true,
+            quickAddEnabled: false,
+            appearance: .dark
+        )
+
+        try? store.save(expected)
+
+        TestCase.expectEqual(try? store.load(), expected)
+        TestCase.expectEqual(defaults.string(forKey: "dida-token"), "existing-token")
+    }
+
+    private static func appearanceResolvesSystemSetting() {
+        TestCase.expectEqual(WorkspaceAppearance.system.resolved(systemIsDark: true), .dark)
+        TestCase.expectEqual(WorkspaceAppearance.system.resolved(systemIsDark: false), .light)
+        TestCase.expectEqual(WorkspaceAppearance.dark.resolved(systemIsDark: false), .dark)
+        TestCase.expectEqual(WorkspaceAppearance.light.resolved(systemIsDark: true), .light)
+    }
+
+    private static func settingsRoundTripPreservesRawQuickAddChoice() {
+        let (defaults, suiteName) = makeDefaults()
+        defer { removeDefaults(defaults, suiteName: suiteName) }
+        defaults.set("existing-token", forKey: "dida-token")
+        let expected = PopupWorkspacePreferences(
+            notchEnabled: false,
+            codexUsageEnabled: false,
+            tickTickTasksEnabled: false,
+            quickAddEnabled: true,
+            appearance: .dark
+        )
+
+        let firstStore = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+        try? firstStore.save(expected)
+        let freshStore = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+
+        let restored = try? freshStore.load()
+        TestCase.expectEqual(restored, expected)
+        TestCase.expectEqual(restored?.quickAddEnabled, true)
+        TestCase.expectEqual(restored?.normalized.showsQuickAdd, false)
+        TestCase.expectEqual(defaults.string(forKey: "dida-token"), "existing-token")
+    }
+
+    private static func primaryVisibleModuleFollowsVisibleModuleOrder() {
+        TestCase.expectEqual(PopupWorkspacePreferences().primaryVisibleModule, .codexUsage)
+        TestCase.expectEqual(
+            PopupWorkspacePreferences(codexUsageEnabled: false, workBuddyStatusEnabled: false).primaryVisibleModule,
+            .tickTickTasks
+        )
+        TestCase.expectEqual(
+            PopupWorkspacePreferences(codexUsageEnabled: false, workBuddyStatusEnabled: true, tickTickTasksEnabled: false).primaryVisibleModule,
+            .workBuddyStatus
+        )
+        TestCase.expectEqual(
+            PopupWorkspacePreferences(codexUsageEnabled: false, workBuddyStatusEnabled: false, tickTickTasksEnabled: false).primaryVisibleModule,
+            nil
+        )
+    }
+
+    private static func meetingNotesShortcutDefaultsAndRoundTrips() {
+        let (defaults, suiteName) = makeDefaults()
+        defer { removeDefaults(defaults, suiteName: suiteName) }
+        let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+        let custom = NotionMeetingNotesShortcut(
+            keyCode: UInt32(kVK_ANSI_K),
+            modifiers: UInt32(controlKey | optionKey)
+        )
+        var preferences = PopupWorkspacePreferences()
+        preferences.notionMeetingNotesShortcut = custom
+
+        try? store.save(preferences)
+        let restored = try? store.load()
+
+        TestCase.expectEqual(PopupWorkspacePreferences().notionMeetingNotesShortcut, .default)
+        TestCase.expectEqual(restored?.notionMeetingNotesShortcut, custom)
+    }
+
+    private static func notionNoteShortcutDefaultsAndRoundTrips() {
+        let (defaults, suiteName) = makeDefaults()
+        defer { removeDefaults(defaults, suiteName: suiteName) }
+        let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+        let custom = NotionMeetingNotesShortcut(
+            keyCode: UInt32(kVK_ANSI_B),
+            modifiers: UInt32(controlKey | optionKey)
+        )
+        var preferences = PopupWorkspacePreferences()
+        preferences.notionNoteShortcut = custom
+
+        try? store.save(preferences)
+        let restored = try? store.load()
+
+        TestCase.expectEqual(PopupWorkspacePreferences().notionNoteShortcut, .noteDefault)
+        TestCase.expectEqual(restored?.notionNoteShortcut, custom)
+        TestCase.expectEqual(
+            PopupWorkspacePreferences().notionMeetingNotesShortcut == PopupWorkspacePreferences().notionNoteShortcut,
+            false
+        )
+    }
+
+    private static func menuBarEntryVisibilityRoundTripsThroughLocalAppSettings() {
+        let (defaults, suiteName) = makeDefaults()
+        defer { removeDefaults(defaults, suiteName: suiteName) }
+        let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+        let rawPreferences = """
+        {
+          "notchEnabled": true,
+          "codexUsageEnabled": true,
+          "tickTickTasksEnabled": true,
+          "quickAddEnabled": true,
+          "menuBarIconEnabled": false,
+          "appearance": "system"
+        }
+        """.data(using: .utf8)!
+        defaults.set(rawPreferences, forKey: "com.lucasfong.codex-notch.popup-workspace-preferences")
+
+        let restored = try? store.load()
+        let encoded = try? JSONEncoder().encode(restored)
+        let object = encoded.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+
+        TestCase.expectEqual(object?["menuBarIconEnabled"] as? Bool, false)
+    }
+
+    private static func existingSettingsDefaultMenuBarEntryToEnabled() {
+        let (defaults, suiteName) = makeDefaults()
+        defer { removeDefaults(defaults, suiteName: suiteName) }
+        let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+        let legacyPreferences = """
+        {
+          "notchEnabled": false,
+          "codexUsageEnabled": true,
+          "tickTickTasksEnabled": false,
+          "quickAddEnabled": false,
+          "appearance": "dark"
+        }
+        """.data(using: .utf8)!
+        defaults.set(legacyPreferences, forKey: "com.lucasfong.codex-notch.popup-workspace-preferences")
+
+        let restored = try? store.load()
+        let encoded = try? JSONEncoder().encode(restored)
+        let object = encoded.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+
+        TestCase.expectEqual(object?["menuBarIconEnabled"] as? Bool, true)
+        TestCase.expectEqual(object?["notchEnabled"] as? Bool, false)
+        TestCase.expectEqual(object?["appearance"] as? String, "dark")
+    }
+
+    private static func existingSettingsDefaultWorkBuddyStatusToEnabled() {
+        let (defaults, suiteName) = makeDefaults()
+        defer { removeDefaults(defaults, suiteName: suiteName) }
+        let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+        let legacyPreferences = """
+        {
+          "notchEnabled": true,
+          "codexUsageEnabled": true,
+          "tickTickTasksEnabled": false,
+          "quickAddEnabled": false,
+          "appearance": "dark"
+        }
+        """.data(using: .utf8)!
+        defaults.set(legacyPreferences, forKey: "com.lucasfong.codex-notch.popup-workspace-preferences")
+
+        let restored = try? store.load()
+
+        TestCase.expectEqual(restored?.workBuddyStatusEnabled, true)
+        TestCase.expectEqual(restored?.codexDefaultDirectoryURL, PopupWorkspacePreferences.default.codexDefaultDirectoryURL)
+        TestCase.expectEqual(PopupWorkspaceRefreshPolicy.allows(.workBuddyStatus, preferences: restored ?? .default), true)
+    }
+
+    private static func collectionDragDefaultsAndRoundTrips() {
+        let (defaults, suiteName) = makeDefaults()
+        defer { removeDefaults(defaults, suiteName: suiteName) }
+        let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+        let legacyPreferences = """
+        {
+          "notchEnabled": true,
+          "codexUsageEnabled": true,
+          "tickTickTasksEnabled": true,
+          "quickAddEnabled": true,
+          "appearance": "system"
+        }
+        """.data(using: .utf8)!
+        defaults.set(legacyPreferences, forKey: "com.lucasfong.codex-notch.popup-workspace-preferences")
+
+        let legacyRestored = try? store.load()
+        TestCase.expectEqual(legacyRestored?.webCollectionEnabled, true)
+        let legacyEncoded = legacyRestored.flatMap { try? JSONEncoder().encode($0) }
+        let legacyObject = legacyEncoded.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        TestCase.expectEqual(legacyObject?["collectionDragEnabled"] as? Bool, true)
+
+        let disabledPreferences = """
+        {
+          "notchEnabled": true,
+          "codexUsageEnabled": true,
+          "tickTickTasksEnabled": true,
+          "quickAddEnabled": true,
+          "collectionDragEnabled": false,
+          "appearance": "system"
+        }
+        """.data(using: .utf8)!
+        defaults.set(disabledPreferences, forKey: "com.lucasfong.codex-notch.popup-workspace-preferences")
+
+        let disabledRestored = try? UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults).load()
+        TestCase.expectEqual(disabledRestored?.webCollectionEnabled, false)
+        let disabledEncoded = disabledRestored.flatMap { try? JSONEncoder().encode($0) }
+        let disabledObject = disabledEncoded.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        TestCase.expectEqual(disabledObject?["collectionDragEnabled"] as? Bool, false)
+    }
+
+    private static func makeDefaults() -> (UserDefaults, String) {
+        let suiteName = "CodexNotchTests.PopupWorkspace.\(UUID().uuidString)"
+        return (UserDefaults(suiteName: suiteName)!, suiteName)
+    }
+
+    private static func removeDefaults(_ defaults: UserDefaults, suiteName: String) {
+        defaults.removePersistentDomain(forName: suiteName)
+    }
+}

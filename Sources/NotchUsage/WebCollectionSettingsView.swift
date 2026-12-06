@@ -1,0 +1,57 @@
+import SwiftUI
+import NotchUsageCore
+
+struct WebCollectionSettingsView: View {
+    @Binding var isEnabled: Bool
+    let destinationStore: any CollectionDestinationStoring
+    @State private var destination: CollectionDestination
+    @State private var destinationSaveFailed = false
+
+    init(isEnabled: Binding<Bool>, destinationStore: any CollectionDestinationStoring) {
+        _isEnabled = isEnabled
+        self.destinationStore = destinationStore
+        _destination = State(initialValue: (try? destinationStore.load()) ?? .disabled)
+    }
+
+    var body: some View {
+        GroupBox("收藏入口") {
+            VStack(alignment: .leading, spacing: 12) {
+                Toggle("启用网页收藏", isOn: $isEnabled)
+                    .toggleStyle(.switch)
+                Picker("收藏到", selection: Binding(
+                    get: { destination },
+                    set: { selectDestination($0) }
+                )) {
+                    if destination == .disabled {
+                        Text("请选择").tag(CollectionDestination.disabled)
+                    }
+                    Text("Notion").tag(CollectionDestination.notion)
+                    Text("Cubox").tag(CollectionDestination.cubox)
+                }
+                .pickerStyle(.menu)
+
+                Text("将公开网页链接拖到刘海区域或悬浮球，也可以复制链接后点击工作台的剪贴板按钮。关闭时会保留已选去向。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                if destinationSaveFailed {
+                    Text("保存收藏去向失败，请重试。")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
+        }
+    }
+
+    private func selectDestination(_ selection: CollectionDestination) {
+        do {
+            try destinationStore.select(selection)
+            destination = selection
+            destinationSaveFailed = false
+        } catch {
+            destinationSaveFailed = true
+        }
+    }
+}
