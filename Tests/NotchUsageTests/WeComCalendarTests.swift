@@ -37,6 +37,34 @@ enum WeComCalendarTests {
             TestCase.expectEqual((try? store.load()) == nil, true)
         }
 
+        TestCase.run("重启后恢复同一企微账号的日历列表，断开时清除列表") {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            let account = "fixture@example.test"
+            let fetchedAt = Date(timeIntervalSince1970: 2_000_000_000)
+            let source = WeComCalendarSource(id: "fixture-id", title: "工作日历")
+            let store = FileWeComCalendarCredentialStore(applicationSupportRoot: root)
+            try store.save(.init(account: account, password: "fixture-password"))
+            TestCase.expectEqual(try store.loadSources(for: account) == nil, true)
+            try store.saveSources([source], for: account, fetchedAt: fetchedAt)
+
+            let relaunched = FileWeComCalendarCredentialStore(applicationSupportRoot: root)
+            let restored = try relaunched.loadSources(for: account)
+            TestCase.expectEqual(restored?.sources.map(\.title), [source.title])
+            TestCase.expectEqual(restored?.isFresh(at: fetchedAt.addingTimeInterval(899)), true)
+            TestCase.expectEqual(restored?.isFresh(at: fetchedAt.addingTimeInterval(900)), false)
+            TestCase.expectEqual(try relaunched.loadSources(for: "other@example.test") == nil, true)
+            let cache = root.appendingPathComponent("Nexus/wecom-calendar-sources.json")
+            let permissions = try FileManager.default.attributesOfItem(atPath: cache.path)[.posixPermissions] as? NSNumber
+            TestCase.expectEqual(permissions?.intValue, 0o600)
+            TestCase.expectEqual(try Data(contentsOf: cache).range(of: Data("fixture-password".utf8)) == nil, true)
+
+            try relaunched.clear()
+            TestCase.expectEqual(try relaunched.loadSources(for: account) == nil, true)
+        }
+
         TestCase.run("迁移到本机日历时保留卡片，清除旧企微远程地址") {
             let data = Data("""
             {

@@ -13,20 +13,26 @@ struct WeComCalendarSettingsView: View {
     var body: some View {
         GroupBox("企业微信日历") {
             VStack(alignment: .leading, spacing: 12) {
-                if !model.sources.isEmpty && !model.needsCredentials {
+                if model.hasSavedConnection {
                     Label("已保存连接", systemImage: "checkmark.circle")
                         .font(.subheadline.weight(.medium))
-                    Picker("工作台显示的日历", selection: $sourceID) {
-                        Text("请选择日历").tag(nil as String?)
-                        if let sourceID, !model.sources.contains(where: { $0.id == sourceID }) {
-                            Text("已选日历暂不可用").tag(Optional(sourceID))
-                        }
-                        ForEach(model.sources) { source in
-                            Text(source.title).tag(Optional(source.id))
+                    if !model.sources.isEmpty {
+                        Picker("工作台显示的日历", selection: $sourceID) {
+                            Text("请选择日历").tag(nil as String?)
+                            if let sourceID, !model.sources.contains(where: { $0.id == sourceID }) {
+                                Text("已选日历暂不可用").tag(Optional(sourceID))
+                            }
+                            ForEach(model.sources) { source in
+                                Text(source.title).tag(Optional(source.id))
+                            }
                         }
                     }
-                    Button("断开连接") {
-                        if model.disconnect() { sourceID = nil }
+                    HStack {
+                        Button("刷新日历列表") { model.loadSources(force: true) }
+                            .disabled(model.isConnecting)
+                        Button("断开连接") {
+                            if model.disconnect() { sourceID = nil }
+                        }
                     }
                 } else {
                     Text("手动连接")
@@ -58,7 +64,8 @@ struct WeComCalendarSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 if model.isConnecting {
-                    ProgressView("正在连接企业微信日历…").controlSize(.small)
+                    ProgressView(model.hasSavedConnection ? "正在更新日历列表…" : "正在连接企业微信日历…")
+                        .controlSize(.small)
                 } else if let message = model.settingsMessage {
                     Text(message)
                         .font(.caption)
@@ -68,6 +75,6 @@ struct WeComCalendarSettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 4)
         }
-        .task { await model.loadSources() }
+        .onAppear { model.loadSources() }
     }
 }

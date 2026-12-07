@@ -1,14 +1,35 @@
 import Darwin
 import Foundation
 
+public struct WeComCalendarSourceSnapshot: Codable, Sendable {
+    public let sources: [WeComCalendarSource]
+    public let fetchedAt: Date
+
+    public init(sources: [WeComCalendarSource], fetchedAt: Date) {
+        self.sources = sources
+        self.fetchedAt = fetchedAt
+    }
+
+    public func isFresh(at now: Date) -> Bool {
+        (0..<(15 * 60)).contains(now.timeIntervalSince(fetchedAt))
+    }
+}
+
 public struct FileWeComCalendarCredentialStore: Sendable {
+    private struct SavedSources: Codable {
+        let account: String
+        let snapshot: WeComCalendarSourceSnapshot
+    }
+
     private let file: NexusPrivateJSONFile
+    private let sourcesFile: NexusPrivateJSONFile
 
     public init(
         applicationSupportRoot: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!,
         expectedUserID: uid_t = getuid()
     ) {
         file = .init(applicationSupportRoot: applicationSupportRoot, fileName: "wecom-calendar.json", expectedUserID: expectedUserID)
+        sourcesFile = .init(applicationSupportRoot: applicationSupportRoot, fileName: "wecom-calendar-sources.json", expectedUserID: expectedUserID)
     }
 
     public func load() throws -> WeComCalendarCredential? {
@@ -34,6 +55,18 @@ public struct FileWeComCalendarCredentialStore: Sendable {
         } catch {
             throw WeComCalendarCredentialStoreError.clearFailed
         }
+        try? sourcesFile.clear()
+    }
+
+    public func loadSources(for account: String) throws -> WeComCalendarSourceSnapshot? {
+        guard let data = try sourcesFile.load() else { return nil }
+        let saved = try JSONDecoder().decode(SavedSources.self, from: data)
+        return saved.account == account ? saved.snapshot : nil
+    }
+
+    public func saveSources(_ sources: [WeComCalendarSource], for account: String, fetchedAt: Date) throws {
+        let snapshot = WeComCalendarSourceSnapshot(sources: sources, fetchedAt: fetchedAt)
+        try sourcesFile.save(JSONEncoder().encode(SavedSources(account: account, snapshot: snapshot)))
     }
 }
 

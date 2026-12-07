@@ -23,9 +23,14 @@ public enum WeComCalendarError: LocalizedError {
     }
 }
 
-public struct WeComCalendarSource: Identifiable, Sendable {
+public struct WeComCalendarSource: Identifiable, Codable, Sendable {
     public let id: String
     public let title: String
+
+    public init(id: String, title: String) {
+        self.id = id
+        self.title = title
+    }
 }
 
 public actor WeComCalendarClient {

@@ -14,53 +14,86 @@ final class WeComCalendarModel: ObservableObject {
 
     private let client = WeComCalendarClient()
     private let credentialStore = FileWeComCalendarCredentialStore()
-    private var credential: WeComCalendarCredential?
+    @Published private var credential: WeComCalendarCredential?
+    private var sourceSnapshot: WeComCalendarSourceSnapshot?
+    private var sourceTask: Task<Void, Never>?
     private var currentSourceID: String?
     private var lastRequest: Date?
     private var refreshTask: Task<Void, Never>?
     private var refreshID = UUID()
 
-    func loadSources() async {
-        guard sources.isEmpty else { return }
-        await connect(using: {
-            if let credential { return credential }
-            return try credentialStore.load()
-        }, save: false)
+    var hasSavedConnection: Bool { credential != nil && !needsCredentials }
+
+    init() {
+        restoreConnection()
+    }
+
+    func loadSources(force: Bool = false) {
+        guard sourceTask == nil, !isConnecting else { return }
+        restoreConnection()
+        guard hasSavedConnection, let credential else { return }
+        if !force, sourceSnapshot?.isFresh(at: .now) == true { return }
+
+        sourceTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.sourceTask = nil }
+            await self.connect(using: credential, save: false)
+        }
     }
 
     func connect(account: String, password: String) async -> Bool {
-        await connect { .init(account: account, password: password) }
+        await connect(using: .init(account: account, password: password), save: true)
     }
 
     @discardableResult
-    private func connect(
-        using fetchCredential: () throws -> WeComCalendarCredential?, save: Bool = true
-    ) async -> Bool {
-        guard !isConnecting else { return false }
+    private func connect(using candidate: WeComCalendarCredential, save: Bool) async -> Bool {
+        guard !isConnecting, !Task.isCancelled else { return false }
         isConnecting = true
         settingsMessage = nil
         defer { isConnecting = false }
         do {
-            guard let candidate = try fetchCredential() else {
-                needsCredentials = true
-                return false
-            }
             let found = try await client.calendars(credential: candidate)
-            if save { try credentialStore.save(candidate) }
-            if save || needsCredentials { cancelRefresh() }
+            try Task.checkCancellation()
+            if save {
+                try credentialStore.save(candidate)
+                cancelRefresh()
+                events = []
+                calendarMessage = nil
+            }
+            let fetchedAt = Date.now
+            try? credentialStore.saveSources(found, for: candidate.account, fetchedAt: fetchedAt)
+            sourceSnapshot = .init(sources: found, fetchedAt: fetchedAt)
             needsCredentials = false
             credential = candidate
             sources = found
-            calendarMessage = nil
             settingsMessage = save ? "连接已保存，找到 \(found.count) 个企微日历。" : nil
-            refresh(sourceID: currentSourceID, force: true)
+            if save {
+                let selected = found.first(where: { $0.id == currentSourceID })
+                refresh(sourceID: selected?.id, force: true)
+            }
             return true
         } catch {
+            guard !Task.isCancelled else { return false }
             if !save, requiresCredentialEntry(after: error) {
                 needsCredentials = true
             }
             settingsMessage = message(for: error)
             return false
+        }
+    }
+
+    private func restoreConnection() {
+        guard credential == nil else { return }
+        do {
+            credential = try credentialStore.load()
+            needsCredentials = credential == nil
+            if let credential, let saved = try? credentialStore.loadSources(for: credential.account) {
+                sourceSnapshot = saved
+                sources = saved.sources
+            }
+        } catch {
+            needsCredentials = true
+            settingsMessage = message(for: error)
         }
     }
 
@@ -88,12 +121,12 @@ final class WeComCalendarModel: ObservableObject {
                 }
             }
             do {
-                guard let credential = try self.credential ?? self.credentialStore.load() else {
+                self.restoreConnection()
+                guard let credential = self.credential else {
                     self.needsCredentials = true
                     self.calendarMessage = "请填写企微日历同步账号和同步密码。"
                     return
                 }
-                self.credential = credential
                 let fetched = try await self.client.events(credential: credential, sourceID: sourceID)
                 guard self.refreshID == id else { return }
                 self.needsCredentials = false
@@ -112,8 +145,10 @@ final class WeComCalendarModel: ObservableObject {
     func disconnect() -> Bool {
         do {
             try credentialStore.clear()
+            sourceTask?.cancel()
             cancelRefresh()
             credential = nil
+            sourceSnapshot = nil
             sources = []
             events = []
             needsCredentials = true
