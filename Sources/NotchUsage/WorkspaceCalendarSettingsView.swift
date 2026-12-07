@@ -32,6 +32,16 @@ struct WorkspaceCalendarSettingsView: View {
     private var localSettings: some View {
         GroupBox("macOS 本地日历") {
             VStack(alignment: .leading, spacing: 12) {
+                if localModel.canRead || !localModel.canRequestAccess {
+                    Button("管理日历授权") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    Text("在系统设置的「日历」中关闭 Nexus，可撤销对本地日历的访问。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 if localModel.canRead {
                     localSources
                 } else if localModel.canRequestAccess {
@@ -45,11 +55,6 @@ struct WorkspaceCalendarSettingsView: View {
                     }
                 } else {
                     Text("Nexus 没有日历访问权限。")
-                    Button("打开系统日历权限") {
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
-                            NSWorkspace.shared.open(url)
-                        }
-                    }
                 }
                 if let error = localModel.errorMessage {
                     Text(error).font(.caption).foregroundStyle(.secondary)

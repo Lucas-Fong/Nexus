@@ -83,10 +83,7 @@ final class LocalCalendarModel: ObservableObject {
     func refresh(sourceIDs: Set<String>) {
         currentSourceIDs = sourceIDs
         updateAuthorization()
-        guard canRead else {
-            updateEvents([], message: "请授权读取 macOS 本地日历")
-            return
-        }
+        guard canRead else { return }
         guard !sourceIDs.isEmpty else {
             updateEvents([], message: "请选择要在工作台显示的日历")
             return
@@ -128,7 +125,10 @@ final class LocalCalendarModel: ObservableObject {
     private func updateAuthorization() {
         let status = EKEventStore.authorizationStatus(for: .event)
         if authorization != status { authorization = status }
-        if !canRead && !sources.isEmpty { sources = [] }
+        if !canRead {
+            if !sources.isEmpty { sources = [] }
+            updateEvents([], message: "请授权读取 macOS 本地日历")
+        }
     }
 
     private func updateEvents(_ available: [WorkspaceCalendarEvent], message: String?) {
