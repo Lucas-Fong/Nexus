@@ -29,9 +29,10 @@ final class WeComCalendarModel: ObservableObject {
         restoreConnection()
     }
 
-    func loadSources(force: Bool = false) {
+    func loadSources(selectedSourceID: String?, force: Bool = false) {
         guard sourceTask == nil, !isConnecting else { return }
         restoreConnection()
+        guard selectedSourceID == nil || force else { return }
         guard hasSavedConnection, let credential else { return }
         if !force, sourceSnapshot?.isFresh(at: .now) == true { return }
 

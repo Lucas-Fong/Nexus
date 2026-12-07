@@ -16,11 +16,11 @@ struct WeComCalendarSettingsView: View {
                 if model.hasSavedConnection {
                     Label("已保存连接", systemImage: "checkmark.circle")
                         .font(.subheadline.weight(.medium))
-                    if !model.sources.isEmpty {
+                    if sourceID != nil || !model.sources.isEmpty {
                         Picker("工作台显示的日历", selection: $sourceID) {
                             Text("请选择日历").tag(nil as String?)
                             if let sourceID, !model.sources.contains(where: { $0.id == sourceID }) {
-                                Text("已选日历暂不可用").tag(Optional(sourceID))
+                                Text("已选企微日历").tag(Optional(sourceID))
                             }
                             ForEach(model.sources) { source in
                                 Text(source.title).tag(Optional(source.id))
@@ -28,8 +28,10 @@ struct WeComCalendarSettingsView: View {
                         }
                     }
                     HStack {
-                        Button("刷新日历列表") { model.loadSources(force: true) }
-                            .disabled(model.isConnecting)
+                        Button("刷新日历列表") {
+                            model.loadSources(selectedSourceID: sourceID, force: true)
+                        }
+                        .disabled(model.isConnecting)
                         Button("断开连接") {
                             if model.disconnect() { sourceID = nil }
                         }
@@ -52,14 +54,14 @@ struct WeComCalendarSettingsView: View {
                                 account = ""
                                 password = ""
                                 if !model.sources.contains(where: { $0.id == sourceID }) {
-                                    sourceID = model.sources.count == 1 ? model.sources.first?.id : nil
+                                    sourceID = nil
                                 }
                             }
                         }
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(model.isConnecting || syncAccount.isEmpty || syncPassword.isEmpty)
-                    Text("连接成功后保存在本机，下次打开 Nexus 会自动同步。")
+                    Text("连接后选择工作台要显示的日历。Nexus 会自动同步所选日历。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -75,6 +77,6 @@ struct WeComCalendarSettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 4)
         }
-        .onAppear { model.loadSources() }
+        .onAppear { model.loadSources(selectedSourceID: sourceID) }
     }
 }
