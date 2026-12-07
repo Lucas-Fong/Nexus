@@ -36,6 +36,8 @@ public struct WeComCalendarSource: Identifiable, Codable, Sendable {
 public actor WeComCalendarClient {
     public static let server = "caldav.wecom.work"
     fileprivate static let endpoint = URL(string: "https://\(server)/calendar/")!
+    private static let batchSize = 64
+    private static let concurrentDownloads = 12
     private struct CalendarResource: Hashable, Sendable {
         var url: URL
         var etag: String?
@@ -110,13 +112,35 @@ public actor WeComCalendarClient {
                 resources.append(.init(url: resource, etag: etag.flatMap { $0.isEmpty ? nil : $0 }))
             }
         }
-        // WeCom can return the event resource href without the requested calendar-data property.
+        // WeCom's calendar-query can return resource URLs without any calendar-data.
         let resourcesToFetch = resources.filter { $0.etag == nil || resourceCache[$0] == nil }
         var readings = resourceCache
-        for startIndex in stride(from: 0, to: resourcesToFetch.count, by: 8) {
-            let endIndex = min(startIndex + 8, resourcesToFetch.count)
-            let retrieved = try await withThrowingTaskGroup(of: (CalendarResource, String).self) { group in
-                for resource in resourcesToFetch[startIndex..<endIndex] {
+        var missing: [CalendarResource] = []
+        var useBatch = resourcesToFetch.count > 1
+        for startIndex in stride(from: 0, to: resourcesToFetch.count, by: Self.batchSize) {
+            let endIndex = min(startIndex + Self.batchSize, resourcesToFetch.count)
+            let batch = resourcesToFetch[startIndex..<endIndex]
+            guard useBatch else {
+                missing.append(contentsOf: batch)
+                continue
+            }
+            let returned = (try? await calendarDataBatch(session, credential, calendarURL: url, resources: batch)) ?? [:]
+            try Task.checkCancellation()
+            useBatch = !returned.isEmpty
+            for resource in batch {
+                if let data = returned[resource.url] {
+                    readings[resource] = data
+                } else {
+                    missing.append(resource)
+                }
+            }
+        }
+
+        if !missing.isEmpty {
+            try await withThrowingTaskGroup(of: (CalendarResource, String).self) { group in
+                var pending = missing.makeIterator()
+                func enqueueNext() {
+                    guard let resource = pending.next() else { return }
                     group.addTask {
                         let data = try await self.send(session, credential, url: resource.url, verb: "GET")
                         guard let text = String(data: data, encoding: .utf8), text.contains("BEGIN:VCALENDAR") else {
@@ -125,11 +149,12 @@ public actor WeComCalendarClient {
                         return (resource, text)
                     }
                 }
-                var results: [(CalendarResource, String)] = []
-                for try await result in group { results.append(result) }
-                return results
+                for _ in 0..<min(Self.concurrentDownloads, missing.count) { enqueueNext() }
+                while let (resource, data) = try await group.next() {
+                    readings[resource] = data
+                    enqueueNext()
+                }
             }
-            for (resource, data) in retrieved { readings[resource] = data }
         }
         try Task.checkCancellation()
         resourceCache = [:]
@@ -143,11 +168,43 @@ public actor WeComCalendarClient {
         return Set(events).filter { $0.start < end && $0.end >= start }.sorted(by: WorkspaceCalendarEvent.ordered)
     }
 
+    private func calendarDataBatch(
+        _ session: URLSession, _ credential: WeComCalendarCredential,
+        calendarURL: URL, resources: ArraySlice<CalendarResource>
+    ) async throws -> [URL: String] {
+        let requested = Set(resources.map(\.url))
+        let hrefs = resources.map { resource in
+            let components = URLComponents(url: resource.url, resolvingAgainstBaseURL: false)
+            var href = components?.percentEncodedPath ?? resource.url.path
+            if let query = components?.percentEncodedQuery { href += "?\(query)" }
+            return XMLElement(name: "d:href", stringValue: href).xmlString
+        }.joined()
+        let body = """
+        <c:calendar-multiget xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+          <d:prop><d:getetag/><c:calendar-data/></d:prop>
+          \(hrefs)
+        </c:calendar-multiget>
+        """
+        // WeCom accepts this report only when Depth is omitted.
+        let document = try await request(session, credential, url: calendarURL, verb: "REPORT", depth: nil, body: body)
+        let entries = try document.nodes(forXPath: "/*[local-name()='multistatus']/*[local-name()='response']")
+        var fetched: [URL: String] = [:]
+        for entry in entries {
+            guard let href = try entry.nodes(forXPath: "./*[local-name()='href']").first?.stringValue?
+                        .trimmingCharacters(in: .whitespacesAndNewlines),
+                  let url = URL(string: href, relativeTo: calendarURL)?.absoluteURL, requested.contains(url),
+                  let text = try entry.nodes(forXPath: ".//*[local-name()='calendar-data']").first?.stringValue,
+                  text.contains("BEGIN:VCALENDAR") else { continue }
+            fetched[url] = text
+        }
+        return fetched
+    }
+
     private func makeSession() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 20
         config.timeoutIntervalForResource = 30
-        config.httpMaximumConnectionsPerHost = 8
+        config.httpMaximumConnectionsPerHost = Self.concurrentDownloads
         config.urlCredentialStorage = nil
         return URLSession(configuration: config, delegate: WeComCalendarRedirectPolicy(), delegateQueue: nil)
     }
@@ -160,7 +217,7 @@ public actor WeComCalendarClient {
     }
 
     private func request(
-        _ session: URLSession, _ credential: WeComCalendarCredential, url: URL, verb: String, depth: String, body: String
+        _ session: URLSession, _ credential: WeComCalendarCredential, url: URL, verb: String, depth: String?, body: String
     ) async throws -> XMLDocument {
         let data = try await send(session, credential, url: url, verb: verb, depth: depth, body: body)
         return try XMLDocument(data: data, options: [.nodeLoadExternalEntitiesNever])
