@@ -500,7 +500,8 @@ struct UsageCardView: View {
             }
             let status = usesLocalCalendar ? localCalendarModel.calendarMessage
                 : weComCalendarModel.calendarMessage ?? (weComCalendarModel.isRefreshing ? weComLoadingMessage : nil)
-            let display = status ?? "所选日历未来 7 天暂无日程"
+            let emptyMessage = usesLocalCalendar ? "所选日历未来 7 天暂无日程" : "企微接口未返回后续日程"
+            let display = status ?? emptyMessage
             Text(display).font(.system(size: calendarFontSize.points(11))).foregroundStyle(.secondary)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1409,6 +1410,9 @@ struct UsageCardView: View {
                     return .init(state: .warning, detail: "\(message) · 已显示今天的日程")
                 }
                 return .init(state: .error, detail: message)
+            }
+            if weComCalendarModel.lastSyncedAt != nil && weComCalendarModel.events.isEmpty {
+                return .init(state: .ready, detail: "企微接口未返回后续日程")
             }
         }
         return .init(state: .ready, detail: "日程可用")
