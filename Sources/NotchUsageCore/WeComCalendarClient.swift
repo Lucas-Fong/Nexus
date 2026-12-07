@@ -42,6 +42,13 @@ public actor WeComCalendarClient {
         var url: URL
         var etag: String?
     }
+
+    private struct CalendarDocuments {
+        let inline: [String]
+        let resources: [CalendarResource: String]
+
+        var texts: [String] { inline + Array(resources.values) }
+    }
     private var resourceCache: [CalendarResource: String] = [:]
 
     public init() {}
@@ -74,7 +81,8 @@ public actor WeComCalendarClient {
         credential: WeComCalendarCredential,
         sourceID: String,
         now: Date = .now,
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        onFirstDay: (@Sendable ([WorkspaceCalendarEvent]) async -> Void)? = nil
     ) async throws -> [WorkspaceCalendarEvent] {
         guard let url = URL(string: sourceID), Self.isServiceURL(url) else { throw WeComCalendarError.invalidResponse }
         let session = makeSession()
@@ -82,13 +90,49 @@ public actor WeComCalendarClient {
 
         let start = calendar.startOfDay(for: now)
         let end = calendar.date(byAdding: .day, value: 7, to: start) ?? now.addingTimeInterval(7 * 86400)
-        // WeCom reports recurring resources using recent instances, without expanding future ones.
-        let lookupStart = calendar.date(byAdding: .day, value: -14, to: start) ?? start
+        // Look back five days for recurrence rules that WeCom may only return with recent instances.
+        let lookupStart = calendar.date(byAdding: .day, value: -5, to: start) ?? start
+        var cached = resourceCache
+        if let onFirstDay, let tomorrow = calendar.date(byAdding: .day, value: 1, to: start), tomorrow < end {
+            do {
+                let first = try await calendarDocuments(
+                    session, credential, calendarURL: url, interval: start..<tomorrow, cached: cached
+                )
+                try Task.checkCancellation()
+                await onFirstDay(Self.decodeEvents(first, in: start..<tomorrow, timeZone: calendar.timeZone))
+                cached.merge(first.resources) { _, latest in latest }
+            } catch WeComCalendarError.credentialsRejected {
+                throw WeComCalendarError.credentialsRejected
+            } catch {
+                // The full query can still succeed if the preview fails.
+            }
+            try Task.checkCancellation()
+        }
+        let documents = try await calendarDocuments(
+            session, credential, calendarURL: url, interval: lookupStart..<end, cached: cached
+        )
+        try Task.checkCancellation()
+        resourceCache = documents.resources.filter { $0.key.etag != nil }
+        return Self.decodeEvents(documents, in: start..<end, timeZone: calendar.timeZone)
+    }
+
+    private static func decodeEvents(
+        _ documents: CalendarDocuments, in interval: Range<Date>, timeZone: TimeZone
+    ) -> [WorkspaceCalendarEvent] {
+        let events = WorkspaceCalendarEvent.parse(documents.texts, in: interval, timeZone: timeZone)
+        return Set(events).filter { $0.start < interval.upperBound && $0.end >= interval.lowerBound }
+            .sorted(by: WorkspaceCalendarEvent.ordered)
+    }
+
+    private func calendarDocuments(
+        _ session: URLSession, _ credential: WeComCalendarCredential, calendarURL url: URL,
+        interval: Range<Date>, cached: [CalendarResource: String]
+    ) async throws -> CalendarDocuments {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
-        let range = "start=\"\(formatter.string(from: lookupStart))\" end=\"\(formatter.string(from: end))\""
+        let range = "start=\"\(formatter.string(from: interval.lowerBound))\" end=\"\(formatter.string(from: interval.upperBound))\""
         let query = """
         <c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
           <d:prop><d:getetag/><c:calendar-data/></d:prop>
@@ -113,8 +157,8 @@ public actor WeComCalendarClient {
             }
         }
         // WeCom's calendar-query can return resource URLs without any calendar-data.
-        let resourcesToFetch = resources.filter { $0.etag == nil || resourceCache[$0] == nil }
-        var readings = resourceCache
+        let resourcesToFetch = resources.filter { $0.etag == nil || cached[$0] == nil }
+        var readings = cached
         var missing: [CalendarResource] = []
         var useBatch = resourcesToFetch.count > 1
         for startIndex in stride(from: 0, to: resourcesToFetch.count, by: Self.batchSize) {
@@ -157,15 +201,11 @@ public actor WeComCalendarClient {
             }
         }
         try Task.checkCancellation()
-        resourceCache = [:]
+        var requestedReadings: [CalendarResource: String] = [:]
         for resource in resources {
-            if let data = readings[resource] {
-                eventData.append(data)
-                if resource.etag != nil { resourceCache[resource] = data }
-            }
+            requestedReadings[resource] = readings[resource]
         }
-        let events = WorkspaceCalendarEvent.parse(eventData, in: start..<end, timeZone: calendar.timeZone)
-        return Set(events).filter { $0.start < end && $0.end >= start }.sorted(by: WorkspaceCalendarEvent.ordered)
+        return CalendarDocuments(inline: eventData, resources: requestedReadings)
     }
 
     private func calendarDataBatch(

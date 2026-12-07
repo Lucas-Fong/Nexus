@@ -491,8 +491,13 @@ struct UsageCardView: View {
                 .font(.system(size: calendarFontSize.points(11)))
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            let weComLoadingMessage = weComCalendarModel.lastSyncedAt == nil
-                ? "正在读取企业微信日历…" : "上次同步暂无后续日程，正在更新…"
+            let weComLoadingMessage = if weComCalendarModel.hasLoadedFirstDay {
+                "暂未读取到今天的日程，正在补齐…"
+            } else if weComCalendarModel.lastSyncedAt != nil {
+                "上次同步暂无后续日程，正在更新…"
+            } else {
+                "正在读取企业微信日历…"
+            }
             let status = usesLocalCalendar ? localCalendarModel.calendarMessage
                 : weComCalendarModel.calendarMessage ?? (weComCalendarModel.isRefreshing ? weComLoadingMessage : nil)
             let display = status ?? "所选日历未来 7 天暂无日程"
@@ -1390,7 +1395,8 @@ struct UsageCardView: View {
             if let message = localCalendarModel.calendarMessage { return .init(state: .error, detail: message) }
         } else {
             if weComCalendarModel.isConnecting || weComCalendarModel.isRefreshing {
-                return .init(state: .busy, detail: "正在同步日程…")
+                let detail = weComCalendarModel.hasLoadedFirstDay ? "今天已读取，正在补齐其他日程…" : "正在同步日程…"
+                return .init(state: .busy, detail: detail)
             }
             guard preferences.weComCalendarSourceID != nil else {
                 return .init(state: .unconfigured, detail: "尚未选择企业微信日历")
@@ -1398,6 +1404,9 @@ struct UsageCardView: View {
             if let message = weComCalendarModel.calendarMessage {
                 if weComCalendarModel.lastSyncedAt != nil {
                     return .init(state: .warning, detail: "\(message) · 显示上次同步结果")
+                }
+                if weComCalendarModel.hasLoadedFirstDay {
+                    return .init(state: .warning, detail: "\(message) · 已显示今天的日程")
                 }
                 return .init(state: .error, detail: message)
             }

@@ -7,6 +7,7 @@ final class WeComCalendarModel: ObservableObject {
     @Published private(set) var sources: [WeComCalendarSource] = []
     @Published private(set) var events: [WorkspaceCalendarEvent] = []
     @Published private(set) var lastSyncedAt: Date?
+    @Published private(set) var hasLoadedFirstDay = false
     @Published private(set) var isConnecting = false
     @Published private(set) var isRefreshing = false
     @Published private(set) var needsCredentials = false
@@ -131,11 +132,21 @@ final class WeComCalendarModel: ObservableObject {
                     self.calendarMessage = "请填写企微日历同步账号和同步密码。"
                     return
                 }
-                let fetched = try await self.client.events(credential: credential, sourceID: sourceID)
+                let onFirstDay: (@Sendable ([WorkspaceCalendarEvent]) async -> Void)?
+                if WorkspaceCalendarEvent.upcoming(in: self.events).isEmpty {
+                    self.hasLoadedFirstDay = false
+                    onFirstDay = { [weak self] events in
+                        await self?.showFirstDay(events, refreshID: id)
+                    }
+                } else {
+                    onFirstDay = nil
+                }
+                let fetched = try await self.client.events(credential: credential, sourceID: sourceID, onFirstDay: onFirstDay)
                 guard self.refreshID == id else { return }
                 let fetchedAt = Date.now
                 self.needsCredentials = false
                 self.events = fetched
+                self.hasLoadedFirstDay = false
                 self.lastSyncedAt = fetchedAt
                 self.calendarMessage = nil
                 try? self.credentialStore.saveAgenda(fetched, for: credential.account, sourceID: sourceID, fetchedAt: fetchedAt)
@@ -185,7 +196,14 @@ final class WeComCalendarModel: ObservableObject {
 
     private func clearDisplayedAgenda() {
         events = []
+        hasLoadedFirstDay = false
         lastSyncedAt = nil
+    }
+
+    private func showFirstDay(_ today: [WorkspaceCalendarEvent], refreshID: UUID) {
+        guard self.refreshID == refreshID else { return }
+        events = today
+        hasLoadedFirstDay = true
     }
 
     private func requireCredentialsAgain() {
