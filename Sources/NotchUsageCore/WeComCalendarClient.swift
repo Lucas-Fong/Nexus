@@ -88,18 +88,16 @@ public actor WeComCalendarClient {
         let session = makeSession()
         defer { session.invalidateAndCancel() }
 
-        let start = calendar.startOfDay(for: now)
-        let end = calendar.date(byAdding: .day, value: 7, to: start) ?? now.addingTimeInterval(7 * 86400)
-        // Look back five days for recurrence rules that WeCom may only return with recent instances.
-        let lookupStart = calendar.date(byAdding: .day, value: -5, to: start) ?? start
+        let today = calendar.startOfDay(for: now)
+        let end = calendar.date(byAdding: .day, value: 7, to: today) ?? now.addingTimeInterval(7 * 86400)
         var cached = resourceCache
-        if let onFirstDay, let tomorrow = calendar.date(byAdding: .day, value: 1, to: start), tomorrow < end {
+        if let onFirstDay, let tomorrow = calendar.date(byAdding: .day, value: 1, to: today), now < tomorrow, tomorrow < end {
             do {
                 let first = try await calendarDocuments(
-                    session, credential, calendarURL: url, interval: start..<tomorrow, cached: cached
+                    session, credential, calendarURL: url, interval: now..<tomorrow, cached: cached
                 )
                 try Task.checkCancellation()
-                await onFirstDay(Self.decodeEvents(first, in: start..<tomorrow, timeZone: calendar.timeZone))
+                await onFirstDay(Self.decodeEvents(first, in: now..<tomorrow, timeZone: calendar.timeZone))
                 cached.merge(first.resources) { _, latest in latest }
             } catch WeComCalendarError.credentialsRejected {
                 throw WeComCalendarError.credentialsRejected
@@ -109,19 +107,18 @@ public actor WeComCalendarClient {
             try Task.checkCancellation()
         }
         let documents = try await calendarDocuments(
-            session, credential, calendarURL: url, interval: lookupStart..<end, cached: cached
+            session, credential, calendarURL: url, interval: now..<end, cached: cached
         )
         try Task.checkCancellation()
         resourceCache = documents.resources.filter { $0.key.etag != nil }
-        return Self.decodeEvents(documents, in: start..<end, timeZone: calendar.timeZone)
+        return Self.decodeEvents(documents, in: now..<end, timeZone: calendar.timeZone)
     }
 
     private static func decodeEvents(
         _ documents: CalendarDocuments, in interval: Range<Date>, timeZone: TimeZone
     ) -> [WorkspaceCalendarEvent] {
         let events = WorkspaceCalendarEvent.parse(documents.texts, in: interval, timeZone: timeZone)
-        return Set(events).filter { $0.start < interval.upperBound && $0.end >= interval.lowerBound }
-            .sorted(by: WorkspaceCalendarEvent.ordered)
+        return WorkspaceCalendarEvent.upcoming(in: events.filter { $0.start < interval.upperBound }, now: interval.lowerBound)
     }
 
     private func calendarDocuments(
