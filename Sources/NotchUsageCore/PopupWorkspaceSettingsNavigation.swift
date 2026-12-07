@@ -62,6 +62,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
     case workBuddy = "WorkBuddy"
     case muse = "Muse"
     case tickTick = "滴答清单"
+    case calendar = "日历"
     case notion = "Notion"
     case cubox = "Cubox"
     case collection = "网页收藏"
@@ -74,7 +75,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
             .common
         case .codex, .chatModel, .workBuddy, .muse:
             .aiPlatforms
-        case .tickTick, .notion, .cubox:
+        case .tickTick, .calendar, .notion, .cubox:
             .tools
         case .collection:
             .featureEntries
@@ -95,6 +96,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .muse: .application(.muse)
         case .workBuddy: .application(.workBuddy)
         case .tickTick: .application(.tickTick)
+        case .calendar: .system("calendar")
         case .collection: .system("bookmark")
         case .notion: .application(.notion)
         case .cubox: .application(.cubox)
@@ -108,13 +110,14 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
     public var subtitle: String {
         switch self {
         case .display: "设置工作台入口和菜单栏图标，调整应用显示顺序。"
-        case .appearance: "调整 Nexus 的外观。"
+        case .appearance: "设置主题和各应用在工作台中的字号。"
         case .support: "下载当前运行期间的脱敏错误日志。"
         case .codex: "检查 Codex 本地状态，设置额度显示和新任务工作目录。"
         case .chatModel: "选择 DeepSeek、OpenAI（GPT）或配置兼容接口。"
         case .muse: "连接个人版 Muse 的主聊天，设置刘海工作台显示。"
         case .workBuddy: "检测本机 WorkBuddy CLI，设置工作台状态显示。"
         case .tickTick: "管理 Open API 连接、默认清单和工作台任务。"
+        case .calendar: "选择 macOS 本地日历或企业微信，在工作台查看下一场日程。"
         case .collection: "开启网页收藏并选择保存去向。"
         case .notion: "管理会议纪要、笔记快捷键和网页收藏接入。"
         case .cubox: "设置 Cubox 收藏 API 和默认收藏夹。"

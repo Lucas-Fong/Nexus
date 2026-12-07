@@ -357,7 +357,7 @@ public struct WebArticle: Equatable, Sendable {
         case let .quote(text):
             return textChunks(text, maximumCharacters: maximumCharacters).map(NotionPageBlock.quote)
         case let .richText(kind, runs):
-            return richTextChunks(runs, maximumCharacters: maximumCharacters).map {
+            return Self.richTextChunks(runs, maximumCharacters: maximumCharacters).map {
                 .richText(kind: kind, runs: $0)
             }
         case let .code(language, text):
@@ -386,7 +386,7 @@ public struct WebArticle: Equatable, Sendable {
         return chunks
     }
 
-    private func richTextChunks(_ runs: [WebArticleTextRun], maximumCharacters: Int) -> [[WebArticleTextRun]] {
+    static func richTextChunks(_ runs: [WebArticleTextRun], maximumCharacters: Int) -> [[WebArticleTextRun]] {
         var chunks: [[WebArticleTextRun]] = []
         var current: [WebArticleTextRun] = []
         var currentCharacterCount = 0

@@ -6,6 +6,7 @@ public enum NotionNoteLaunchResult: Equatable, Sendable {
     case invalidConfiguration
     case creationFailed
     case openFailed
+    case templateFailed
 
     public var requiresConfiguration: Bool {
         switch self {
@@ -13,7 +14,7 @@ public enum NotionNoteLaunchResult: Equatable, Sendable {
             false
         case .notConfigured, .invalidConfiguration, .creationFailed:
             true
-        case .openFailed:
+        case .openFailed, .templateFailed:
             false
         }
     }
@@ -49,7 +50,9 @@ public final class NotionNoteLauncher {
         self.titleMaker = titleMaker
     }
 
-    public func createAndOpenNote(at date: Date = Date()) async -> NotionNoteLaunchResult {
+    public func createAndOpenNote(
+        at date: Date = Date(), calendarContext: NotionCalendarPageContext? = nil
+    ) async -> NotionNoteLaunchResult {
         let configuration: NotionMeetingNotesConfiguration
         do {
             configuration = try store.load()
@@ -63,8 +66,12 @@ public final class NotionNoteLauncher {
         do {
             pageURL = try await pageCreator.createPage(
                 configuration: configuration,
-                title: titleMaker(date)
+                title: calendarContext?.title ?? titleMaker(date),
+                calendarContext: calendarContext
             )
+        } catch NotionMeetingNotesPageCreationError.templateApplicationFailed(let pageURL) {
+            _ = opener(pageURL)
+            return .templateFailed
         } catch {
             return .creationFailed
         }

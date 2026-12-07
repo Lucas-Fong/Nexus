@@ -1,0 +1,379 @@
+import Foundation
+import NotchUsageCore
+
+@MainActor
+enum WeComCalendarTests {
+    static func run() {
+        TestCase.run("手动保存企微日历凭证，新的应用实例可以恢复，断开后清除") {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            let store = FileWeComCalendarCredentialStore(applicationSupportRoot: root)
+            TestCase.expectEqual(try store.load() == nil, true)
+            try store.save(.init(account: "fixture@example.test", password: "fixture-initial"))
+            try store.save(.init(account: "fixture@example.test", password: "fixture-renewed"))
+
+            let relaunched = FileWeComCalendarCredentialStore(applicationSupportRoot: root)
+            let saved = try relaunched.load()
+            TestCase.expectEqual(saved?.account == "fixture@example.test" && saved?.password == "fixture-renewed", true)
+            let file = root.appendingPathComponent("Nexus/wecom-calendar.json")
+            let permissions = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber
+            TestCase.expectEqual(permissions?.intValue, 0o600)
+            try relaunched.clear()
+            try relaunched.clear()
+            TestCase.expectEqual(try store.load() == nil, true)
+        }
+
+        TestCase.run("拒绝读取权限过宽的企微凭证文件") {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            let store = FileWeComCalendarCredentialStore(applicationSupportRoot: root)
+            try store.save(.init(account: "fixture@example.test", password: "fixture-only"))
+            let file = root.appendingPathComponent("Nexus/wecom-calendar.json")
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+            TestCase.expectEqual((try? store.load()) == nil, true)
+        }
+
+        TestCase.run("迁移到本机日历时保留卡片，清除旧企微远程地址") {
+            let data = Data("""
+            {
+              "codexUsageEnabled": true,
+              "tickTickTasksEnabled": true,
+              "quickAddEnabled": true,
+              "appearance": "system",
+              "weComCalendarEnabled": true,
+              "weComCalendarSourceID": "https://caldav.wecom.work/calendar/example/"
+            }
+            """.utf8)
+            let migrated = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: data)
+            TestCase.expectEqual(migrated.calendarEnabled, true)
+            TestCase.expectEqual(migrated.calendarProvider, .local)
+            TestCase.expectEqual(migrated.localCalendarSourceIDs, [])
+            TestCase.expectEqual(migrated.weComCalendarSourceID, nil)
+        }
+
+        TestCase.run("本地日历单选迁移到多选，新增来源后可一起恢复") {
+            let old = Data("""
+            {
+              "codexUsageEnabled": true,
+              "tickTickTasksEnabled": true,
+              "quickAddEnabled": true,
+              "appearance": "system",
+              "calendarEnabled": true,
+              "calendarProvider": "local",
+              "localCalendarSourceID": "work"
+            }
+            """.utf8)
+            var migrated = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: old)
+            TestCase.expectEqual(migrated.localCalendarSourceIDs, ["work"])
+            migrated.localCalendarSourceIDs.insert("family")
+            let saved = try JSONEncoder().encode(migrated)
+            let restored = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: saved)
+            TestCase.expectEqual(restored.localCalendarSourceIDs, ["family", "work"])
+            TestCase.expectEqual(restored.calendarEnabled, true)
+        }
+
+        TestCase.run("企微同步凭证只需账号和密码，使用固定服务器") {
+            let expected = URL(string: "https://caldav.wecom.work/calendar/")
+            let credential = WeComCalendarCredential(account: "calendar@example.com", password: "test-password")
+            TestCase.expectEqual(credential.endpoint, expected)
+        }
+
+        TestCase.run("企微日历选择最早未结束的会议，忽略已取消日程") {
+            let fixtures = """
+            BEGIN:VCALENDAR
+            BEGIN:VEVENT
+            SUMMARY:取消的会议
+            DTSTART:20261207T080000Z
+            DTEND:20261207T090000Z
+            STATUS:CANCELLED
+            END:VEVENT
+            BEGIN:VEVENT
+            SUMMARY:已经结束
+            DTSTART:20261207T080000Z
+            DTEND:20261207T083000Z
+            END:VEVENT
+            BEGIN:VEVENT
+            SUMMARY:会前准备
+            DTSTART;VALUE=DATE:20261207
+            DTEND;VALUE=DATE:20261208
+            END:VEVENT
+            BEGIN:VEVENT
+            SUMMARY:GEO 项目\n 展示
+            DTSTART;TZID=Asia/Shanghai:20261207T170000
+            DTEND;TZID=Asia/Shanghai:20261207T173000
+            URL:https://meeting.tencent.com/example
+            END:VEVENT
+            END:VCALENDAR
+            """
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+            let formatter = ISO8601DateFormatter()
+            let now = formatter.date(from: "2026-12-07T08:45:00Z")!
+            let events = WorkspaceCalendarEvent.parse(fixtures, timeZone: calendar.timeZone)
+            let event = WorkspaceCalendarEvent.next(in: events, now: now)
+            TestCase.expectEqual(event?.title, "GEO 项目展示")
+            TestCase.expectEqual(event?.start, formatter.date(from: "2026-12-07T09:00:00Z"))
+            TestCase.expectEqual(event?.url?.absoluteString, "https://meeting.tencent.com/example")
+        }
+        TestCase.run("企微周会从重复日程原始条目生成，跳过例外并保留改期") {
+            let fixtures = """
+            BEGIN:VCALENDAR
+            BEGIN:VEVENT
+            UID:weekly
+            DTSTART;TZID=TZ08:20261201T110000
+            DTEND;TZID=TZ08:20261201T120000
+            SUMMARY:开发周会
+            LOCATION:会议室\u{005C}, 15楼
+            DESCRIPTION:讨论目标\u{005C}n核对材料
+            URL:https://meeting.tencent.com/example
+            RRULE:FREQ=WEEKLY;WKST=SU;INTERVAL=1;BYDAY=TU
+            EXDATE;TZID=TZ08:20261215T110000
+            EXDATE;TZID=TZ08:20261229T110000
+            END:VEVENT
+            BEGIN:VEVENT
+            UID:weekly
+            RECURRENCE-ID;TZID=TZ08:20261222T110000
+            DTSTART;TZID=TZ08:20261223T140000
+            DTEND;TZID=TZ08:20261223T150000
+            SUMMARY:改期的周会
+            END:VEVENT
+            END:VCALENDAR
+            """
+            let iso = ISO8601DateFormatter()
+            let range = iso.date(from: "2026-12-07T00:00:00Z")!..<iso.date(from: "2027-01-01T00:00:00Z")!
+            let days = WorkspaceCalendarEvent.parse([fixtures], in: range, timeZone: .gmt)
+                .sorted { $0.start < $1.start }
+            TestCase.expectEqual(days.map(\.title), ["开发周会", "改期的周会"])
+            TestCase.expectEqual(days.map { iso.string(from: $0.start) }, ["2026-12-08T03:00:00Z", "2026-12-23T06:00:00Z"])
+            TestCase.expectEqual(days.map { iso.string(from: $0.end) }, ["2026-12-08T04:00:00Z", "2026-12-23T07:00:00Z"])
+            TestCase.expectEqual(days.first?.location, "会议室, 15楼")
+            TestCase.expectEqual(days.first?.notes, "讨论目标\n核对材料")
+            TestCase.expectEqual(days.first?.url?.host, "meeting.tencent.com")
+            TestCase.expectEqual(days.last?.location, nil)
+        }
+
+        TestCase.run("系统日历里的企微邀请把会议室和入会链接分开，折叠重复信息") {
+            let link = URL(string: "https://work.weixin.qq.com/webapp/tm/Example?fr=b&mc=123456789")!
+            let event = WorkspaceCalendarEvent(
+                title: "评审会议", start: .now, end: .now, isAllDay: false, url: link,
+                location: "点击链接入会：  \(link.absoluteString)\\r\n会议室：15 楼协作厅",
+                notes: """
+                先看评审材料。
+                \(#"\r"#)
+                ................................\(#"\r"#)
+                同事邀请您参加企业微信会议
+                会议主题：评审会议
+                会议时间：2026/12/07 16:00-17:00 (GMT+08:00) 中国标准时间 - 北京
+
+                点击链接入会，或添加至会议列表：
+                \(link.absoluteString)
+                会议号：123 456 789
+                入会密码：1234
+                """
+            )
+            let details = WorkspaceCalendarEventDetails(event: event)
+            TestCase.expectEqual(details.location, "15 楼协作厅")
+            TestCase.expectEqual(details.meetingURL, link)
+            TestCase.expectEqual(details.attachedURL, nil)
+            TestCase.expectEqual(details.notes, "先看评审材料。\n\n会议号：123 456 789\n入会密码：1234")
+            TestCase.expectEqual(details.fullInvitation?.contains("会议主题：评审会议"), true)
+            TestCase.expectEqual(details.fullInvitation?.contains(#"\r"#), false)
+        }
+
+        TestCase.run("普通日程保留地点、备注、反斜线和附带链接") {
+            let link = URL(string: "https://example.com/review")!
+            let event = WorkspaceCalendarEvent(
+                title: "文档评审", start: .now, end: .now, isAllDay: false, url: link,
+                location: "A 座\r\n15 楼", notes: "资料见 C:\\reports\r\n会议时间：客户待确认\r请提前阅读。"
+            )
+            let details = WorkspaceCalendarEventDetails(event: event)
+            TestCase.expectEqual(details.location, "A 座\n15 楼")
+            TestCase.expectEqual(details.notes, "资料见 C:\\reports\n会议时间：客户待确认\n请提前阅读。")
+            TestCase.expectEqual(details.meetingURL, nil)
+            TestCase.expectEqual(details.attachedURL, link)
+            TestCase.expectEqual(details.fullInvitation, nil)
+        }
+
+        TestCase.run("只有正文链接的企微邀请保留独立附件和其余会议信息") {
+            let attachment = URL(string: "https://example.com/materials")!
+            let event = WorkspaceCalendarEvent(
+                title: "更新后的标题", start: .now, end: .now, isAllDay: false, url: attachment,
+                notes: #"同事邀请你参加企业微信会议\r\n会议主题：原会议名\r\n会议时间：待定\r\n点击链接入会：https://work.weixin.qq.com/webapp/tm/Example\r\n备用链接：https://example.com/backup"#
+            )
+            let details = WorkspaceCalendarEventDetails(event: event)
+            TestCase.expectEqual(details.location, nil)
+            TestCase.expectEqual(details.meetingURL?.absoluteString, "https://work.weixin.qq.com/webapp/tm/Example")
+            TestCase.expectEqual(details.attachedURL, attachment)
+            TestCase.expectEqual(details.notes, "会议主题：原会议名\n会议时间：待定\n备用链接：https://example.com/backup")
+        }
+
+        TestCase.run("日历解析保留全部参会人，周期实例继承名单") {
+            let fixtures = """
+            BEGIN:VCALENDAR
+            BEGIN:VEVENT
+            UID:roster-test
+            DTSTART:20261207T080000Z
+            DTEND:20261207T090000Z
+            SUMMARY:会议
+            ATTENDEE;CN="张三: 产品;研发";SENT-BY="mailto:assistant@example.com":mailto:zhang@example.com
+            ATTENDEE;CN=李四:mailto:li@example.com
+            ATTENDEE;CN=李四:mailto:li@example.com
+            ATTENDEE;CN:"Chen Example";CUTYPE=INDIVIDUAL;PARTSTAT=ACCEPTED:mailto:chen@example.com
+            ATTENDEE;CN=王^
+             '五:mailto:wang@example.com
+            ATTENDEE:mailto:guest%2Bcalendar@example.com
+            ATTENDEE;CUTYPE=ROOM;CN=会议室:mailto:room@example.com
+            BEGIN:VALARM
+            ATTENDEE;CN=提醒收件人:mailto:notification@example.com
+            END:VALARM
+            RRULE:FREQ=WEEKLY;COUNT=2
+            END:VEVENT
+            END:VCALENDAR
+            """
+            let roster = ["张三: 产品;研发", "李四", "Chen Example", "王\"五", "guest+calendar@example.com"]
+            let iso = ISO8601DateFormatter()
+            let range = iso.date(from: "2026-12-07T00:00:00Z")!..<iso.date(from: "2026-12-15T00:00:00Z")!
+            TestCase.expectEqual(WorkspaceCalendarEvent.parse(fixtures, timeZone: .gmt).first?.attendees, roster)
+            let occurrences = WorkspaceCalendarEvent.parse([fixtures], in: range, timeZone: .gmt)
+            TestCase.expectEqual(occurrences.map(\.attendees), [roster, roster])
+        }
+
+        TestCase.run("企微会议号优先唤起腾讯会议，完整邀请保留原网址链接") {
+            let invite = URL(string: "https://work.weixin.qq.com/webapp/tm/Example?fr=b&mc=123456789")!
+            let native = URL(string: "wemeet://page/inmeeting?meeting_code=123456789")!
+            let event = WorkspaceCalendarEvent(
+                title: "评审", start: .now, end: .now, isAllDay: false, url: nil,
+                notes: """
+                同事邀请你参加企业微信会议
+                点击链接入会，或添加至会议列表：
+                \(invite.absoluteString)
+                #企业微信会议：123-456-789
+                """
+            )
+            let details = WorkspaceCalendarEventDetails(event: event)
+            TestCase.expectEqual(details.nativeMeetingURL, native)
+            let notes = details.linkedText(details.notes ?? "", meetingDestination: native)
+            let invitation = details.linkedText(details.fullInvitation ?? "", meetingDestination: native)
+            TestCase.expectEqual(notes.runs.compactMap { $0.link }, [native])
+            TestCase.expectEqual(invitation.runs.compactMap { $0.link }, [invite, native])
+            let webOnly = details.linkedText(details.notes ?? "", meetingDestination: invite)
+            TestCase.expectEqual(webOnly.runs.compactMap { $0.link }, [invite])
+        }
+
+        TestCase.run("无对应本地日程或存在重名同时间的多条记录时不跳转") {
+            let start = Date(timeIntervalSinceReferenceDate: 10_000)
+            let end = start.addingTimeInterval(3_600)
+            let remote = WorkspaceCalendarEvent(title: "内部沟通", start: start, end: end, isAllDay: false, url: nil)
+            let same = WorkspaceCalendarEvent(title: "内部沟通", start: start, end: end, isAllDay: false, url: nil,
+                                              calendarItemID: "same")
+            let duplicate = WorkspaceCalendarEvent(title: "内部沟通", start: start, end: end, isAllDay: false, url: nil,
+                                                   calendarItemID: "duplicate")
+            let otherTime = WorkspaceCalendarEvent(title: "内部沟通", start: start, end: end.addingTimeInterval(60),
+                                                   isAllDay: false, url: nil, calendarItemID: "other")
+            TestCase.expectEqual(remote.matchingLocalCalendarItemID(in: [same, otherTime]), "same")
+            TestCase.expectEqual(remote.matchingLocalCalendarItemID(in: [otherTime]), nil)
+            TestCase.expectEqual(remote.matchingLocalCalendarItemID(in: [same, duplicate]), nil)
+        }
+
+        TestCase.run("今天包含进行中的跨夜日程，明天零点归到之后") {
+            let fixtures = """
+            BEGIN:VEVENT
+            SUMMARY:今天的全天日程
+            DTSTART;VALUE=DATE:20261207
+            END:VEVENT
+            BEGIN:VEVENT
+            SUMMARY:跨夜进行中
+            DTSTART:20261206T230000
+            DTEND:20261207T020000
+            END:VEVENT
+            BEGIN:VEVENT
+            SUMMARY:已经结束
+            DTSTART:20261206T230000
+            DTEND:20261207T000000
+            END:VEVENT
+            BEGIN:VEVENT
+            SUMMARY:明天零点
+            DTSTART:20261208T000000
+            END:VEVENT
+            """
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+            let now = ISO8601DateFormatter().date(from: "2026-12-06T17:00:00Z")!
+            let events = WorkspaceCalendarEvent.parse(fixtures, timeZone: calendar.timeZone)
+            let agenda = WorkspaceCalendarAgenda(events: events, now: now, calendar: calendar)
+            TestCase.expectEqual(agenda.today.map(\.title), ["跨夜进行中", "今天的全天日程"])
+            TestCase.expectEqual(agenda.later.map(\.title), ["明天零点"])
+        }
+
+        TestCase.run("日历时间线按本地日期分组，同一天多场日程共用一个日期") {
+            let iso = ISO8601DateFormatter()
+            let now = iso.date(from: "2026-12-07T02:00:00Z")!
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+            func event(_ title: String, start: String, duration: TimeInterval = 3_600) -> WorkspaceCalendarEvent {
+                let date = iso.date(from: start)!
+                return WorkspaceCalendarEvent(title: title, start: date, end: date.addingTimeInterval(duration),
+                                              isAllDay: false, url: nil)
+            }
+            let ongoing = event("跨夜进行中", start: "2026-12-06T15:00:00Z", duration: 43_200)
+            let today = event("今天下午", start: "2026-12-07T08:00:00Z")
+            let tomorrowMorning = event("明天早上", start: "2026-12-07T23:30:00Z")
+            let tomorrowAfternoon = event("明天下午", start: "2026-12-08T06:00:00Z")
+            let nextDay = event("后天下午", start: "2026-12-09T06:00:00Z")
+            let ended = event("已结束", start: "2026-12-07T00:00:00Z")
+            let agenda = WorkspaceCalendarAgenda(
+                events: [nextDay, tomorrowAfternoon, ended, today, ongoing, tomorrowMorning, tomorrowMorning],
+                now: now, calendar: calendar
+            )
+            TestCase.expectEqual(agenda.days.map(\.date), [now, tomorrowMorning.start, nextDay.start].map {
+                calendar.startOfDay(for: $0)
+            })
+            TestCase.expectEqual(agenda.days.map(\.isToday), [true, false, false])
+            TestCase.expectEqual(agenda.days.map { $0.events.map(\.title) }, [
+                ["跨夜进行中", "今天下午"], ["明天早上", "明天下午"], ["后天下午"]
+            ])
+            TestCase.expectEqual(agenda.count, 5)
+
+            let futureOnly = WorkspaceCalendarAgenda(events: [tomorrowMorning], now: now, calendar: calendar)
+            TestCase.expectEqual(futureOnly.days.map(\.isToday), [false])
+            TestCase.expectEqual(WorkspaceCalendarAgenda(events: [ended], now: now, calendar: calendar).days.count, 0)
+        }
+
+        TestCase.run("工作台按开始时间列出未结束的日程，合并完全重复的记录") {
+            let now = Date(timeIntervalSinceReferenceDate: 10_000)
+            func event(_ title: String, starts: TimeInterval, ends: TimeInterval) -> WorkspaceCalendarEvent {
+                WorkspaceCalendarEvent(title: title, start: now.addingTimeInterval(starts),
+                                       end: now.addingTimeInterval(ends), isAllDay: false, url: nil)
+            }
+            let current = event("正在开会", starts: -600, ends: 600)
+            let next = event("下一场会", starts: 900, ends: 1_800)
+            let later = event("后续安排", starts: 3_000, ends: 3_600)
+            let ended = event("已经开完", starts: -1_200, ends: -800)
+            let agenda = WorkspaceCalendarEvent.upcoming(in: [later, ended, next, current, next], now: now)
+            TestCase.expectEqual(agenda.map(\.title), ["正在开会", "下一场会", "后续安排"])
+        }
+
+        TestCase.run("日历日期和日程共用一行，浮层至多展示三条") {
+            var preferences = PopupWorkspacePreferences()
+            let initial = NotchCardLayout.resolve(preferences: preferences, taskCount: 0, hasTickTickMessage: false)
+            TestCase.expectEqual(preferences.workspaceCardSections.contains(.calendar), false)
+            preferences.calendarEnabled = true
+            TestCase.expectEqual(preferences.workspaceCardSections.last, .calendar)
+            let enabled = NotchCardLayout.resolve(preferences: preferences, taskCount: 0, hasTickTickMessage: false)
+            TestCase.expectEqual(enabled.cardHeight - initial.cardHeight, 53)
+            let one = NotchCardLayout.resolve(preferences: preferences, taskCount: 0, hasTickTickMessage: false,
+                                              calendarEventCount: 1)
+            let two = NotchCardLayout.resolve(preferences: preferences, taskCount: 0, hasTickTickMessage: false,
+                                              calendarEventCount: 2)
+            let many = NotchCardLayout.resolve(preferences: preferences, taskCount: 0, hasTickTickMessage: false,
+                                               calendarEventCount: 6)
+            TestCase.expectEqual(one.cardHeight, enabled.cardHeight)
+            TestCase.expectEqual(two.cardHeight - enabled.cardHeight, 36)
+            TestCase.expectEqual(many.cardHeight - enabled.cardHeight, 72)
+        }
+    }
+}

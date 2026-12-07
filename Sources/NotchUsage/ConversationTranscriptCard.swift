@@ -15,16 +15,20 @@ final class ConversationTranscriptModel: ObservableObject {
 struct ConversationTranscriptCard: View {
     let title: String
     let turns: [ChatModelTurn]
-    let status: WorkspaceChatStatus
+    let status: WorkspaceStatusDetail
     let codexUsage: UsageSnapshot?
     let foreground: Color
     let background: Color
+    let fontSize: WorkspaceFontSize
     @Binding var selectsText: Bool
     let onClose: () -> Void
     let onFocusTranscript: () -> Void
 
     private var transcriptText: String {
-        turns.map { "你\n\($0.prompt)\n\n\(title)\n\($0.reply)" }.joined(separator: "\n\n")
+        turns.map { turn in
+            let attachments = turn.attachmentNames.map { "附件 · \($0)" }
+            return (["你", turn.prompt] + attachments + ["", title, turn.reply]).joined(separator: "\n")
+        }.joined(separator: "\n\n")
     }
 
     var body: some View {
@@ -35,6 +39,7 @@ struct ConversationTranscriptCard: View {
             status: status,
             foreground: foreground,
             background: background,
+            fontSize: fontSize,
             selectsText: $selectsText,
             onClose: onClose,
             onFocusTranscript: onFocusTranscript
@@ -51,7 +56,7 @@ struct ConversationTranscriptCard: View {
                         .minimumScaleFactor(0.85)
                         .help(codexUsage.resetText(now: .now))
                 }
-                .font(.system(size: 11).monospacedDigit())
+                .font(.system(size: fontSize.points(11)).monospacedDigit())
                 .foregroundStyle(.secondary)
             }
         } content: {
@@ -65,14 +70,23 @@ struct ConversationTranscriptCard: View {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(turns) { turn in
                         VStack(alignment: .leading, spacing: 7) {
-                            Text(turn.prompt)
-                                .multilineTextAlignment(.trailing)
+                            VStack(alignment: .trailing, spacing: 4) {
+                                Text(turn.prompt).multilineTextAlignment(.trailing)
+                                ForEach(turn.attachmentNames.indices, id: \.self) { index in
+                                    Label(turn.attachmentNames[index], systemImage: "paperclip")
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .font(.system(size: fontSize.points(10)))
+                                        .foregroundStyle(.secondary)
+                                        .help(turn.attachmentNames[index])
+                                }
+                            }
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 7)
                                 .background(Color.accentColor.opacity(0.17), in: RoundedRectangle(cornerRadius: 8))
                                 .frame(maxWidth: .infinity, alignment: .trailing)
                             if !turn.reply.isEmpty {
-                                CodexReplyView(reply: turn.reply)
+                                CodexReplyView(reply: turn.reply, fontSize: fontSize)
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 7)
                                     .background(foreground.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
@@ -81,7 +95,7 @@ struct ConversationTranscriptCard: View {
                     }
                     Color.clear.frame(height: 1).id("latestReply")
                 }
-                .font(.system(size: 12))
+                .font(.system(size: fontSize.points(12)))
                 .padding(8)
             }
             .onAppear { scroll.scrollTo("latestReply", anchor: .bottom) }
@@ -95,9 +109,10 @@ struct ConversationTranscriptPanel<Header: View, Content: View>: View {
     let title: String
     let hasMessages: Bool
     let transcriptText: () -> String
-    let status: WorkspaceChatStatus
+    let status: WorkspaceStatusDetail
     let foreground: Color
     let background: Color
+    let fontSize: WorkspaceFontSize
     @Binding var selectsText: Bool
     let onClose: () -> Void
     let onFocusTranscript: () -> Void
@@ -107,8 +122,10 @@ struct ConversationTranscriptPanel<Header: View, Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("\(title) 对话记录").font(.headline)
-                status
+                Text("\(title) 对话记录")
+                    .font(.system(size: fontSize.points(13), weight: .semibold))
+                    .lineLimit(1)
+                status.indicator
                 Spacer()
                 if hasMessages {
                     Button(selectsText ? "返回排版" : "全选") { selectsText.toggle() }
@@ -122,7 +139,7 @@ struct ConversationTranscriptPanel<Header: View, Content: View>: View {
             .controlSize(.small)
             header()
             if selectsText {
-                CodexTranscriptSelection(text: transcriptText())
+                CodexTranscriptSelection(text: transcriptText(), fontSize: fontSize.points(12))
             } else if hasMessages {
                 content()
                     .frame(maxHeight: .infinity)
@@ -134,10 +151,12 @@ struct ConversationTranscriptPanel<Header: View, Content: View>: View {
                         Button("复制全部", action: copyTranscript)
                     }
             } else {
-                Text("发送消息后，回复会显示在这里。").foregroundStyle(.secondary)
+                Text("发送消息后，回复会显示在这里。")
+                    .foregroundStyle(.secondary)
                 Spacer()
             }
         }
+        .font(.system(size: fontSize.points(12)))
         .padding(NotchCardLayout.contentPadding)
         .frame(width: NotchCardLayout.cardWidth, height: NotchCardLayout.transcriptHeight, alignment: .topLeading)
         .background(background, in: RoundedRectangle(cornerRadius: 18))

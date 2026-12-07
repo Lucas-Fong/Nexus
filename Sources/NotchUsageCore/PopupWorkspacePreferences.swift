@@ -48,7 +48,14 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
     public var notionMeetingNotesShortcut: NotionMeetingNotesShortcut
     public var notionNoteShortcut: NotionMeetingNotesShortcut
     public var appearance: WorkspaceAppearance
+    public var fontSizes: [String: WorkspaceFontSize] = [:]
     public var codexDefaultDirectoryPath: String?
+    public var codexDefaultModel: String?
+    public var workBuddyDefaultModel: String?
+    public var calendarEnabled: Bool
+    public var calendarProvider: WorkspaceCalendarProvider
+    public var localCalendarSourceIDs: Set<String>
+    public var weComCalendarSourceID: String?
     public private(set) var sectionOrder: [WorkspaceCardSection]
     public private(set) var conversationOrder: [WorkspaceTranscriptSource]
 
@@ -75,6 +82,12 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         notionNoteShortcut: NotionMeetingNotesShortcut = .noteDefault,
         appearance: WorkspaceAppearance = .system,
         codexDefaultDirectoryPath: String? = nil,
+        codexDefaultModel: String? = nil,
+        workBuddyDefaultModel: String? = nil,
+        calendarEnabled: Bool = false,
+        calendarProvider: WorkspaceCalendarProvider = .local,
+        localCalendarSourceIDs: Set<String> = [],
+        weComCalendarSourceID: String? = nil,
         workspaceEntryMode: WorkspaceEntryMode? = nil,
         floatingBallPosition: FloatingBallPosition = FloatingBallAnchor.bottomRight.position,
         floatingBallDisplayID: String? = nil
@@ -96,6 +109,12 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         self.notionNoteShortcut = notionNoteShortcut
         self.appearance = appearance
         self.codexDefaultDirectoryPath = codexDefaultDirectoryPath
+        self.codexDefaultModel = codexDefaultModel
+        self.workBuddyDefaultModel = workBuddyDefaultModel
+        self.calendarEnabled = calendarEnabled
+        self.calendarProvider = calendarProvider
+        self.localCalendarSourceIDs = localCalendarSourceIDs
+        self.weComCalendarSourceID = weComCalendarSourceID
         sectionOrder = WorkspaceCardSection.allCases
         conversationOrder = WorkspaceTranscriptSource.allCases
     }
@@ -119,7 +138,16 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         case notionMeetingNotesShortcut
         case notionNoteShortcut
         case appearance
+        case fontSizes
         case codexDefaultDirectoryPath
+        case codexDefaultModel
+        case workBuddyDefaultModel
+        case calendarEnabled
+        case legacyWeComCalendarEnabled = "weComCalendarEnabled"
+        case calendarProvider
+        case localCalendarSourceIDs
+        case legacyLocalCalendarSourceID = "localCalendarSourceID"
+        case weComCalendarSourceID
         case sectionOrder
         case conversationOrder
         case applicationOrder
@@ -147,7 +175,22 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         notionMeetingNotesShortcut = try container.decodeIfPresent(NotionMeetingNotesShortcut.self, forKey: .notionMeetingNotesShortcut) ?? .default
         notionNoteShortcut = try container.decodeIfPresent(NotionMeetingNotesShortcut.self, forKey: .notionNoteShortcut) ?? .noteDefault
         appearance = try container.decode(WorkspaceAppearance.self, forKey: .appearance)
+        let savedFontSizes = (try? container.decode([String: String].self, forKey: .fontSizes)) ?? [:]
+        fontSizes = savedFontSizes.compactMapValues(WorkspaceFontSize.init(rawValue:))
         codexDefaultDirectoryPath = try container.decodeIfPresent(String.self, forKey: .codexDefaultDirectoryPath)
+        codexDefaultModel = (try? container.decode(String.self, forKey: .codexDefaultModel))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if codexDefaultModel == "" { codexDefaultModel = nil }
+        workBuddyDefaultModel = (try? container.decode(String.self, forKey: .workBuddyDefaultModel))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if workBuddyDefaultModel == "" { workBuddyDefaultModel = nil }
+        calendarEnabled = try container.decodeIfPresent(Bool.self, forKey: .calendarEnabled)
+            ?? container.decodeIfPresent(Bool.self, forKey: .legacyWeComCalendarEnabled) ?? false
+        let savedCalendarProvider = try? container.decode(WorkspaceCalendarProvider.self, forKey: .calendarProvider)
+        calendarProvider = savedCalendarProvider ?? .local
+        let savedLocalSources = try container.decodeIfPresent([String].self, forKey: .localCalendarSourceIDs)
+        let previousLocalSource = try container.decodeIfPresent(String.self, forKey: .legacyLocalCalendarSourceID)
+        localCalendarSourceIDs = Set(savedLocalSources ?? [previousLocalSource].compactMap { $0 })
+        weComCalendarSourceID = savedCalendarProvider == nil ? nil
+            : try container.decodeIfPresent(String.self, forKey: .weComCalendarSourceID)
         let legacyOrder = ((try? container.decode([String].self, forKey: .applicationOrder)) ?? [])
             .map { $0 == "dsh" ? "chatModel" : $0 }
             .completingOrder(with: ["codex", "chatModel", "workBuddy", "tickTick", "notion", "muse"])
@@ -183,9 +226,24 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         try container.encode(notionMeetingNotesShortcut, forKey: .notionMeetingNotesShortcut)
         try container.encode(notionNoteShortcut, forKey: .notionNoteShortcut)
         try container.encode(appearance, forKey: .appearance)
+        if !fontSizes.isEmpty { try container.encode(fontSizes, forKey: .fontSizes) }
         try container.encodeIfPresent(codexDefaultDirectoryPath, forKey: .codexDefaultDirectoryPath)
+        try container.encodeIfPresent(codexDefaultModel, forKey: .codexDefaultModel)
+        try container.encodeIfPresent(workBuddyDefaultModel, forKey: .workBuddyDefaultModel)
+        try container.encode(calendarEnabled, forKey: .calendarEnabled)
+        try container.encode(calendarProvider, forKey: .calendarProvider)
+        try container.encode(localCalendarSourceIDs.sorted(), forKey: .localCalendarSourceIDs)
+        try container.encodeIfPresent(weComCalendarSourceID, forKey: .weComCalendarSourceID)
         try container.encode(sectionOrder.map(\.rawValue), forKey: .sectionOrder)
         try container.encode(conversationOrder.map(\.rawValue), forKey: .conversationOrder)
+    }
+
+    public func fontSize(for application: WorkspaceFontApplication) -> WorkspaceFontSize {
+        fontSizes[application.rawValue] ?? application.defaultSize
+    }
+
+    public mutating func setFontSize(_ size: WorkspaceFontSize, for application: WorkspaceFontApplication) {
+        fontSizes[application.rawValue] = size == application.defaultSize ? nil : size
     }
 
     public var normalized: PopupWorkspacePreferences {

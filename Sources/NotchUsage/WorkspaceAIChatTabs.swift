@@ -2,17 +2,29 @@ import AppKit
 import NotchUsageCore
 import SwiftUI
 
-struct WorkspaceChatStatus: View {
-    let color: Color
+struct WorkspaceStatusDetail {
+    let state: WorkspaceStatus
     let detail: String
 
-    var body: some View {
+    var indicator: some View {
         Circle()
-            .fill(color)
+            .fill(state.color)
             .frame(width: 6, height: 6)
             .help(detail)
             .accessibilityLabel("对话状态")
             .accessibilityValue(detail)
+    }
+}
+
+extension WorkspaceStatus {
+    var color: Color {
+        switch self {
+        case .ready: .green
+        case .unread: .blue
+        case .busy, .warning: .orange
+        case .unconfigured: .gray
+        case .error: .red
+        }
     }
 }
 
@@ -21,7 +33,8 @@ struct WorkspaceAIChatTabs: View {
         let id: WorkspaceTranscriptSource
         let title: String
         let icon: PopupWorkspaceSettingsSidebarIcon
-        let status: WorkspaceChatStatus
+        let status: WorkspaceStatusDetail
+        let fontSize: WorkspaceFontSize
     }
 
     let tabs: [Tab]
@@ -42,12 +55,12 @@ struct WorkspaceAIChatTabs: View {
                     HStack(spacing: 4) {
                         WorkspaceApplicationIconView(icon: tab.icon, size: 16)
                         Text(tab.title)
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: tab.fontSize.points(11), weight: .semibold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                             .layoutPriority(1)
                         Spacer(minLength: 4)
-                        tab.status.accessibilityHidden(true)
+                        tab.status.indicator.accessibilityHidden(true)
                     }
                     .padding(.horizontal, 8)
                     .frame(maxWidth: .infinity)

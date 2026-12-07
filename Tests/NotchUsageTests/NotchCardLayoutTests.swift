@@ -7,14 +7,42 @@ enum NotchCardLayoutTests {
         TestCase.run("notch task viewport follows zero to three visible rows") {
             taskViewportFollowsVisibleRowLimit()
         }
+        TestCase.run("enlarged TickTick and calendar rows fit inside the workspace") {
+            var preferences = PopupWorkspacePreferences(calendarEnabled: true)
+            let baseline = NotchCardLayout.resolve(
+                preferences: preferences, taskCount: 4, hasTickTickMessage: false, calendarEventCount: 4
+            )
+            preferences.setFontSize(.large, for: .tickTick)
+            let largerTasks = NotchCardLayout.resolve(
+                preferences: preferences, taskCount: 4, hasTickTickMessage: false, calendarEventCount: 4
+            )
+            let taskGrowth = 3 * (NotchCardLayout.taskRowHeight(fontSize: .large) - NotchCardLayout.taskRowHeight)
+            TestCase.expectEqual(largerTasks.taskViewportHeight, baseline.taskViewportHeight + taskGrowth)
+            TestCase.expectEqual(largerTasks.cardHeight, baseline.cardHeight + taskGrowth)
+
+            preferences.setFontSize(.large, for: .calendar)
+            let largerCalendar = NotchCardLayout.resolve(
+                preferences: preferences, taskCount: 4, hasTickTickMessage: false, calendarEventCount: 4
+            )
+            let calendarGrowth = NotchCardLayout.calendarViewportHeight(eventCount: 4, fontSize: .large)
+                - NotchCardLayout.calendarViewportHeight(eventCount: 4)
+            TestCase.expectEqual(largerCalendar.taskViewportHeight, largerTasks.taskViewportHeight)
+            TestCase.expectEqual(largerCalendar.cardHeight, largerTasks.cardHeight + calendarGrowth)
+        }
         TestCase.run("notch card hides when every card module is disabled") {
             cardHidesWithoutVisibleModules()
         }
         TestCase.run("notch card hides when workspace hover is disabled") {
             cardHidesWhenWorkspaceHoverIsDisabled()
         }
-        TestCase.run("notch card frame keeps a dynamic height below the top inset") {
-            cardFrameUsesDynamicHeightAndTopInset()
+        TestCase.run("刘海浮层外框贴齐屏幕最上沿并保留完整高度") {
+            cardFrameUsesDynamicHeightAtScreenTop()
+        }
+        TestCase.run("AI 标题利用刘海两侧空间并让标签留在安全区内") {
+            aiChatHeaderUsesSafeSpaceBesideNotch()
+        }
+        TestCase.run("滴答清单居首时用标题行填满刘海两侧并保护任务控件") {
+            tickTickHeaderUsesSafeSpaceBesideNotch()
         }
         TestCase.run("compact Codex summary reserves its bottom actions") {
             compactCodexSummaryReservesBottomActions()
@@ -35,7 +63,7 @@ enum NotchCardLayoutTests {
         TestCase.run("收藏状态仅在 Notion 区块出现时预留一行") {
             collectionStatusUsesNotionSectionRowOnlyWhenNeeded()
         }
-        TestCase.run("隐藏滴答输入框只移除输入行及其间距") {
+        TestCase.run("隐藏滴答输入框时收起无内容的区块") {
             hidingQuickAddPreservesBottomSpacing()
         }
         TestCase.run("隐藏滴答输入框后仍完整预留底部原生按钮高度") {
@@ -44,8 +72,27 @@ enum NotchCardLayoutTests {
         TestCase.run("Codex 主卡片为对话记录和桌面入口预留固定高度") {
             singleCodexCardReservesSpaceForActions()
         }
+        TestCase.run("Codex 草稿有附件时为文件名留出一行") {
+            let preferences = PopupWorkspacePreferences()
+            let baseline = NotchCardLayout.resolve(preferences: preferences, taskCount: 0, hasTickTickMessage: false)
+            let withAttachment = NotchCardLayout.resolve(preferences: preferences, taskCount: 0,
+                                                         hasTickTickMessage: false, showsCodexAttachmentRow: true)
+            TestCase.expectEqual(withAttachment.cardHeight - baseline.cardHeight, 29)
+            TestCase.expectEqual(withAttachment.taskViewportHeight, baseline.taskViewportHeight)
+        }
         TestCase.run("多个 AI 共用一个对话区和一份高度预算") {
             multipleAIConversationsShareOneSectionHeight()
+        }
+        TestCase.run("每种区块顺序都只预留一行主标题") {
+            reorderingSectionsPreservesCardHeight()
+        }
+        TestCase.run("顶部圆点汇总可见服务的就绪、进行中和故障状态") {
+            TestCase.expectEqual(WorkspaceStatus.summary(of: [.ready, .ready]), .ready)
+            TestCase.expectEqual(WorkspaceStatus.summary(of: [.ready, .unread]), .unread)
+            TestCase.expectEqual(WorkspaceStatus.summary(of: [.ready, .unread, .busy]), .busy)
+            TestCase.expectEqual(WorkspaceStatus.summary(of: [.ready, .unconfigured]), .warning)
+            TestCase.expectEqual(WorkspaceStatus.summary(of: [.unconfigured, .unconfigured]), .unconfigured)
+            TestCase.expectEqual(WorkspaceStatus.summary(of: [.ready, .warning, .busy, .error]), .error)
         }
         TestCase.run("AI 对话固定在一级位置，关闭 Codex 输入后保留其摘要") {
             groupedAIConversationsFollowWorkspaceOrder()
@@ -65,8 +112,9 @@ enum NotchCardLayoutTests {
             let expanded = NotchCardLayout.resolve(preferences: preferences, taskCount: taskCount, hasTickTickMessage: false)
             preferences.quickAddEnabled = false
             let collapsed = NotchCardLayout.resolve(preferences: preferences, taskCount: taskCount, hasTickTickMessage: false)
-            // The actual composer is 36pt tall; its parent adds a 6pt gap.
-            TestCase.expectEqual(expanded.cardHeight - collapsed.cardHeight, 42)
+            let removedSpacing = taskCount == 0 ? NotchCardLayout.sectionDividerHeight : NotchCardLayout.taskSectionSpacing
+            TestCase.expectEqual(expanded.cardHeight - collapsed.cardHeight, 36 + removedSpacing)
+            TestCase.expectEqual(collapsed.contentSections.contains(.tickTick), taskCount > 0)
         }
     }
 
@@ -82,9 +130,9 @@ enum NotchCardLayoutTests {
     private static func hiddenQuickAddReservesNativeFooterHeight() {
         let preferences = PopupWorkspacePreferences(chatModelComposerEnabled: false, workBuddyStatusEnabled: false, quickAddEnabled: false)
         let layout = NotchCardLayout.resolve(preferences: preferences, taskCount: 1, hasTickTickMessage: false)
-        // Padding 24 + AI chat 91 + dividers 34 + TickTick 20+6+36
-        // + Notion header 17, gap 8, native button 28 = 264pt.
-        TestCase.expectEqual(layout.cardHeight, 264)
+        // Padding 24 + workspace header and gap 28 + AI chat 91 + dividers 34
+        // + TickTick row 36 + Notion buttons 28 = 241pt.
+        TestCase.expectEqual(layout.cardHeight, 241)
         TestCase.expectEqual(layout.taskViewportHeight, 36)
     }
 
@@ -98,8 +146,8 @@ enum NotchCardLayoutTests {
         preferences.museComposerEnabled = false
         let twoTabs = NotchCardLayout.resolve(preferences: preferences, taskCount: 0, hasTickTickMessage: false)
 
-        // Insets 24, shared AI section 91, divider 17, Notion section 53.
-        TestCase.expectEqual(threeTabs.cardHeight, 185)
+        // Insets 24, workspace header and gap 28, AI section 91, divider 17, Notion buttons 28.
+        TestCase.expectEqual(threeTabs.cardHeight, 188)
         TestCase.expectEqual(twoTabs, threeTabs)
     }
 
@@ -121,10 +169,25 @@ enum NotchCardLayoutTests {
         let withSummary = NotchCardLayout.resolve(preferences: preferences, taskCount: 0, hasTickTickMessage: false)
         preferences.codexUsageEnabled = false
         let withoutSummary = NotchCardLayout.resolve(preferences: preferences, taskCount: 0, hasTickTickMessage: false)
-        TestCase.expectEqual(withSummary.cardHeight - withoutSummary.cardHeight, 98)
+        TestCase.expectEqual(withSummary.cardHeight - withoutSummary.cardHeight, 73)
         TestCase.expectEqual(preferences.canShowTranscript(.codex, preferred: .muse), false)
         preferences.workBuddyStatusEnabled = false
         TestCase.expectEqual(preferences.workspaceCardSections, [.tickTick, .aiChat])
+    }
+
+    private static func reorderingSectionsPreservesCardHeight() {
+        let preferences = PopupWorkspacePreferences(calendarEnabled: true)
+        let originalLayout = NotchCardLayout.resolve(
+            preferences: preferences, taskCount: 1, hasTickTickMessage: false, calendarEventCount: 2
+        )
+        for section in preferences.workspaceCardSections {
+            var reordered = preferences
+            reordered.moveSection(section, by: -preferences.workspaceCardSections.count)
+            let layout = NotchCardLayout.resolve(
+                preferences: reordered, taskCount: 1, hasTickTickMessage: false, calendarEventCount: 2
+            )
+            TestCase.expectEqual(layout.cardHeight, originalLayout.cardHeight)
+        }
     }
 
     private static func taskViewportFollowsVisibleRowLimit() {
@@ -154,15 +217,63 @@ enum NotchCardLayoutTests {
         TestCase.expectEqual(NotchCardLayout.resolve(preferences: preferences, taskCount: 2, hasTickTickMessage: false).showsCard, false)
     }
 
-    private static func cardFrameUsesDynamicHeightAndTopInset() {
-        let frame = NotchLayout.cardFrame(
-            screenFrame: CGRect(x: 0, y: 0, width: 1470, height: 956),
-            safeTopInset: 32,
-            cardHeight: 261
-        )
+    private static func cardFrameUsesDynamicHeightAtScreenTop() {
+        let screenFrame = CGRect(x: 100, y: 40, width: 1470, height: 956)
+        for safeTopInset: CGFloat in [32, 40] {
+            let frame = NotchLayout.cardFrame(
+                screenFrame: screenFrame,
+                safeTopInset: safeTopInset,
+                cardHeight: 261
+            )
+            TestCase.expectEqual(frame, CGRect(x: 645, y: screenFrame.maxY - 261, width: 380, height: 261))
+        }
+    }
 
-        TestCase.expectEqual(frame, CGRect(x: 545, y: 691, width: 380, height: 261))
-        TestCase.expectEqual(frame?.maxY, 952)
+    private static func aiChatHeaderUsesSafeSpaceBesideNotch() {
+        let screen = CGRect(x: 0, y: 0, width: 1470, height: 956)
+        let left = CGRect(x: 0, y: 924, width: 646, height: 32)
+        let right = CGRect(x: 825, y: 924, width: 645, height: 32)
+        let narrowLeft = CGRect(x: 0, y: 924, width: 600, height: 32)
+        let narrowRight = CGRect(x: 900, y: 924, width: 570, height: 32)
+
+        func inset(
+            _ safeTop: CGFloat, left: CGRect?, right: CGRect?,
+            leadingSection: WorkspaceCardSection? = .aiChat, showsTaskRefresh: Bool = false
+        ) -> CGFloat {
+            NotchLayout.cardContentTopInset(
+                screenFrame: screen, safeTopInset: safeTop, auxiliaryTopLeftArea: left,
+                auxiliaryTopRightArea: right, leadingSection: leadingSection, showsTaskRefresh: showsTaskRefresh
+            )
+        }
+
+        TestCase.expectEqual(inset(32, left: left, right: right), 0)
+        TestCase.expectEqual(inset(48, left: left, right: right), 8)
+        TestCase.expectEqual(inset(32, left: narrowLeft, right: right), 32)
+        TestCase.expectEqual(inset(32, left: left, right: narrowRight), 32)
+        TestCase.expectEqual(inset(32, left: nil, right: right), 32)
+        TestCase.expectEqual(inset(32, left: left, right: right, leadingSection: .notion), 0)
+        TestCase.expectEqual(inset(32, left: left, right: right, leadingSection: .calendar), 0)
+        let limitedRight = CGRect(x: 854, y: 924, width: 616, height: 32)
+        TestCase.expectEqual(inset(32, left: left, right: limitedRight), 0)
+        TestCase.expectEqual(inset(32, left: left, right: limitedRight, showsTaskRefresh: true), 32)
+    }
+
+    private static func tickTickHeaderUsesSafeSpaceBesideNotch() {
+        let screen = CGRect(x: 0, y: 0, width: 1470, height: 956)
+        let left = CGRect(x: 0, y: 924, width: 646, height: 32)
+        let right = CGRect(x: 825, y: 924, width: 645, height: 32)
+        let narrowRight = CGRect(x: 854, y: 924, width: 616, height: 32)
+
+        func inset(_ safeTopInset: CGFloat, right: CGRect) -> CGFloat {
+            NotchLayout.cardContentTopInset(
+                screenFrame: screen, safeTopInset: safeTopInset, auxiliaryTopLeftArea: left,
+                auxiliaryTopRightArea: right, leadingSection: .tickTick, showsTaskRefresh: true
+            )
+        }
+
+        TestCase.expectEqual(inset(32, right: right), 0)
+        TestCase.expectEqual(inset(48, right: right), 8)
+        TestCase.expectEqual(inset(32, right: narrowRight), 32)
     }
 
     private static func compactCodexSummaryReservesBottomActions() {
@@ -173,11 +284,11 @@ enum NotchCardLayoutTests {
         TestCase.expectEqual(noTickTick.showsQuickAdd, false)
         TestCase.expectEqual(
             NotchCardLayout.resolve(preferences: noTickTick, taskCount: 4, hasTickTickMessage: false).cardHeight,
-            185
+            188
         )
         TestCase.expectEqual(
             NotchCardLayout.resolve(preferences: noCodex, taskCount: 2, hasTickTickMessage: false).cardHeight,
-            164
+            166
         )
         TestCase.expectEqual(
             NotchCardLayout.resolve(preferences: fourTasks, taskCount: 4, hasTickTickMessage: false).taskViewportHeight,
@@ -193,10 +304,9 @@ enum NotchCardLayoutTests {
         )
 
         TestCase.expectEqual(NotchCardLayout.notionQuickNoteFooterHeight, 20)
-        TestCase.expectEqual(NotchCardLayout.notionQuickNoteSectionHeaderHeight, 17)
         TestCase.expectEqual(
             NotchCardLayout.resolve(preferences: codexOnly, taskCount: 0, hasTickTickMessage: false).cardHeight,
-            185
+            188
         )
     }
 
@@ -210,7 +320,7 @@ enum NotchCardLayoutTests {
 
         TestCase.expectEqual(
             NotchCardLayout.resolve(preferences: preferences, taskCount: 0, hasTickTickMessage: false).cardHeight,
-            114
+            117
         )
     }
 
@@ -223,7 +333,7 @@ enum NotchCardLayoutTests {
             showsTickTickContent: false
         )
 
-        TestCase.expectEqual(layout.cardHeight, 264)
+        TestCase.expectEqual(layout.cardHeight, 241)
         TestCase.expectEqual(layout.taskViewportHeight, 0)
     }
 
@@ -245,7 +355,7 @@ enum NotchCardLayoutTests {
         let hiddenLayout = NotchCardLayout.resolve(preferences: hidden, taskCount: 0, hasTickTickMessage: false)
 
         TestCase.expectEqual(visibleLayout.showsCard, true)
-        TestCase.expectEqual(visibleLayout.cardHeight, 115)
+        TestCase.expectEqual(visibleLayout.cardHeight, 143)
         TestCase.expectEqual(hiddenLayout.showsCard, false)
     }
 
@@ -291,7 +401,7 @@ enum NotchCardLayoutTests {
         TestCase.expectEqual(visibleLayout.showsCard, true)
         TestCase.expectEqual(
             visibleLayout.cardHeight,
-            115
+            143
         )
     }
 }

@@ -26,6 +26,7 @@ enum CodexTaskDispatcherTests {
             request = read()
             assert request['method'] == 'thread/start'
             assert request['params']['cwd'] == \(String(reflecting: directory.path))
+            assert 'model' not in request['params']
             emit({'id':2,'result':{'thread':{'id':'test-thread'}}})
             request = read()
             assert request['method'] == 'turn/start'
@@ -62,6 +63,7 @@ enum CodexTaskDispatcherTests {
             else:
                 assert request['method'] == 'thread/start'
                 answer = ['fir', 'st']
+            assert request['params']['model'] == 'fixture-fast-model'
             emit({'id':2,'result':{'thread':{'id':'test-thread'}}})
             request = read()
             assert request['params']['threadId'] == 'test-thread'
@@ -78,7 +80,8 @@ enum CodexTaskDispatcherTests {
             for expected in [["fir", "st"], ["sec", "ond"]] {
                 var deltas: [String] = []
                 var toolActivity: [Bool] = []
-                for try await event in dispatcher.chat(prompt: "测试", workingDirectory: directory, threadID: threadID) {
+                for try await event in dispatcher.chat(prompt: "测试", workingDirectory: directory,
+                                                       threadID: threadID, model: "fixture-fast-model") {
                     switch event {
                     case .accepted(let id): threadID = id
                     case .delta(let text): deltas.append(text)
@@ -89,6 +92,52 @@ enum CodexTaskDispatcherTests {
                 TestCase.expectEqual(threadID, "test-thread")
                 TestCase.expectEqual(deltas, expected)
                 TestCase.expectEqual(toolActivity, [true, false])
+            }
+        }
+        await TestCase.run("Codex chat gives the local agent document paths and sends images as image input") {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let document = directory.appendingPathComponent("复盘 A #1.pptx")
+            let image = directory.appendingPathComponent("截图.png")
+            try Data([0]).write(to: document)
+            try Data([0]).write(to: image)
+            let script = directory.appendingPathComponent("codex")
+            try """
+            #!/usr/bin/python3
+            import json, sys
+            def read(): return json.loads(sys.stdin.readline())
+            def emit(x): print(json.dumps(x), flush=True)
+            read(); emit({'id':1,'result':{}})
+            read(); read(); emit({'id':2,'result':{'thread':{'id':'attachment-thread'}}})
+            inputs = read()['params']['input']
+            assert len(inputs) == 2
+            assert inputs[0]['type'] == 'text'
+            message = inputs[0]['text']
+            assert message.startswith('请读附件\\n')
+            assert json.loads(message.splitlines()[-1]) == [\(String(reflecting: document.path))]
+            assert inputs[1] == {'type':'localImage','path':\(String(reflecting: image.path))}
+            emit({'id':3,'result':{'turn':{'id':'attachment-turn'}}})
+            emit({'method':'turn/completed','params':{'turn':{'status':'completed'}}})
+            """.write(to: script, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+            let dispatcher = CodexTaskDispatcher(executablePath: script.path)
+            var threadID: String?
+            for try await event in dispatcher.chat(prompt: "请读附件", attachments: [document, image, document],
+                                                   workingDirectory: directory, threadID: nil) {
+                if case .accepted(let id) = event { threadID = id }
+            }
+            TestCase.expectEqual(threadID, "attachment-thread")
+        }
+        await TestCase.run("Codex chat identifies an unavailable attachment before starting the CLI") {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).pdf")
+            let dispatcher = CodexTaskDispatcher(executablePath: "/nonexistent")
+            do {
+                for try await _ in dispatcher.chat(prompt: "请读附件", attachments: [file],
+                                                   workingDirectory: FileManager.default.temporaryDirectory, threadID: nil) {}
+                TestCase.expectEqual(true, false)
+            } catch {
+                TestCase.expectEqual(error as? CodexTaskDispatchError, .unreadableAttachment(file.lastPathComponent))
             }
         }
         await TestCase.run("Codex chat reports interruption and inactivity timeout") {

@@ -2,6 +2,7 @@ import Foundation
 
 public enum CodexTaskDispatchError: Error, Equatable, Sendable {
     case emptyPrompt, invalidDirectory, cliNotFound, launchFailed, rejected, connectionLost
+    case unreadableAttachment(String)
 }
 
 public struct CodexTaskReceipt: Sendable {
@@ -52,18 +53,20 @@ public struct CodexTaskDispatcher: Sendable {
     public func send(
         prompt: String,
         workingDirectory: URL,
+        model: String? = nil,
         onEvent: @escaping @Sendable (CodexTaskEvent) -> Void = { _ in }
     ) async throws -> CodexTaskReceipt {
-        try await send(prompt: prompt, workingDirectory: workingDirectory, threadID: nil,
+        try await send(prompt: prompt, workingDirectory: workingDirectory, threadID: nil, model: model,
                        control: nil, onChatEvent: { _ in }, onEvent: onEvent)
     }
 
-    public func chat(prompt: String, workingDirectory: URL, threadID: String?,
+    public func chat(prompt: String, attachments: [URL] = [], workingDirectory: URL, threadID: String?, model: String? = nil,
                      control: CodexChatControl = CodexChatControl()) -> AsyncThrowingStream<CodexChatEvent, Error> {
         AsyncThrowingStream { stream in
             Task {
                 do {
-                    _ = try await send(prompt: prompt, workingDirectory: workingDirectory, threadID: threadID,
+                    _ = try await send(prompt: prompt, attachments: attachments, workingDirectory: workingDirectory,
+                                       threadID: threadID, model: model,
                                        control: control, onChatEvent: { stream.yield($0) }) { event in
                         switch event {
                         case .completed: stream.finish()
@@ -84,8 +87,10 @@ public struct CodexTaskDispatcher: Sendable {
 
     private func send(
         prompt: String,
+        attachments: [URL] = [],
         workingDirectory: URL,
         threadID: String?,
+        model: String?,
         control: CodexChatControl?,
         onChatEvent: @escaping @Sendable (CodexChatEvent) -> Void,
         onEvent: @escaping @Sendable (CodexTaskEvent) -> Void
@@ -96,18 +101,19 @@ public struct CodexTaskDispatcher: Sendable {
         guard workingDirectory.isFileURL,
               FileManager.default.fileExists(atPath: workingDirectory.path, isDirectory: &isDirectory),
               isDirectory.boolValue else { throw CodexTaskDispatchError.invalidDirectory }
+        let turnInput = try CodexChatAttachments.turnInput(prompt: prompt, attachments: attachments)
         guard let executablePath else { throw CodexTaskDispatchError.cliNotFound }
         return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                Self.run(executablePath: executablePath, environment: environment, prompt: prompt,
-                         directory: workingDirectory, resumeThreadID: threadID, continuation: continuation, control: control,
+                Self.run(executablePath: executablePath, environment: environment, turnInput: turnInput,
+                         directory: workingDirectory, resumeThreadID: threadID, model: model, continuation: continuation, control: control,
                          onChatEvent: onChatEvent, onEvent: onEvent)
             }
         }
     }
 
-    private static func run(executablePath: String, environment: [String: String], prompt: String,
-                            directory: URL, resumeThreadID: String?, continuation: CheckedContinuation<CodexTaskReceipt, Error>,
+    private static func run(executablePath: String, environment: [String: String], turnInput: [[String: String]],
+                            directory: URL, resumeThreadID: String?, model: String?, continuation: CheckedContinuation<CodexTaskReceipt, Error>,
                             control: CodexChatControl?,
                             onChatEvent: @escaping @Sendable (CodexChatEvent) -> Void,
                             onEvent: @escaping @Sendable (CodexTaskEvent) -> Void) {
@@ -184,11 +190,12 @@ public struct CodexTaskDispatcher: Sendable {
                             try write(["method": "initialized", "params": [:]])
                             var params = ["cwd": directory.path]
                             if let resumeThreadID { params["threadId"] = resumeThreadID }
+                            if let model { params["model"] = model }
                             try write(["id": 2, "method": resumeThreadID == nil ? "thread/start" : "thread/resume", "params": params])
                         } else if id == 2 {
                             guard let thread = result["thread"] as? [String: Any], let id = thread["id"] as? String, !id.isEmpty else { throw CodexTaskDispatchError.rejected }
                             threadID = id
-                            try write(["id": 3, "method": "turn/start", "params": ["threadId": id, "input": [["type": "text", "text": prompt]]]])
+                            try write(["id": 3, "method": "turn/start", "params": ["threadId": id, "input": turnInput]])
                         } else if id == 3 {
                             guard let threadID else { throw CodexTaskDispatchError.rejected }
                             turnID = (result["turn"] as? [String: Any])?["id"] as? String

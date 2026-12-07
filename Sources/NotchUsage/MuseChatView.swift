@@ -6,7 +6,8 @@ struct MuseChatView: View {
     @Binding var selectsText: Bool
     let foreground: Color
     let background: Color
-    let status: WorkspaceChatStatus
+    let status: WorkspaceStatusDetail
+    let fontSize: WorkspaceFontSize
     let onClose: () -> Void
     let onFocusTranscript: () -> Void
 
@@ -18,6 +19,7 @@ struct MuseChatView: View {
             status: status,
             foreground: foreground,
             background: background,
+            fontSize: fontSize,
             selectsText: $selectsText,
             onClose: onClose,
             onFocusTranscript: onFocusTranscript
@@ -42,12 +44,12 @@ struct MuseChatView: View {
                     ForEach(model.transcript.messages) { message in
                         VStack(alignment: .leading, spacing: 3) {
                             Text(message.role == .user ? "你" : "Muse")
-                                .font(.caption2)
+                                .font(.system(size: fontSize.points(10)))
                                 .foregroundStyle(.secondary)
                             if message.role == .user {
                                 Text(message.text).textSelection(.enabled)
                             } else {
-                                CodexReplyView(reply: message.text)
+                                CodexReplyView(reply: message.text, fontSize: fontSize)
                             }
                         }
                         .padding(7)
@@ -62,13 +64,14 @@ struct MuseChatView: View {
             .onAppear { scroll.scrollTo("muse-bottom", anchor: .bottom) }
             .onChange(of: model.transcript.messages.last) { _ in scroll.scrollTo("muse-bottom", anchor: .bottom) }
         }
-        .font(.system(size: 12))
+        .font(.system(size: fontSize.points(12)))
     }
 }
 
 struct MuseComposer: View {
     @ObservedObject var model: MuseChatModel
     @FocusState.Binding var isFocused: Bool
+    let fontSize: WorkspaceFontSize
     let onOpenSettings: () -> Void
     let onSend: () -> Void
 
@@ -76,7 +79,7 @@ struct MuseComposer: View {
         HStack(spacing: 6) {
             TextField("给 Muse 发消息…", text: $model.draft)
                 .textFieldStyle(.plain)
-                .font(.system(size: 13))
+                .font(.system(size: fontSize.points(13)))
                 .focused($isFocused)
                 .onSubmit(onSend)
                 .background {
@@ -125,7 +128,7 @@ struct MuseComposer: View {
     private func connectionButton(_ label: String, action: @escaping () -> Void) -> some View {
         Button(label, action: action)
             .buttonStyle(.borderless)
-            .font(.system(size: 11, weight: .medium))
+            .font(.system(size: fontSize.points(11), weight: .medium))
             .fixedSize()
             .help(model.status)
     }

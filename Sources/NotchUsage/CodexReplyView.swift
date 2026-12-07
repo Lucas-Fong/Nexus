@@ -1,7 +1,9 @@
 import SwiftUI
+import NotchUsageCore
 
 struct CodexReplyView: View {
     let reply: String
+    let fontSize: WorkspaceFontSize
 
     private enum Block {
         case text(String)
@@ -18,7 +20,7 @@ struct CodexReplyView: View {
                 case .code(let code):
                     ScrollView(.horizontal, showsIndicators: true) {
                         Text(code)
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.system(size: fontSize.points(11), design: .monospaced))
                             .textSelection(.enabled)
                             .fixedSize(horizontal: true, vertical: false)
                             .padding(6)
@@ -69,7 +71,7 @@ struct CodexReplyView: View {
     private func formattedLine(_ line: String) -> some View {
         if let heading = line.range(of: #"^#{1,6}[ \t]+"#, options: .regularExpression) {
             inline(String(line[heading.upperBound...]))
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: fontSize.points(13), weight: .semibold))
                 .textSelection(.enabled)
         } else if let marker = line.range(of: #"^\s*(?:[-*+]|\d+[.)]|>)[ \t]+"#, options: .regularExpression) {
             let prefix = line[marker].trimmingCharacters(in: .whitespaces)

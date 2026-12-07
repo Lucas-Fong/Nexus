@@ -35,7 +35,8 @@ xattr -cr "$app_path"
 # instead; users only need to approve accessibility once after this migration.
 bundle_identifier=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_path/Contents/Info.plist")
 designated_requirement="designated => identifier \"$bundle_identifier\""
-codesign --force --deep --sign - -r="$designated_requirement" "$app_path"
+codesign --force --deep --sign - -r="$designated_requirement" \
+  --entitlements "$project_dir/Resources/Nexus.entitlements" "$app_path"
 xattr -cr "$app_path"
 codesign --verify --deep --strict "$app_path"
 

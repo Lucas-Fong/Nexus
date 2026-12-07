@@ -8,8 +8,57 @@ enum PopupWorkspacePreferencesTests {
         TestCase.run("Codex default directory persists and older settings use the dedicated directory") {
             codexDefaultDirectoryPersists()
         }
+        TestCase.run("Codex 与 WorkBuddy 独立保存默认模型，旧设置跟随各自平台") {
+            let (defaults, suiteName) = makeDefaults()
+            defer { removeDefaults(defaults, suiteName: suiteName) }
+            let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+            var preferences = try store.load()
+            TestCase.expectNil(preferences.codexDefaultModel)
+            TestCase.expectNil(preferences.workBuddyDefaultModel)
+            preferences.codexDefaultModel = "fixture-fast-model"
+            preferences.workBuddyDefaultModel = "fixture-workbuddy-model"
+            try store.save(preferences)
+            TestCase.expectEqual(try store.load().codexDefaultModel, "fixture-fast-model")
+            TestCase.expectEqual(try store.load().workBuddyDefaultModel, "fixture-workbuddy-model")
+            preferences.codexDefaultModel = nil
+            try store.save(preferences)
+            TestCase.expectNil(try store.load().codexDefaultModel)
+            TestCase.expectEqual(try store.load().workBuddyDefaultModel, "fixture-workbuddy-model")
+        }
         TestCase.run("workspace preferences default without changing existing connection settings") {
             defaultPreferencesDoNotChangeExistingConnectionSettings()
+        }
+        TestCase.run("workspace font sizes migrate older settings and save per application") {
+            let encoded = try JSONEncoder().encode(PopupWorkspacePreferences.default)
+            var settings = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] ?? [:]
+            settings.removeValue(forKey: "fontSizes")
+            settings["appearance"] = "dark"
+            let legacyData = try JSONSerialization.data(withJSONObject: settings)
+            var preferences = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: legacyData)
+            TestCase.expectEqual(preferences.fontSize(for: .tickTick), .small)
+            TestCase.expectEqual(preferences.fontSize(for: .codex), .standard)
+            TestCase.expectEqual(preferences.appearance, .dark)
+
+            let (defaults, suiteName) = makeDefaults()
+            defer { removeDefaults(defaults, suiteName: suiteName) }
+            var store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+            preferences.setFontSize(.large, for: .tickTick)
+            preferences.setFontSize(.small, for: .workBuddy)
+            try store.save(preferences)
+            store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+            var reloaded = try store.load()
+            TestCase.expectEqual(reloaded.fontSize(for: .tickTick), .large)
+            TestCase.expectEqual(reloaded.fontSize(for: .workBuddy), .small)
+            TestCase.expectEqual(reloaded.fontSize(for: .codex), .standard)
+            reloaded.setFontSize(.small, for: .tickTick)
+            TestCase.expectEqual(reloaded.fontSize(for: .tickTick), .small)
+            TestCase.expectEqual(reloaded.fontSize(for: .workBuddy), .small)
+
+            settings["fontSizes"] = ["codex": "large", "muse": "future-size"]
+            let newerData = try JSONSerialization.data(withJSONObject: settings)
+            let withUnknownSize = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: newerData)
+            TestCase.expectEqual(withUnknownSize.fontSize(for: .codex), .large)
+            TestCase.expectEqual(withUnknownSize.fontSize(for: .muse), .standard)
         }
         TestCase.run("workspace preferences hide quick add without forgetting its choice") {
             quickAddDependencyPreservesStoredChoice()

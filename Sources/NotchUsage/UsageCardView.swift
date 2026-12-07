@@ -1,10 +1,26 @@
 import Combine
+import CoreTransferable
 import SwiftUI
+import UniformTypeIdentifiers
 import NotchUsageCore
+
+private struct CodexDroppedFile: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(importedContentType: .fileURL) { data in
+            guard let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL else {
+                throw CocoaError(.fileReadUnsupportedScheme)
+            }
+            return Self(url: url)
+        }
+    }
+}
 
 @MainActor
 final class UsageCardModel: ObservableObject {
     @Published var state: LoadState = .loading(nil)
+    @Published var topInset: CGFloat = 0
 }
 
 @MainActor
@@ -27,7 +43,27 @@ final class CodexDispatchModel: ObservableObject {
     var chatControl: CodexChatControl?
     @Published var turns: [ChatModelTurn] = []
     @Published var threadID: String?
+    var threadModel: String?
     @Published var draft = ""
+    @Published var attachments: [URL] = []
+    @Published var attachmentNotice: String?
+    @Published var attachmentPickerReturnID: UUID?
+
+    var showsAttachmentRow: Bool { !attachments.isEmpty || attachmentNotice != nil }
+
+    func addAttachments(_ files: [URL]) {
+        var updated = attachments
+        var unreadable: URL?
+        for file in files.map(\.standardizedFileURL) where !updated.contains(file) {
+            if CodexChatAttachments.isReadableFile(file) {
+                updated.append(file)
+            } else {
+                unreadable = file
+            }
+        }
+        attachments = updated
+        attachmentNotice = unreadable.map { "无法添加“\($0.lastPathComponent)”，请选择可读取的文件" }
+    }
 
     var composerPresentation: CodexComposerPresentation {
         .resolve(
@@ -38,6 +74,7 @@ final class CodexDispatchModel: ObservableObject {
 
     func resetConversation() {
         threadID = nil
+        threadModel = nil
         turns = []
         replyStatus = nil
         toolbarStatus = nil
@@ -48,6 +85,7 @@ final class CodexDispatchModel: ObservableObject {
 final class CollectionStatusModel: ObservableObject {
     @Published var state: CollectionDropState = .idle
     @Published var queueProgress: CollectionQueueProgress?
+    @Published var fontApplication: WorkspaceFontApplication?
 }
 
 @MainActor
@@ -67,9 +105,13 @@ struct UsageCardView: View {
     @ObservedObject var museChatModel: MuseChatModel
     @ObservedObject var collectionStatusModel: CollectionStatusModel
     @ObservedObject var notionConnectionModel: NotionConnectionCardModel
+    @ObservedObject var localCalendarModel: LocalCalendarModel
+    @ObservedObject var weComCalendarModel: WeComCalendarModel
     @Environment(\.colorScheme) private var colorScheme
     var preferences: PopupWorkspacePreferences
     let onOpenConfiguration: () -> Void
+    let onOpenCalendarSettings: () -> Void
+    let onOpenCalendarEvent: (WorkspaceCalendarEvent, WorkspaceCalendarProvider) -> Void
     let onComplete: (TickTickTask) -> Void
     let onOpenTickTickTask: (TickTickTask) -> Void
     let onRefreshTickTick: () -> Void
@@ -77,7 +119,8 @@ struct UsageCardView: View {
     let onCreateNotionMeetingRecord: () -> Void
     let onCreateNotionNote: () -> Void
     let onCollectClipboard: () -> Void
-    let onSendCodex: (String) async -> Bool
+    let onSendCodex: (String, [URL]) async -> Bool
+    let onChooseCodexAttachments: () -> Void
     let onSendChatModel: (String) -> Bool
     let onStopChatModel: () -> Void
     let onNewChatModelConversation: () -> Void
@@ -92,8 +135,10 @@ struct UsageCardView: View {
     @State private var draft = ""
     @State private var selectedQuickAddProjectID: String?
     @State private var chatComposerFocusRequest: WorkspaceTranscriptSource?
+    @State private var codexAttachmentDropTargeted = false
+    @State private var calendarNow = Date.now
     @FocusState private var composerFocused: Bool
-    @FocusState private var codexComposerFocused: Bool
+    @State private var codexComposerFocused = false
     @FocusState private var chatModelComposerFocused: Bool
     @FocusState private var workBuddyComposerFocused: Bool
     @FocusState private var museComposerFocused: Bool
@@ -108,8 +153,12 @@ struct UsageCardView: View {
         museChatModel: MuseChatModel = MuseChatModel(),
         collectionStatusModel: CollectionStatusModel = CollectionStatusModel(),
         notionConnectionModel: NotionConnectionCardModel = NotionConnectionCardModel(),
+        localCalendarModel: LocalCalendarModel = LocalCalendarModel(),
+        weComCalendarModel: WeComCalendarModel = WeComCalendarModel(),
         preferences: PopupWorkspacePreferences = .default,
         onOpenConfiguration: @escaping () -> Void = {},
+        onOpenCalendarSettings: @escaping () -> Void = {},
+        onOpenCalendarEvent: @escaping (WorkspaceCalendarEvent, WorkspaceCalendarProvider) -> Void = { _, _ in },
         onComplete: @escaping (TickTickTask) -> Void = { _ in },
         onOpenTickTickTask: @escaping (TickTickTask) -> Void = { _ in },
         onRefreshTickTick: @escaping () -> Void = {},
@@ -117,7 +166,8 @@ struct UsageCardView: View {
         onCreateNotionMeetingRecord: @escaping () -> Void = {},
         onCreateNotionNote: @escaping () -> Void = {},
         onCollectClipboard: @escaping () -> Void = {},
-        onSendCodex: @escaping (String) async -> Bool = { _ in false },
+        onSendCodex: @escaping (String, [URL]) async -> Bool = { _, _ in false },
+        onChooseCodexAttachments: @escaping () -> Void = {},
         onSendChatModel: @escaping (String) -> Bool = { _ in false },
         onStopChatModel: @escaping () -> Void = {},
         onNewChatModelConversation: @escaping () -> Void = {},
@@ -139,8 +189,12 @@ struct UsageCardView: View {
         self.museChatModel = museChatModel
         self.collectionStatusModel = collectionStatusModel
         self.notionConnectionModel = notionConnectionModel
+        self.localCalendarModel = localCalendarModel
+        self.weComCalendarModel = weComCalendarModel
         self.preferences = preferences.normalized
         self.onOpenConfiguration = onOpenConfiguration
+        self.onOpenCalendarSettings = onOpenCalendarSettings
+        self.onOpenCalendarEvent = onOpenCalendarEvent
         self.onComplete = onComplete
         self.onOpenTickTickTask = onOpenTickTickTask
         self.onRefreshTickTick = onRefreshTickTick
@@ -149,6 +203,7 @@ struct UsageCardView: View {
         self.onCreateNotionNote = onCreateNotionNote
         self.onCollectClipboard = onCollectClipboard
         self.onSendCodex = onSendCodex
+        self.onChooseCodexAttachments = onChooseCodexAttachments
         self.onSendChatModel = onSendChatModel
         self.onStopChatModel = onStopChatModel
         self.onNewChatModelConversation = onNewChatModelConversation
@@ -186,13 +241,28 @@ struct UsageCardView: View {
         return tickTickMessage != nil
     }
 
+    private var usesLocalCalendar: Bool { preferences.calendarProvider == .local }
+    private var tickTickFontSize: WorkspaceFontSize { preferences.fontSize(for: .tickTick) }
+    private var notionFontSize: WorkspaceFontSize { preferences.fontSize(for: .notion) }
+    private var calendarFontSize: WorkspaceFontSize { preferences.fontSize(for: .calendar) }
+
+    private var calendarEvents: [WorkspaceCalendarEvent] {
+        usesLocalCalendar ? localCalendarModel.events : weComCalendarModel.events
+    }
+
+    private var calendarAgenda: WorkspaceCalendarAgenda {
+        WorkspaceCalendarAgenda(events: calendarEvents, now: calendarNow)
+    }
+
     private var cardLayout: NotchCardLayout {
         NotchCardLayout.resolve(
             preferences: preferences,
             taskCount: visibleTickTickTasks.count,
             hasTickTickMessage: showsSecondaryTickTickMessage,
             showsTickTickContent: showsTickTickContent,
-            hasCollectionStatus: collectionStatusModel.state.showsBottomStatus
+            hasCollectionStatus: collectionStatusModel.state.showsBottomStatus,
+            calendarEventCount: calendarAgenda.count,
+            showsCodexAttachmentRow: selectedConversation == .codex && codexDispatchModel.showsAttachmentRow
         )
     }
 
@@ -235,14 +305,20 @@ struct UsageCardView: View {
                 }
             }
         }
+        .onAppear(perform: reportCardHeight)
+        .onChange(of: cardLayout.cardHeight, perform: onCardHeightChanged)
         .onChange(of: chatModelDispatchModel.isSending) { noteReplyCompletion($0, from: .chatModel) }
         .onChange(of: codexDispatchModel.isSending) { noteReplyCompletion($0, from: .codex) }
         .onChange(of: workBuddyConversation.isSending) { noteReplyCompletion($0, from: .workBuddy) }
         .onChange(of: museChatModel.isResponding) { noteReplyCompletion($0, from: .muse) }
+        .onChange(of: calendarEvents) { _ in calendarNow = .now }
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { time in
+            if preferences.calendarEnabled { calendarNow = time }
+        }
     }
 
     private func workspaceContentHeight(showTranscript: Bool, sideBySide: Bool) -> CGFloat {
-        let height = cardLayout.cardHeight
+        let height = cardLayout.cardHeight + model.topInset
         guard showTranscript else { return height }
         if sideBySide {
             return max(height, transcriptModel.topInset + NotchCardLayout.transcriptHeight)
@@ -266,8 +342,11 @@ struct UsageCardView: View {
     }
 
     private var mainCard: some View {
-        let sections = preferences.workspaceCardSections
+        let sections = cardLayout.contentSections
         return VStack(alignment: .leading, spacing: NotchCardLayout.cardSectionSpacing) {
+            if let first = preferences.workspaceCardSections.first {
+                workspaceHeader(first)
+            }
             ForEach(sections, id: \.self) { section in
                 if section != sections.first {
                     Divider().overlay(cardForeground.opacity(0.18))
@@ -276,31 +355,102 @@ struct UsageCardView: View {
                 case .aiChat: aiChatSection
                 case .tickTick: tickTickSection
                 case .notion: notionSection
+                case .calendar: calendarSection
                 }
             }
         }
         .font(.subheadline)
         .foregroundStyle(cardForeground)
         .padding(NotchCardLayout.contentPadding)
-        .frame(width: NotchCardLayout.cardWidth, height: cardLayout.cardHeight, alignment: .topLeading)
+        .padding(.top, model.topInset)
+        .frame(width: NotchCardLayout.cardWidth, height: cardLayout.cardHeight + model.topInset, alignment: .topLeading)
         .background(cardBackground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(colorScheme == .dark ? Color.white.opacity(0.28) : Color.black.opacity(0.2), lineWidth: 1)
                 .allowsHitTesting(false)
         }
-        .onAppear(perform: reportCardHeight)
-        .onChange(of: cardLayout.cardHeight) { _ in
-            reportCardHeight()
-        }
         .onChange(of: hasFocusedComposer) { onComposerFocusChanged($0) }
-        .onChange(of: collectionStatusModel.state) { _ in
-            reportCardHeight()
-        }
     }
 
     private var hasFocusedComposer: Bool {
         composerFocused || codexComposerFocused || chatModelComposerFocused || workBuddyComposerFocused || museComposerFocused
+    }
+
+    private func workspaceHeader(_ section: WorkspaceCardSection) -> some View {
+        let fontSize: WorkspaceFontSize = switch section {
+        case .aiChat: .standard
+        case .tickTick: tickTickFontSize
+        case .notion: notionFontSize
+        case .calendar: calendarFontSize
+        }
+        return HStack {
+            HStack(spacing: 4) {
+                Text(section.title)
+                    .font(fontSize == .standard ? .headline : .system(size: fontSize.points(13), weight: .semibold))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityAddTraits(.isHeader)
+                if section == .tickTick, showsTickTickContent, tickTickSnapshot != nil {
+                    Text("\(visibleTickTickTasks.count) 项")
+                        .font(.system(size: fontSize.points(11)))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                } else if section == .calendar, calendarAgenda.count > NotchCardLayout.maximumVisibleCalendarRows {
+                    Text(calendarAgenda.count.formatted())
+                        .font(.system(size: fontSize.points(11)))
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("共有 \(calendarAgenda.count) 条日程")
+                }
+            }
+            .frame(width: NotchCardLayout.titleWidth(for: section), alignment: .leading)
+            Spacer(minLength: 0)
+            HStack(spacing: NotchCardLayout.headerActionSpacing) {
+                if preferences.tickTickTasksEnabled {
+                    Button(action: onRefreshTickTick) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(cardForeground.opacity(0.78))
+                            .frame(width: NotchCardLayout.headerActionWidth, height: NotchCardLayout.headerHeight)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("刷新滴答清单任务")
+                    .accessibilityLabel("刷新滴答清单任务")
+                }
+                workspaceStatusIndicator
+                configurationButton
+            }
+        }
+        .frame(height: NotchCardLayout.headerHeight)
+    }
+
+    private var workspaceStatusIndicator: some View {
+        let statuses = preferences.workspaceCardSections.flatMap { section -> [(name: String, status: WorkspaceStatusDetail)] in
+            switch section {
+            case .aiChat:
+                var sources = preferences.visibleConversationSources
+                if preferences.showsCodexSummary { sources.append(.codex) }
+                return sources.map { ($0.settingsSection.rawValue, chatStatus($0)) }
+            case .tickTick:
+                return [(section.title, tickTickStatus)]
+            case .notion:
+                return [(section.title, notionStatus)]
+            case .calendar:
+                let title = usesLocalCalendar ? "本地日历" : "企业微信日历"
+                return [(title, calendarStatus)]
+            }
+        }
+        let summary = WorkspaceStatus.summary(of: statuses.map(\.status.state))
+        let detail = statuses.map { "\($0.name) · \($0.status.detail)" }.joined(separator: "\n")
+        return Circle()
+            .fill(summary.color)
+            .frame(width: NotchCardLayout.headerStatusSize, height: NotchCardLayout.headerStatusSize)
+            .frame(height: NotchCardLayout.headerHeight)
+            .contentShape(Rectangle())
+            .help(detail)
+            .accessibilityLabel("工作台状态")
+            .accessibilityValue(detail)
     }
 
     private var configurationButton: some View {
@@ -311,11 +461,52 @@ struct UsageCardView: View {
             Image(systemName: "gearshape")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(cardForeground.opacity(0.78))
+                .frame(width: NotchCardLayout.headerActionWidth, height: NotchCardLayout.headerHeight, alignment: .trailing)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help("打开 Nexus 配置")
         .accessibilityLabel("打开 Nexus 配置")
+    }
+
+    @ViewBuilder
+    private var calendarSection: some View {
+        let agenda = calendarAgenda
+        if !agenda.days.isEmpty {
+            WorkspaceCalendarTimeline(agenda: agenda, now: calendarNow, fontSize: calendarFontSize) { event in
+                onActionTriggered()
+                onOpenCalendarEvent(event, preferences.calendarProvider)
+            }
+        } else {
+            calendarEmptyRow
+                .frame(height: NotchCardLayout.calendarRowHeight(fontSize: calendarFontSize))
+        }
+    }
+
+    @ViewBuilder
+    private var calendarEmptyRow: some View {
+        if let title = calendarSetupTitle {
+            Button(title, action: onOpenCalendarSettings)
+                .buttonStyle(.link)
+                .font(.system(size: calendarFontSize.points(11)))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            let status = usesLocalCalendar ? localCalendarModel.calendarMessage
+                : weComCalendarModel.calendarMessage ?? (weComCalendarModel.isRefreshing ? "正在读取企业微信日历…" : nil)
+            let display = status ?? "所选日历未来 7 天暂无日程"
+            Text(display).font(.system(size: calendarFontSize.points(11))).foregroundStyle(.secondary)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var calendarSetupTitle: String? {
+        if usesLocalCalendar {
+            if !localCalendarModel.canRead { return "授权读取本地日历" }
+            return preferences.localCalendarSourceIDs.isEmpty ? "选择本地日历" : nil
+        }
+        if weComCalendarModel.needsCredentials { return "填写企微日历同步凭证" }
+        return preferences.weComCalendarSourceID == nil ? "连接企业微信日历" : nil
     }
 
     private var aiChatSection: some View {
@@ -331,14 +522,11 @@ struct UsageCardView: View {
 
     private func groupedChat(_ source: WorkspaceTranscriptSource) -> some View {
         VStack(alignment: .leading, spacing: NotchCardLayout.aiChatSpacing) {
-            HStack(spacing: 8) {
-                WorkspaceAIChatTabs(
-                    tabs: preferences.visibleConversationSources.map(chatTab),
-                    selected: source,
-                    onSelect: selectConversation
-                )
-                if preferences.workspaceCardSections.first == .aiChat { configurationButton }
-            }
+            WorkspaceAIChatTabs(
+                tabs: preferences.visibleConversationSources.map(chatTab),
+                selected: source,
+                onSelect: selectConversation
+            )
 
             Group {
                 switch source {
@@ -356,35 +544,41 @@ struct UsageCardView: View {
 
     private func chatTab(_ source: WorkspaceTranscriptSource) -> WorkspaceAIChatTabs.Tab {
         let settings = source.settingsSection
-        return .init(id: source, title: settings.rawValue, icon: settings.sidebarIcon, status: chatStatus(source))
+        return .init(
+            id: source,
+            title: settings.rawValue,
+            icon: settings.sidebarIcon,
+            status: chatStatus(source),
+            fontSize: preferences.fontSize(for: source.fontApplication)
+        )
     }
 
-    private func chatStatus(_ source: WorkspaceTranscriptSource) -> WorkspaceChatStatus {
-        let readyColor: Color
+    private func chatStatus(_ source: WorkspaceTranscriptSource) -> WorkspaceStatusDetail {
+        let state: WorkspaceStatus
         let detail: String
         switch source {
         case .codex:
             let presentation = codexDispatchModel.composerPresentation
             let isReady = codexDispatchModel.directory != nil
-            readyColor = presentation.toolbarStatusText == nil ? (isReady ? .green : .gray) : .red
+            state = presentation.toolbarStatusText == nil ? (isReady ? .ready : .unconfigured) : .error
             detail = presentation.toolbarStatusText ?? presentation.transcriptStatusText
                 ?? (isReady ? "可以发送消息" : "尚未配置工作目录")
         case .chatModel:
             let error = chatModelDispatchModel.errorMessage
-            readyColor = error == nil ? (chatModelDispatchModel.modelName == nil ? .gray : .green) : .red
+            state = error == nil ? (chatModelDispatchModel.modelName == nil ? .unconfigured : .ready) : .error
             detail = error ?? (chatModelDispatchModel.isSending ? "正在回复…" : chatModelDispatchModel.modelName ?? "尚未配置模型")
         case .workBuddy:
-            readyColor = workBuddyConversation.errorMessage == nil ? workBuddyStatusColor : .red
-            detail = workBuddyModel.replyStatus ?? workBuddyModel.state.cardText
+            state = workBuddyConversation.errorMessage == nil ? workBuddyStatus : .error
+            detail = workBuddyConversation.errorMessage ?? workBuddyModel.replyStatus ?? workBuddyModel.state.cardText
         case .muse:
-            readyColor = museStatusColor
+            state = museStatus
             detail = museChatModel.status
         }
-        if isResponding(source) { return .init(color: .orange, detail: detail) }
-        if transcriptModel.unreadSources.contains(source) {
-            return .init(color: .blue, detail: "有未读更新 · \(detail)")
+        if state != .error, isResponding(source) { return .init(state: .busy, detail: detail) }
+        if state == .ready, transcriptModel.unreadSources.contains(source) {
+            return .init(state: .unread, detail: "有未读更新 · \(detail)")
         }
-        return .init(color: readyColor, detail: detail)
+        return .init(state: state, detail: detail)
     }
 
     private func isResponding(_ source: WorkspaceTranscriptSource) -> Bool {
@@ -504,7 +698,7 @@ struct UsageCardView: View {
             Spacer(minLength: 0)
         }
         .buttonStyle(.plain)
-        .font(.system(size: 11))
+        .font(.system(size: preferences.fontSize(for: source.fontApplication).points(11)))
         .frame(height: NotchCardLayout.aiChatToolbarHeight)
     }
 
@@ -534,17 +728,14 @@ struct UsageCardView: View {
     private var codexSummary: some View {
         HStack(spacing: 8) {
             WorkspaceApplicationIconView(icon: .application(.codex), size: 16)
-            Text("Codex").font(.headline)
-            chatStatus(.codex)
+            Text("Codex").font(.system(size: preferences.fontSize(for: .codex).points(13), weight: .semibold))
+            chatStatus(.codex).indicator
             Spacer()
             chatRecordButton(.codex)
             openCodexButton
-            if selectedConversation == nil && preferences.workspaceCardSections.first == .aiChat {
-                configurationButton
-            }
         }
         .buttonStyle(.plain)
-        .font(.system(size: 11))
+        .font(.system(size: preferences.fontSize(for: .codex).points(11)))
         .frame(height: NotchCardLayout.compactCodexSummaryHeight)
     }
 
@@ -555,7 +746,6 @@ struct UsageCardView: View {
                 id: \.self
             ) { row in
                 switch row {
-                case .header: notionQuickNoteSectionHeader
                 case .quickActions: notionQuickNoteFooter
                 case .collectionStatus: collectionStatus
                 }
@@ -601,34 +791,8 @@ struct UsageCardView: View {
             .accessibilityLabel("识别剪贴板中的链接、文字或图片")
             .help("公开网页链接用于收藏。待办识别会把文字发给已配置的模型，图片原图在本机处理。")
         }
-        .font(.system(size: 12, weight: .medium))
+        .font(.system(size: notionFontSize.points(12), weight: .medium))
         .frame(maxWidth: .infinity, minHeight: NotchCardLayout.notionQuickNoteButtonHeight)
-    }
-
-    private var notionQuickNoteSectionHeader: some View {
-        HStack {
-            Text(NotionQuickActionShortcutTarget.sectionTitle)
-                .font(.headline)
-                .lineLimit(1)
-            if let noteActionStatus = notionConnectionModel.noteActionStatus {
-                Text(noteActionStatus)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .help(noteActionStatus)
-            }
-            Spacer()
-            Circle()
-                .fill(notionConnectionModel.status.isConnected ? Color.green : Color.gray)
-                .frame(width: 8, height: 8)
-            if preferences.workspaceCardSections.first == .notion {
-                configurationButton
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: NotchCardLayout.notionQuickNoteSectionHeaderHeight, alignment: .leading)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Notion 快速新建")
     }
 
     private func notionQuickActionLabel(
@@ -643,7 +807,7 @@ struct UsageCardView: View {
                 .minimumScaleFactor(0.8)
             Spacer(minLength: 2)
             Text(shortcut.compactDisplayName)
-                .font(.system(size: 9, weight: .semibold, design: .rounded))
+                .font(.system(size: notionFontSize.points(9), weight: .semibold, design: .rounded))
                 .monospaced()
                 .lineLimit(1)
                 .foregroundStyle(cardForeground.opacity(0.72))
@@ -655,7 +819,8 @@ struct UsageCardView: View {
     }
 
     private var museInput: some View {
-        MuseComposer(model: museChatModel, isFocused: $museComposerFocused, onOpenSettings: onOpenMuseSettings) {
+        MuseComposer(model: museChatModel, isFocused: $museComposerFocused, fontSize: preferences.fontSize(for: .muse),
+                     onOpenSettings: onOpenMuseSettings) {
             guard museChatModel.canSend else { return }
             museChatModel.send()
             if museChatModel.sending { onTranscriptVisibilityChanged(.muse) }
@@ -664,6 +829,7 @@ struct UsageCardView: View {
 
     @ViewBuilder
     private func transcriptCard(_ source: WorkspaceTranscriptSource) -> some View {
+        let fontSize = preferences.fontSize(for: source.fontApplication)
         if source == .muse {
             MuseChatView(
                 model: museChatModel,
@@ -671,6 +837,7 @@ struct UsageCardView: View {
                 foreground: cardForeground,
                 background: colorScheme == .dark ? Color.black : Color.white,
                 status: chatStatus(.muse),
+                fontSize: fontSize,
                 onClose: { onTranscriptVisibilityChanged(nil) },
                 onFocusTranscript: { museComposerFocused = false }
             )
@@ -689,6 +856,7 @@ struct UsageCardView: View {
                 codexUsage: source == .codex ? snapshot : nil,
                 foreground: cardForeground,
                 background: cardBackground,
+                fontSize: fontSize,
                 selectsText: $transcriptModel.selectsText,
                 onClose: { onTranscriptVisibilityChanged(nil) },
                 onFocusTranscript: {
@@ -737,26 +905,104 @@ struct UsageCardView: View {
     }
 
     private var codexInput: some View {
-        composerSurface(focused: codexComposerFocused) {
+        VStack(alignment: .leading, spacing: NotchCardLayout.aiChatSpacing) {
+            if codexDispatchModel.showsAttachmentRow { codexAttachmentRow }
+            codexTextInput
+        }
+        .contentShape(Rectangle())
+        .dropDestination(for: CodexDroppedFile.self) { files, _ in
+            guard !files.isEmpty else { return false }
+            codexDispatchModel.addAttachments(files.map(\.url))
+            chatComposerFocusRequest = .codex
+            return true
+        } isTargeted: { codexAttachmentDropTargeted = $0 }
+        .onChange(of: codexDispatchModel.attachmentPickerReturnID) { _ in chatComposerFocusRequest = .codex }
+        .overlay {
+            RoundedRectangle(cornerRadius: 11)
+                .strokeBorder(Color.accentColor.opacity(codexAttachmentDropTargeted ? 0.85 : 0), lineWidth: 1.5)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var codexTextInput: some View {
+        let fontSize = preferences.fontSize(for: .codex).points(13)
+        return composerSurface(focused: codexComposerFocused) {
+            Button(action: onChooseCodexAttachments) {
+                Image(systemName: "paperclip")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(cardForeground.opacity(0.65))
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("添加 Codex 附件")
+            .help("添加附件，也可从 Finder 拖入或复制后粘贴")
+
             ZStack(alignment: .leading) {
                 if codexDispatchModel.draft.isEmpty {
                     Text("给 Codex 发消息…")
-                        .font(.system(size: 13))
                         .foregroundStyle(cardForeground.opacity(colorScheme == .dark ? 0.4 : 0.28))
                         .lineLimit(1)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
-                TextField("", text: $codexDispatchModel.draft)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .focused($codexComposerFocused)
-                    .onSubmit(submitCodexDraft)
-                    .accessibilityLabel("给 Codex 发消息")
+                CodexMessageTextField(
+                    text: $codexDispatchModel.draft,
+                    isFocused: $codexComposerFocused,
+                    fontSize: fontSize,
+                    textColor: NSColor(cardForeground),
+                    attachFiles: codexDispatchModel.addAttachments,
+                    submit: submitCodexDraft
+                )
+                .frame(height: fontSize + 7)
+                .onDisappear { codexComposerFocused = false }
             }
+            .font(.system(size: fontSize))
             .frame(maxWidth: .infinity, alignment: .leading)
             codexComposerAction
         }
+    }
+
+    private var codexAttachmentRow: some View {
+        HStack(spacing: 6) {
+            if !codexDispatchModel.attachments.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(codexDispatchModel.attachments, id: \.self) { file in
+                            HStack(spacing: 4) {
+                                Image(systemName: "doc")
+                                Text(file.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                                Button {
+                                    codexDispatchModel.attachments.removeAll { $0 == file }
+                                    codexDispatchModel.attachmentNotice = nil
+                                } label: {
+                                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+                                        .frame(width: 18, height: NotchCardLayout.codexAttachmentRowHeight)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("移除附件 \(file.lastPathComponent)")
+                            }
+                            .frame(maxWidth: 200)
+                            .padding(.leading, 6)
+                            .padding(.trailing, 2)
+                            .background(cardForeground.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                            .help(file.path)
+                        }
+                    }
+                }
+            }
+            if let notice = codexDispatchModel.attachmentNotice {
+                if codexDispatchModel.attachments.isEmpty {
+                    Text(notice).lineLimit(1).truncationMode(.middle).foregroundStyle(.orange).help(notice)
+                } else {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                        .accessibilityLabel(notice).help(notice)
+                }
+            }
+        }
+        .font(.system(size: preferences.fontSize(for: .codex).points(11)))
+        .frame(height: NotchCardLayout.codexAttachmentRowHeight)
     }
 
     private var canSendCodexDraft: Bool {
@@ -807,10 +1053,15 @@ struct UsageCardView: View {
     private func submitCodexDraft() {
         let message = codexDispatchModel.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty, codexDispatchModel.directory != nil, !codexDispatchModel.isSending else { return }
+        let attachments = codexDispatchModel.attachments
         codexDispatchModel.draft = ""
+        codexDispatchModel.attachments = []
+        codexDispatchModel.attachmentNotice = nil
         Task { @MainActor in
-            if await !onSendCodex(message), codexDispatchModel.draft.isEmpty {
-                codexDispatchModel.draft = message
+            if await !onSendCodex(message, attachments) {
+                if codexDispatchModel.draft.isEmpty { codexDispatchModel.draft = message }
+                let newerAttachments = codexDispatchModel.attachments
+                codexDispatchModel.attachments = attachments + newerAttachments.filter { !attachments.contains($0) }
             }
         }
     }
@@ -818,41 +1069,17 @@ struct UsageCardView: View {
     private var tickTickSection: some View {
         let tasks = visibleTickTickTasks
         return VStack(alignment: .leading, spacing: NotchCardLayout.taskSectionSpacing) {
-            HStack {
-                Text("滴答清单")
-                    .font(.headline)
-                if showsTickTickContent, tickTickSnapshot != nil {
-                    Text("\(tasks.count) 项")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button(action: onRefreshTickTick) {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(cardForeground.opacity(0.78))
-                        .frame(width: 20, height: NotchCardLayout.taskSectionHeaderHeight)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("刷新滴答清单任务")
-                .accessibilityLabel("刷新滴答清单任务")
-                Circle()
-                    .fill(tickTickStatusColor)
-                    .frame(width: 8, height: 8)
-                if preferences.workspaceCardSections.first == .tickTick {
-                    configurationButton
-                }
-            }
-
             if showsTickTickContent {
                 if cardLayout.taskViewportHeight > 0 {
                     taskList(tasks)
                 }
                 if let tickTickMessage, showsSecondaryTickTickMessage {
                     Text(tickTickMessage)
-                        .font(.caption2)
+                        .font(.system(size: tickTickFontSize.points(10)))
                         .foregroundStyle(.orange)
+                        .lineLimit(1)
+                        .frame(height: NotchCardLayout.taskMessageHeight)
+                        .help(tickTickMessage)
                 }
             }
             if preferences.showsQuickAdd {
@@ -864,6 +1091,7 @@ struct UsageCardView: View {
     private var collectionStatus: some View {
         let state = collectionStatusModel.state
         let presentation = CollectionDropPresentation(state, queueProgress: collectionStatusModel.queueProgress)
+        let fontSize = collectionStatusModel.fontApplication.map { preferences.fontSize(for: $0) } ?? .standard
         return HStack(spacing: 7) {
             if case .submitting = state {
                 ProgressView()
@@ -884,7 +1112,7 @@ struct UsageCardView: View {
             }
             Spacer(minLength: 0)
         }
-        .font(.system(size: 12, weight: .medium))
+        .font(.system(size: fontSize.points(12), weight: .medium))
         .frame(height: NotchCardLayout.collectionStatusContentHeight, alignment: .leading)
     }
 
@@ -923,6 +1151,7 @@ struct UsageCardView: View {
             onSend: onSendChatModel,
             onStop: onStopChatModel,
             title: "对话模型",
+            fontSize: preferences.fontSize(for: .chatModel),
             inputPlaceholder: "给对话模型发消息…",
             unavailablePlaceholder: "配置模型后开始对话"
         )
@@ -935,6 +1164,7 @@ struct UsageCardView: View {
             onSend: sendWorkBuddy,
             onStop: workBuddyModel.stop,
             title: "WorkBuddy",
+            fontSize: preferences.fontSize(for: .workBuddy),
             inputPlaceholder: "给 WorkBuddy 发消息…",
             unavailablePlaceholder: "WorkBuddy CLI 可用后开始对话"
         )
@@ -942,7 +1172,7 @@ struct UsageCardView: View {
     }
 
     private func sendWorkBuddy(_ message: String) -> Bool {
-        let sent = workBuddyModel.send(message)
+        let sent = workBuddyModel.send(message, defaultModel: preferences.workBuddyDefaultModel)
         if sent || workBuddyModel.replyStatus != nil { onTranscriptVisibilityChanged(.workBuddy) }
         return sent
     }
@@ -953,7 +1183,8 @@ struct UsageCardView: View {
     }
 
     private func taskList(_ tasks: [TickTickTask]) -> some View {
-        ScrollView(.vertical, showsIndicators: tasks.count > 3) {
+        let rowHeight = NotchCardLayout.taskRowHeight(fontSize: tickTickFontSize)
+        return ScrollView(.vertical, showsIndicators: tasks.count > 3) {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(tasks) { task in
                     HStack(spacing: 8) {
@@ -969,10 +1200,10 @@ struct UsageCardView: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(task.title)
-                                    .font(.system(size: 14, weight: .semibold))
+                                    .font(.system(size: tickTickFontSize.points(14), weight: .semibold))
                                     .lineLimit(1)
                                 Text(taskMetadata(task))
-                                    .font(.system(size: 11, weight: .medium))
+                                    .font(.system(size: tickTickFontSize.points(11), weight: .medium))
                                     .foregroundStyle(taskIsOverdue(task) ? .orange : .secondary)
                                     .lineLimit(1)
                             }
@@ -983,7 +1214,8 @@ struct UsageCardView: View {
                         .accessibilityLabel("打开任务：\(task.title)")
                         Spacer()
                     }
-                    .frame(maxWidth: .infinity, minHeight: NotchCardLayout.taskRowHeight, maxHeight: NotchCardLayout.taskRowHeight, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: rowHeight, alignment: .leading)
                 }
             }
         }
@@ -1005,7 +1237,7 @@ struct UsageCardView: View {
                         .foregroundColor(cardForeground.opacity(colorScheme == .dark ? 0.4 : 0.28))
                 )
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13))
+                    .font(.system(size: tickTickFontSize.points(13)))
                     .focused($composerFocused)
                     .onSubmit(submitDraft)
                     .accessibilityLabel("添加任务")
@@ -1042,7 +1274,7 @@ struct UsageCardView: View {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8, weight: .semibold))
             }
-            .font(.system(size: 12, weight: .medium))
+            .font(.system(size: tickTickFontSize.points(12), weight: .medium))
             .padding(.horizontal, 9)
             .frame(height: NotchCardLayout.composerHeight)
             .background(
@@ -1112,31 +1344,66 @@ struct UsageCardView: View {
         return date < Calendar.current.startOfDay(for: .now)
     }
 
-    private var museStatusColor: Color {
+    private var museStatus: WorkspaceStatus {
         switch museChatModel.state {
-        case .connected: return .green
-        case .opening, .reconnecting, .waitingToRetry: return .orange
-        case .authorizationRequired, .unavailable: return .red
-        case .disconnected: return .gray
+        case .connected: .ready
+        case .opening, .reconnecting, .waitingToRetry: .busy
+        case .authorizationRequired, .unavailable: .error
+        case .disconnected: .unconfigured
         }
     }
 
-    private var tickTickStatusColor: Color {
+    private var tickTickStatus: WorkspaceStatusDetail {
         switch tickTickModel.state {
-        case .loaded: return .green
-        case .failed, .incompatible, .reconnectRequired: return .orange
-        case .disconnected, .loading: return .gray
+        case let .loaded(_, warning):
+            .init(state: warning == nil ? .ready : .warning, detail: warning ?? "任务已同步")
+        case let .failed(_, message), let .incompatible(_, message):
+            .init(state: .error, detail: message)
+        case .reconnectRequired:
+            .init(state: .error, detail: "需要重新连接")
+        case .disconnected:
+            .init(state: .unconfigured, detail: "尚未连接")
+        case .loading:
+            .init(state: .busy, detail: "正在刷新任务…")
         }
     }
 
-    private var workBuddyStatusColor: Color {
+    private var notionStatus: WorkspaceStatusDetail {
+        let isReady = notionConnectionModel.status.isConnected
+        let connection = isReady ? "已配置" : "尚未配置"
+        let detail = [connection, notionConnectionModel.noteActionStatus].compactMap { $0 }.joined(separator: " · ")
+        return .init(state: isReady ? .ready : .unconfigured, detail: detail)
+    }
+
+    private var calendarStatus: WorkspaceStatusDetail {
+        if usesLocalCalendar {
+            if localCalendarModel.isRequestingAccess { return .init(state: .busy, detail: "正在请求日历授权…") }
+            guard localCalendarModel.canRead else {
+                if let message = localCalendarModel.errorMessage { return .init(state: .error, detail: message) }
+                return .init(state: .unconfigured, detail: "尚未授权读取")
+            }
+            guard !preferences.localCalendarSourceIDs.isEmpty else {
+                return .init(state: .unconfigured, detail: "尚未选择日历")
+            }
+            if let message = localCalendarModel.calendarMessage { return .init(state: .error, detail: message) }
+        } else {
+            if weComCalendarModel.isConnecting || weComCalendarModel.isRefreshing {
+                return .init(state: .busy, detail: "正在同步日程…")
+            }
+            guard preferences.weComCalendarSourceID != nil else {
+                return .init(state: .unconfigured, detail: "尚未选择企业微信日历")
+            }
+            if let message = weComCalendarModel.calendarMessage { return .init(state: .error, detail: message) }
+        }
+        return .init(state: .ready, detail: "日程可用")
+    }
+
+    private var workBuddyStatus: WorkspaceStatus {
         switch workBuddyModel.state {
-        case .available:
-            .green
-        case .unavailable:
-            .orange
-        case .unchecked, .checking:
-            .gray
+        case .available: .ready
+        case .unavailable: .warning
+        case .unchecked: .unconfigured
+        case .checking: .busy
         }
     }
 }

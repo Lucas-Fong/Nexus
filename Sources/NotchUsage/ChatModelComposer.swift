@@ -6,6 +6,7 @@ import SwiftUI
 struct ChatModelTurn: Identifiable, Sendable {
     let id = UUID()
     let prompt: String
+    var attachmentNames: [String] = []
     var reply = ""
     var completed = false
 }
@@ -36,6 +37,7 @@ struct ChatModelComposer: View {
     let onSend: (String) -> Bool
     let onStop: () -> Void
     let title: String
+    let fontSize: WorkspaceFontSize
     let inputPlaceholder: String
     let unavailablePlaceholder: String
 
@@ -46,7 +48,7 @@ struct ChatModelComposer: View {
         HStack(spacing: 6) {
             TextField(model.modelName == nil ? unavailablePlaceholder : inputPlaceholder, text: $model.draft)
                 .textFieldStyle(.plain)
-                .font(.system(size: 13))
+                .font(.system(size: fontSize.points(13)))
                 .disabled(model.modelName == nil)
                 .focused($isFocused)
                 .onSubmit(send)

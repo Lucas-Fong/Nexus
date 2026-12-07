@@ -1,0 +1,138 @@
+import Combine
+import EventKit
+import Foundation
+import NotchUsageCore
+
+struct LocalCalendarSource: Identifiable, Equatable {
+    let id: String
+    let calendarTitle: String
+    let accountTitle: String
+
+    var title: String { accountTitle.isEmpty ? calendarTitle : "\(calendarTitle) · \(accountTitle)" }
+}
+
+@MainActor
+final class LocalCalendarModel: ObservableObject {
+    @Published private(set) var sources: [LocalCalendarSource] = []
+    @Published private(set) var events: [WorkspaceCalendarEvent] = []
+    @Published private(set) var authorization = EKEventStore.authorizationStatus(for: .event)
+    @Published private(set) var isRequestingAccess = false
+    @Published private(set) var errorMessage: String?
+    @Published private(set) var calendarMessage: String?
+
+    private let store = EKEventStore()
+    private var currentSourceIDs: Set<String> = []
+    private var changeObserver: AnyCancellable?
+
+    init() {
+        changeObserver = NotificationCenter.default.publisher(for: .EKEventStoreChanged, object: store)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if !self.sources.isEmpty { self.loadSources() }
+                    self.refresh(sourceIDs: self.currentSourceIDs)
+                }
+            }
+    }
+
+    var canRead: Bool {
+        if #available(macOS 14, *) { return authorization == .fullAccess }
+        return authorization == .authorized
+    }
+
+    var canRequestAccess: Bool {
+        if #available(macOS 14, *), authorization == .writeOnly { return true }
+        return authorization == .notDetermined
+    }
+
+    func loadSources() {
+        updateAuthorization()
+        guard canRead else { return }
+        let available = store.calendars(for: .event).map {
+            LocalCalendarSource(id: $0.calendarIdentifier, calendarTitle: $0.title,
+                                accountTitle: $0.source.title)
+        }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        if available != sources { sources = available }
+    }
+
+    func requestAccess() async {
+        updateAuthorization()
+        guard canRequestAccess, !isRequestingAccess else { return }
+        isRequestingAccess = true
+        errorMessage = nil
+        defer { isRequestingAccess = false }
+        do {
+            let _: Bool = try await withCheckedThrowingContinuation { continuation in
+                let complete: @Sendable (Bool, (any Error)?) -> Void = { allowed, error in
+                    if let error { continuation.resume(throwing: error) }
+                    else { continuation.resume(returning: allowed) }
+                }
+                if #available(macOS 14, *) {
+                    store.requestFullAccessToEvents(completion: complete)
+                } else {
+                    store.requestAccess(to: .event, completion: complete)
+                }
+            }
+        } catch {
+            errorMessage = "macOS 暂时无法请求日历授权，请检查系统设置。"
+        }
+        loadSources()
+        refresh(sourceIDs: currentSourceIDs)
+    }
+
+    func refresh(sourceIDs: Set<String>) {
+        currentSourceIDs = sourceIDs
+        updateAuthorization()
+        guard canRead else {
+            updateEvents([], message: "请授权读取 macOS 本地日历")
+            return
+        }
+        guard !sourceIDs.isEmpty else {
+            updateEvents([], message: "请选择要在工作台显示的日历")
+            return
+        }
+        let calendars = store.calendars(for: .event).filter { sourceIDs.contains($0.calendarIdentifier) }
+        guard !calendars.isEmpty else {
+            updateEvents([], message: "本地日历暂不可用，请重新选择")
+            return
+        }
+        let day = Calendar.current.startOfDay(for: .now)
+        let end = Calendar.current.date(byAdding: .day, value: 7, to: day) ?? day.addingTimeInterval(7 * 86_400)
+        let predicate = store.predicateForEvents(withStart: day, end: end, calendars: calendars)
+        let available = store.events(matching: predicate).compactMap(workspaceEvent).sorted(by: WorkspaceCalendarEvent.ordered)
+        updateEvents(available, message: nil)
+    }
+
+    func matchingCalendarItemID(for event: WorkspaceCalendarEvent, sourceIDs: Set<String>) -> String? {
+        updateAuthorization()
+        guard canRead, !sourceIDs.isEmpty else { return nil }
+        let calendars = store.calendars(for: .event).filter { sourceIDs.contains($0.calendarIdentifier) }
+        guard !calendars.isEmpty else { return nil }
+        let predicate = store.predicateForEvents(withStart: event.start.addingTimeInterval(-1),
+                                                 end: event.end.addingTimeInterval(1), calendars: calendars)
+        return event.matchingLocalCalendarItemID(in: store.events(matching: predicate).compactMap(workspaceEvent))
+    }
+
+    private func workspaceEvent(_ event: EKEvent) -> WorkspaceCalendarEvent? {
+        guard event.status != .canceled, let start = event.startDate, let end = event.endDate else { return nil }
+        let attendees = event.attendees?.compactMap { participant -> String? in
+            guard participant.participantType != .room, participant.participantType != .resource else { return nil }
+            return WorkspaceCalendarEvent.attendeeDisplayName(name: participant.name, address: participant.url)
+        } ?? []
+        return WorkspaceCalendarEvent(title: event.title ?? "", start: start, end: end,
+                                      isAllDay: event.isAllDay, url: event.url, location: event.location, notes: event.notes,
+                                      calendarName: event.calendar.title, calendarItemID: event.calendarItemIdentifier,
+                                      attendees: attendees)
+    }
+
+    private func updateAuthorization() {
+        let status = EKEventStore.authorizationStatus(for: .event)
+        if authorization != status { authorization = status }
+        if !canRead && !sources.isEmpty { sources = [] }
+    }
+
+    private func updateEvents(_ available: [WorkspaceCalendarEvent], message: String?) {
+        if events != available { events = available }
+        if calendarMessage != message { calendarMessage = message }
+    }
+}

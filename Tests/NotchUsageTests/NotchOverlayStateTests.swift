@@ -81,6 +81,20 @@ enum NotchOverlayStateTests {
         await TestCase.run("modal interaction hides card and blocks hover until dismissed") {
             try await modalInteractionHidesCardUntilDismissed()
         }
+        await TestCase.run("returning from the attachment picker keeps the card open until the window loses focus") {
+            let machine = HoverVisibilityMachine(hideDelay: 0.04)
+            machine.send(.activatedTrigger)
+            machine.send(.beganModalInteraction)
+            machine.send(.endedModalInteraction)
+            machine.send(.activatedTrigger)
+            machine.setCardHeldOpen(true)
+            machine.reconcilePointer(isInsideTrigger: false, isInsideCard: false)
+            try await Task.sleep(for: .milliseconds(80))
+            TestCase.expectEqual(machine.isVisible, true)
+            machine.setCardHeldOpen(false)
+            try await Task.sleep(for: .milliseconds(80))
+            TestCase.expectEqual(machine.isVisible, false)
+        }
         await TestCase.run("repeated exit events do not postpone closing") {
             try await repeatedExitEventsDoNotPostponeClosing()
         }
@@ -273,7 +287,7 @@ enum NotchOverlayStateTests {
             safeTopInset: 32
         )
 
-        TestCase.expectEqual(frame, CGRect(x: 545, y: 622, width: 380, height: 330))
+        TestCase.expectEqual(frame, CGRect(x: 545, y: 626, width: 380, height: 330))
     }
 
     private static func collectionOverlayUsesOriginalPopupFrame() {

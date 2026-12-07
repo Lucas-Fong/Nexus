@@ -209,6 +209,7 @@ Task { @MainActor in
         StatusItemTests.run()
     }
     NotchCardLayoutTests.run()
+    WeComCalendarTests.run()
     DidaMCPCredentialsTests.run()
         await MCPStreamableHTTPClientTests.run()
         DidaMCPManifestTests.run()
@@ -222,6 +223,7 @@ Task { @MainActor in
     LocalCLIEnvironmentTests.run()
     CodexUsageClientTests.run()
     await CodexUsageClientProcessTests.run()
+    await CodexModelCatalogTests.run()
     await CodexTaskDispatcherTests.run()
     await DSHTaskRunnerTests.run()
     await WorkBuddyConnectionCheckerTests.run()

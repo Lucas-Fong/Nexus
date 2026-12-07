@@ -7,6 +7,10 @@ public enum WorkspaceTranscriptSource: String, CaseIterable, Identifiable, Senda
     public var id: Self { self }
 
     public var settingsSection: PopupWorkspaceSettingsSection {
+        fontApplication.settingsSection
+    }
+
+    public var fontApplication: WorkspaceFontApplication {
         switch self {
         case .codex: .codex
         case .chatModel: .chatModel

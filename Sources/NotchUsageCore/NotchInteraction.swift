@@ -31,6 +31,7 @@ public final class HoverVisibilityMachine {
     private var isPointerInsideCard = false
     private var isModalInteractionActive = false
     private var isCardMenuTracking = false
+    private var isCardHeldOpen = false
     private var showTask: Task<Void, Never>?
     private var hideTask: Task<Void, Never>?
 
@@ -79,6 +80,7 @@ public final class HoverVisibilityMachine {
             break
         case .beganModalInteraction:
             isModalInteractionActive = true
+            isCardHeldOpen = false
             cancelPendingShow()
             hideTask?.cancel()
             hideTask = nil
@@ -112,12 +114,24 @@ public final class HoverVisibilityMachine {
         isPointerInsideCard = false
         isModalInteractionActive = false
         isCardMenuTracking = false
+        isCardHeldOpen = false
         setVisible(false)
     }
 
     public func setCardMenuTracking(_ isTracking: Bool) {
         isCardMenuTracking = isTracking
         if isTracking {
+            hideTask?.cancel()
+            hideTask = nil
+        } else {
+            scheduleHideIfNeeded()
+        }
+    }
+
+    public func setCardHeldOpen(_ heldOpen: Bool) {
+        guard isCardHeldOpen != heldOpen else { return }
+        isCardHeldOpen = heldOpen
+        if heldOpen {
             hideTask?.cancel()
             hideTask = nil
         } else {
@@ -160,7 +174,7 @@ public final class HoverVisibilityMachine {
     private func scheduleHideIfNeeded() {
         guard isVisible, hideTask == nil,
               !isPointerInsideTrigger, !isPointerInsideCard,
-              !isModalInteractionActive, !isCardMenuTracking else { return }
+              !isModalInteractionActive, !isCardMenuTracking, !isCardHeldOpen else { return }
         let nanoseconds = UInt64(max(0, hideDelay) * 1_000_000_000)
         hideTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: nanoseconds)
@@ -206,16 +220,42 @@ public enum NotchLayout {
         safeTopInset: CGFloat,
         cardHeight: CGFloat
     ) -> CGRect? {
-        guard triggerFrame(screenFrame: screenFrame, safeTopInset: safeTopInset) != nil else {
-            return nil
-        }
-        guard cardHeight > 0 else { return nil }
+        guard cardHeight > 0, safeTopInset > 0 else { return nil }
         return CGRect(
-            x: screenFrame.midX - 190,
-            y: screenFrame.maxY - cardHeight - 4,
-            width: 380,
+            x: screenFrame.midX - NotchCardLayout.cardWidth / 2,
+            y: screenFrame.maxY - cardHeight,
+            width: NotchCardLayout.cardWidth,
             height: cardHeight
         )
+    }
+
+    public static func cardContentTopInset(
+        screenFrame: CGRect,
+        safeTopInset: CGFloat,
+        auxiliaryTopLeftArea: CGRect?,
+        auxiliaryTopRightArea: CGRect?,
+        leadingSection: WorkspaceCardSection?,
+        showsTaskRefresh: Bool
+    ) -> CGFloat {
+        guard let auxiliaryTopLeftArea, let auxiliaryTopRightArea, let leadingSection else {
+            return safeTopInset
+        }
+
+        let titleWidth = NotchCardLayout.titleWidth(for: leadingSection)
+        let actionsWidth = NotchCardLayout.headerActionsWidth(showsTaskRefresh: showsTaskRefresh)
+        let headerHeightWithSpacing = NotchCardLayout.headerHeight + NotchCardLayout.cardSectionSpacing
+
+        let contentHalfWidth = NotchCardLayout.cardWidth / 2 - NotchCardLayout.contentPadding
+        let contentLeft = screenFrame.midX - contentHalfWidth
+        let contentRight = screenFrame.midX + contentHalfWidth
+        guard contentLeft >= auxiliaryTopLeftArea.minX,
+              contentLeft + titleWidth <= auxiliaryTopLeftArea.maxX,
+              contentRight - actionsWidth >= auxiliaryTopRightArea.minX,
+              contentRight <= auxiliaryTopRightArea.maxX else {
+            return safeTopInset
+        }
+
+        return max(0, safeTopInset - NotchCardLayout.contentPadding - headerHeightWithSpacing)
     }
 
     public static func collectionOverlayFrame(

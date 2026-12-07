@@ -213,7 +213,7 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
 
     private func append(_ blocks: [NotionPageBlock], to pageID: String) async throws {
         guard isSafeNotionID(pageID) else { throw NotionPageWriterError.malformedResponse }
-        let body: [String: Any] = ["children": blocks.map(payload(for:))]
+        let body: [String: Any] = ["children": blocks.map(Self.blockPayload(for:))]
         _ = try await send(method: "PATCH", path: "/v1/blocks/\(pageID)/children", body: body)
     }
 
@@ -285,7 +285,7 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
 
     private func properties(for article: WebArticle, schema: NotionSchema) -> [String: Any] {
         var properties: [String: Any] = [
-            schema.titleProperty: ["title": richText(article.metadata.title)],
+            schema.titleProperty: ["title": Self.richText(article.metadata.title)],
             schema.linkProperty: ["url": article.metadata.sourceURL.absoluteString]
         ]
         if let originalLinkProperty = schema.originalLinkProperty,
@@ -298,7 +298,7 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
         return properties
     }
 
-    private func payload(for block: NotionPageBlock) -> [String: Any] {
+    static func blockPayload(for block: NotionPageBlock) -> [String: Any] {
         switch block {
         case let .heading(level, text):
             let type = "heading_\(min(max(level, 1), 3))"
@@ -350,18 +350,18 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
 
     private func canonicalReadbackBlock(_ block: NotionPageBlock) -> NotionPageBlock {
         guard case let .code(language, text) = block else { return block }
-        return .code(language: notionCodeLanguage(language), text: text)
+        return .code(language: Self.notionCodeLanguage(language), text: text)
     }
 
     private func minimumLinkBlock() -> [String: Any] {
         [
             "object": "block",
             "type": "paragraph",
-            "paragraph": ["rich_text": richText("正文未能解析，已保存原始链接。")]
+            "paragraph": ["rich_text": Self.richText("正文未能解析，已保存原始链接。")]
         ]
     }
 
-    private func notionCodeLanguage(_ language: String?) -> String {
+    private static func notionCodeLanguage(_ language: String?) -> String {
         let raw = language?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased() ?? ""
@@ -400,11 +400,11 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
         "vb.net", "verilog", "vhdl", "visual basic", "wasm", "xml", "yaml", "java/c/c++/c#"
     ]
 
-    private func richText(_ text: String, linkURL: URL? = nil) -> [[String: Any]] {
+    private static func richText(_ text: String, linkURL: URL? = nil) -> [[String: Any]] {
         richText([.init(text: text, linkURL: linkURL)])
     }
 
-    private func richText(_ runs: [WebArticleTextRun]) -> [[String: Any]] {
+    private static func richText(_ runs: [WebArticleTextRun]) -> [[String: Any]] {
         runs.map { run in
             var textPayload: [String: Any] = ["content": run.text]
             if let linkURL = run.linkURL {

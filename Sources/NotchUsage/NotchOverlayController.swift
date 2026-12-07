@@ -23,12 +23,14 @@ final class NotchOverlayController: NSObject {
     private var collectionDragExitTask: Task<Void, Never>?
     private var preferences = PopupWorkspacePreferences.default
     private var cardHeight: CGFloat = 330
+    private var pendingCardHeight: CGFloat?
     private var transcriptSource: WorkspaceTranscriptSource?
     private var isFloatingBall = false
     private var isDraggingFloatingBall = false
     private var suppressFloatingHoverUntilExit = false
     private var workspaceAppearance: WorkspaceAppearance = .system
     var onSelectTranscript: (() -> Bool)?
+    var onCardContentTopInsetChanged: ((CGFloat) -> Void)?
     var onTranscriptPlacementChanged: ((Int, CGFloat) -> Void)?
     var onFloatingBallPositionChanged: ((FloatingBallPosition, String?) -> Void)?
     var onOpenConfiguration: (() -> Void)?
@@ -68,6 +70,9 @@ final class NotchOverlayController: NSObject {
         NotificationCenter.default.addObserver(
             self, selector: #selector(cardMenuDidEndTracking), name: NSMenu.didEndTrackingNotification, object: nil
         )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(cardDidResignKey), name: NSWindow.didResignKeyNotification, object: nil
+        )
     }
 
     func apply(
@@ -75,6 +80,7 @@ final class NotchOverlayController: NSObject {
         cardHeight: CGFloat,
         appearance: WorkspaceAppearance
     ) {
+        pendingCardHeight = nil
         self.preferences = preferences.normalized
         self.cardHeight = cardHeight
         workspaceAppearance = appearance
@@ -94,7 +100,23 @@ final class NotchOverlayController: NSObject {
         applyAppearance()
     }
 
+    func scheduleCardHeight(_ height: CGFloat) {
+        let hasPendingUpdate = pendingCardHeight != nil
+        pendingCardHeight = height
+        guard !hasPendingUpdate else { return }
+
+        // SwiftUI can report this height while AppKit is still laying out the
+        // hosting view. Resizing the panel here would re-enter that layout.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let height = self.pendingCardHeight else { return }
+            self.pendingCardHeight = nil
+            guard height != self.cardHeight else { return }
+            self.apply(preferences: self.preferences, cardHeight: height, appearance: self.workspaceAppearance)
+        }
+    }
+
     func stop() {
+        pendingCardHeight = nil
         tearDownPanels()
         dropDismissTask?.cancel()
         taskStatusDismissTask?.cancel()
@@ -129,7 +151,7 @@ final class NotchOverlayController: NSObject {
         triggerPanel = trigger
 
         let anchorFrame = expandedTriggerFrame(on: screen, fallback: triggerFrame)
-        if let frame = baseCardFrame(on: screen, triggerFrame: anchorFrame) {
+        if let frame = baseCardFrame(on: screen, triggerFrame: anchorFrame)?.frame {
             // AppKit can give a nonactivating panel a first responder while the
             // input method still belongs to the foreground application.
             let card = makePanel(frame: frame, styleMask: [.borderless])
@@ -224,6 +246,7 @@ final class NotchOverlayController: NSObject {
     }
 
     func setCardContent(_ view: NSView, cardHeight: CGFloat) {
+        pendingCardHeight = nil
         self.cardHeight = cardHeight
         if cardContentView != nil {
             visibility.send(.exitedComposer)
@@ -265,11 +288,14 @@ final class NotchOverlayController: NSObject {
 
         updateTriggerPanel(triggerPanel, frame: triggerFrame, dockedEdge: collapsedFloatingBallEdge)
         let anchorFrame = expandedTriggerFrame(on: screen, fallback: triggerFrame)
-        if let cardPanel, let baseFrame = baseCardFrame(on: screen, triggerFrame: anchorFrame) {
-            let placement = cardPlacement(baseFrame: baseFrame, triggerFrame: anchorFrame, screen: screen)
+        if let cardPanel, let base = baseCardFrame(on: screen, triggerFrame: anchorFrame) {
+            let placement = cardPlacement(baseFrame: base.frame, triggerFrame: anchorFrame, screen: screen)
+            onCardContentTopInsetChanged?(base.contentTopInset)
             onTranscriptPlacementChanged?(placement.side, placement.topInset)
-            cardPanel.setFrame(placement.frame, display: true)
-            resizeTrackingView(cardPanel.contentView, to: placement.frame.size)
+            if cardPanel.frame != placement.frame {
+                cardPanel.setFrame(placement.frame, display: true)
+                resizeTrackingView(cardPanel.contentView, to: placement.frame.size)
+            }
         }
         if collectionDropOverlay != nil { _ = presentCollectionDropState() }
     }
@@ -301,18 +327,28 @@ final class NotchOverlayController: NSObject {
         }
     }
 
-    private func baseCardFrame(on screen: NSScreen, triggerFrame: CGRect) -> CGRect? {
+    private func baseCardFrame(on screen: NSScreen, triggerFrame: CGRect) -> (frame: CGRect, contentTopInset: CGFloat)? {
         guard cardHeight > 0 else { return nil }
         if isFloatingBall {
-            return FloatingBallLayout.cardFrame(
+            let frame = FloatingBallLayout.cardFrame(
                 in: screen.visibleFrame,
                 ballFrame: triggerFrame,
                 preferredSize: CGSize(width: NotchCardLayout.cardWidth, height: cardHeight)
             )
+            return (frame, 0)
         }
-        return NotchLayout.cardFrame(
-            screenFrame: screen.frame, safeTopInset: screen.safeAreaInsets.top, cardHeight: cardHeight
+        let contentTopInset = NotchLayout.cardContentTopInset(
+            screenFrame: screen.frame,
+            safeTopInset: screen.safeAreaInsets.top,
+            auxiliaryTopLeftArea: screen.auxiliaryTopLeftArea,
+            auxiliaryTopRightArea: screen.auxiliaryTopRightArea,
+            leadingSection: preferences.workspaceCardSections.first,
+            showsTaskRefresh: preferences.tickTickTasksEnabled
         )
+        guard let frame = NotchLayout.cardFrame(
+            screenFrame: screen.frame, safeTopInset: screen.safeAreaInsets.top, cardHeight: cardHeight + contentTopInset
+        ) else { return nil }
+        return (frame, contentTopInset)
     }
 
     private func cardPlacement(
@@ -349,13 +385,13 @@ final class NotchOverlayController: NSObject {
             side = 0
         }
         var frame = baseFrame
-        let topInset = side == 0 ? 0 : max(screen.safeAreaInsets.top, screen.frame.maxY - visible.maxY)
+        let topInset = side == 0 ? 0 : max(0, baseFrame.maxY - visible.maxY)
         if side == 0 {
             frame.size.height += spacing + transcriptHeight
         } else {
             if side < 0 { frame.origin.x -= extraWidth }
             frame.size.width = combinedWidth
-            frame.size.height = max(cardHeight, topInset + transcriptHeight)
+            frame.size.height = max(baseFrame.height, topInset + transcriptHeight)
         }
         frame.origin.y = baseFrame.maxY - frame.height
         return (frame, side, topInset)
@@ -436,6 +472,20 @@ final class NotchOverlayController: NSObject {
 
     func setModalInteractionActive(_ isActive: Bool) {
         handle(isActive ? .beganModalInteraction : .endedModalInteraction)
+    }
+
+    func restoreChatComposerAfterModal() {
+        setModalInteractionActive(false)
+        guard let cardPanel else { return }
+        handle(.activatedTrigger)
+        if activateChatComposer(), cardPanel.isKeyWindow {
+            visibility.setCardHeldOpen(true)
+        }
+    }
+
+    @objc private func cardDidResignKey(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === cardPanel else { return }
+        visibility.setCardHeldOpen(false)
     }
 
     @objc private func cardMenuDidBeginTracking(_ notification: Notification) {
@@ -610,7 +660,7 @@ final class NotchOverlayController: NSObject {
     private func presentCollectionDropState() -> Bool {
         guard let (_, screen) = selectedEntry(), let triggerPanel, let cardPanel,
               let trackingView = cardPanel.contentView as? HoverTrackingView,
-              let frame = baseCardFrame(on: screen, triggerFrame: expandedTriggerFrame(on: screen, fallback: triggerPanel.frame)) else {
+              let frame = baseCardFrame(on: screen, triggerFrame: expandedTriggerFrame(on: screen, fallback: triggerPanel.frame))?.frame else {
             return false
         }
 

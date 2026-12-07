@@ -19,7 +19,7 @@ enum WorkspaceApplicationOrderTests {
         TestCase.run("缺少旧排序时补全两级顺序并保留其他偏好") {
             let data = Data(#"{"notchEnabled":true,"codexUsageEnabled":true,"tickTickTasksEnabled":false,"quickAddEnabled":true,"appearance":"dark"}"#.utf8)
             let preferences = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: data)
-            TestCase.expectEqual(preferences.sectionOrder, [.aiChat, .tickTick, .notion])
+            TestCase.expectEqual(preferences.sectionOrder, [.aiChat, .tickTick, .notion, .calendar])
             TestCase.expectEqual(preferences.conversationOrder, [.codex, .chatModel, .workBuddy, .muse])
             TestCase.expectEqual(preferences.appearance, .dark)
             TestCase.expectEqual(preferences.tickTickTasksEnabled, false)
@@ -27,7 +27,7 @@ enum WorkspaceApplicationOrderTests {
         TestCase.run("旧版散排保留可见 AI 位置、隐藏模型和组内顺序") {
             let data = Data(#"{"codexUsageEnabled":true,"tickTickTasksEnabled":true,"quickAddEnabled":true,"appearance":"system","applicationOrder":["dsh","tickTick","muse","notion","codex","workBuddy"],"dshComposerEnabled":false,"museComposerEnabled":true}"#.utf8)
             let preferences = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: data)
-            TestCase.expectEqual(preferences.sectionOrder, [.tickTick, .aiChat, .notion])
+            TestCase.expectEqual(preferences.sectionOrder, [.tickTick, .aiChat, .notion, .calendar])
             TestCase.expectEqual(preferences.conversationOrder, [.chatModel, .muse, .codex, .workBuddy])
             TestCase.expectEqual(preferences.visibleConversationSources, [.muse, .codex, .workBuddy])
         }
@@ -51,7 +51,7 @@ enum WorkspaceApplicationOrderTests {
         TestCase.run("未知、重复和缺失的排序项可恢复且保留其他设置") {
             let data = Data(#"{"notchEnabled":false,"codexUsageEnabled":true,"tickTickTasksEnabled":false,"quickAddEnabled":true,"appearance":"dark","sectionOrder":["notion","future","notion"],"conversationOrder":["muse","future","muse"]}"#.utf8)
             let preferences = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: data)
-            TestCase.expectEqual(preferences.sectionOrder, [.notion, .aiChat, .tickTick])
+            TestCase.expectEqual(preferences.sectionOrder, [.notion, .aiChat, .tickTick, .calendar])
             TestCase.expectEqual(preferences.conversationOrder, [.muse, .codex, .chatModel, .workBuddy])
             TestCase.expectEqual(preferences.notchEnabled, false)
             TestCase.expectEqual(preferences.appearance, .dark)
@@ -60,23 +60,25 @@ enum WorkspaceApplicationOrderTests {
         TestCase.run("两级排序的上下移动均限制在同级首尾") {
             var preferences = PopupWorkspacePreferences()
             preferences.moveSection(.aiChat, by: -1)
-            preferences.moveSection(.notion, by: Int.max)
+            preferences.moveSection(.calendar, by: Int.max)
             preferences.moveConversation(.codex, by: Int.min)
             preferences.moveConversation(.muse, by: 1)
-            TestCase.expectEqual(preferences.sectionOrder, [.aiChat, .tickTick, .notion])
+            TestCase.expectEqual(preferences.sectionOrder, [.aiChat, .tickTick, .notion, .calendar])
             TestCase.expectEqual(preferences.conversationOrder, [.codex, .chatModel, .workBuddy, .muse])
             preferences.moveSection(.tickTick, by: -1)
             preferences.moveConversation(.chatModel, by: 1)
-            TestCase.expectEqual(preferences.sectionOrder, [.tickTick, .aiChat, .notion])
+            TestCase.expectEqual(preferences.sectionOrder, [.tickTick, .aiChat, .notion, .calendar])
             TestCase.expectEqual(preferences.conversationOrder, [.codex, .workBuddy, .chatModel, .muse])
         }
-        TestCase.run("区块及标签重排保留主卡片高度及 Notion 收藏状态空间") {
+        TestCase.run("重排非首位区块和 AI 标签保留卡片高度及 Notion 收藏状态空间") {
             var preferences = PopupWorkspacePreferences()
             let before = NotchCardLayout.resolve(preferences: preferences, taskCount: 2, hasTickTickMessage: false, hasCollectionStatus: true)
-            preferences.moveSection(.notion, by: -2)
+            preferences.moveSection(.notion, by: -1)
             preferences.moveConversation(.workBuddy, by: -2)
+            TestCase.expectEqual(preferences.workspaceCardSections, [.aiChat, .notion, .tickTick])
             let after = NotchCardLayout.resolve(preferences: preferences, taskCount: 2, hasTickTickMessage: false, hasCollectionStatus: true)
-            TestCase.expectEqual(after, before)
+            TestCase.expectEqual(after.cardHeight, before.cardHeight)
+            TestCase.expectEqual(after.contentSections, [.aiChat, .notion, .tickTick])
             TestCase.expectEqual(after.taskViewportHeight, 72)
             let withoutStatus = NotchCardLayout.resolve(preferences: preferences, taskCount: 2, hasTickTickMessage: false)
             TestCase.expectEqual(after.cardHeight - withoutStatus.cardHeight, 26)

@@ -314,13 +314,12 @@ struct NexusPrivateJSONFile: Sendable {
     func clear() throws {
         guard let directoryDescriptor = try openDirectory(createIfMissing: false) else { return }
         defer { close(directoryDescriptor) }
-        do {
-            try validateExistingFileIfPresent(in: directoryDescriptor)
-        } catch NexusPrivateJSONFileError.ioFailure where errno == ENOENT {
-            return
+        try validateExistingFileIfPresent(in: directoryDescriptor)
+        guard unlinkat(directoryDescriptor, fileName, 0) == 0 else {
+            if errno == ENOENT { return }
+            throw NexusPrivateJSONFileError.ioFailure
         }
-        guard unlinkat(directoryDescriptor, fileName, 0) == 0,
-              fsync(directoryDescriptor) == 0 else {
+        guard fsync(directoryDescriptor) == 0 else {
             throw NexusPrivateJSONFileError.ioFailure
         }
     }

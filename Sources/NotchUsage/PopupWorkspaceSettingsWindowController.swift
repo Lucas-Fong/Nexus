@@ -144,6 +144,8 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
     init(
         initialPreferences: PopupWorkspacePreferences,
         museChatModel: MuseChatModel,
+        localCalendarModel: LocalCalendarModel,
+        weComCalendarModel: WeComCalendarModel,
         codexConnectionState: CodexConnectionState,
         workBuddyConnectionState: WorkBuddyConnectionState,
         tickTickConnectionState: TickTickConnectionState,
@@ -175,6 +177,8 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
         let view = PopupWorkspaceSettingsView(
             model: model,
             museChatModel: museChatModel,
+            localCalendarModel: localCalendarModel,
+            weComCalendarModel: weComCalendarModel,
             onPreferencesChanged: onPreferencesChanged,
             onSelectCodexDefaultDirectory: onSelectCodexDefaultDirectory,
             onTestCodexConnection: onTestCodexConnection,
@@ -238,6 +242,8 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
 private struct PopupWorkspaceSettingsView: View {
     @ObservedObject var model: PopupWorkspaceSettingsModel
     let museChatModel: MuseChatModel
+    let localCalendarModel: LocalCalendarModel
+    let weComCalendarModel: WeComCalendarModel
     let onPreferencesChanged: (PopupWorkspacePreferences) -> Void
     let onSelectCodexDefaultDirectory: () -> Void
     let onTestCodexConnection: () -> Void
@@ -354,6 +360,23 @@ private struct PopupWorkspaceSettingsView: View {
             workBuddySettingsSection
         case .tickTick:
             tickTickSettingsSection
+        case .calendar:
+            WorkspaceCalendarSettingsView(
+                localModel: localCalendarModel,
+                weComModel: weComCalendarModel,
+                provider: preferenceBinding(\.calendarProvider),
+                enabled: preferenceBinding(\.calendarEnabled),
+                localSourceIDs: Binding(
+                    get: { model.preferences.localCalendarSourceIDs },
+                    set: { sourceIDs in
+                        updatePreferences {
+                            $0.localCalendarSourceIDs = sourceIDs
+                            if !sourceIDs.isEmpty { $0.calendarEnabled = true }
+                        }
+                    }
+                ),
+                weComSourceID: calendarSourceBinding(\.weComCalendarSourceID)
+            )
         case .collection:
             collectionSettingsSection
         case .notion:
@@ -463,6 +486,10 @@ private struct PopupWorkspaceSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Divider()
+                WorkspaceDefaultModelPicker(platform: "Codex", selection: preferenceBinding(\.codexDefaultModel)) {
+                    try await CodexModelCatalog().fetch()
+                }
+                Divider()
                 Text("Codex 工作目录")
                     .font(.subheadline.weight(.semibold))
                 HStack {
@@ -491,6 +518,10 @@ private struct PopupWorkspaceSettingsView: View {
                 workBuddyConnection
                 Divider()
                 Toggle("在工作台显示 WorkBuddy 对话", isOn: preferenceBinding(\.workBuddyStatusEnabled))
+                Divider()
+                WorkspaceDefaultModelPicker(platform: "WorkBuddy", selection: preferenceBinding(\.workBuddyDefaultModel)) {
+                    try await WorkBuddyModelCatalog().fetch()
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 4)
@@ -588,22 +619,50 @@ private struct PopupWorkspaceSettingsView: View {
         }
     }
 
+    @ViewBuilder
     private var appearanceSection: some View {
-        GroupBox("外观") {
+        GroupBox("主题") {
             VStack(alignment: .leading, spacing: 10) {
                 Picker("主题", selection: appearanceBinding) {
                     Text("跟随电脑").tag(WorkspaceAppearance.system)
                     Text("深色").tag(WorkspaceAppearance.dark)
                     Text("浅色").tag(WorkspaceAppearance.light)
                 }
+                .labelsHidden()
                 .pickerStyle(.segmented)
-                Text("仅影响 Nexus，不会修改 macOS 的系统外观。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 4)
         }
+        GroupBox("工作台字号") {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(WorkspaceFontApplication.allCases) { application in
+                    let title = application.settingsSection.rawValue
+                    HStack {
+                        Text(application == .cubox ? "\(title) 收藏状态" : title)
+                        Spacer()
+                        Picker("\(title) 字号", selection: fontSizeBinding(for: application)) {
+                            ForEach(WorkspaceFontSize.allCases, id: \.self) { size in
+                                Text(size.title).tag(size)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .frame(width: 192)
+                        .accessibilityIdentifier("nexus-font-size-\(application.rawValue)")
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(4)
+        }
+    }
+
+    private func fontSizeBinding(for application: WorkspaceFontApplication) -> Binding<WorkspaceFontSize> {
+        Binding(
+            get: { model.preferences.fontSize(for: application) },
+            set: { size in updatePreferences { $0.setFontSize(size, for: application) } }
+        )
     }
 
     private var supportSection: some View {
@@ -692,6 +751,18 @@ private struct PopupWorkspaceSettingsView: View {
         Binding(
             get: { model.preferences[keyPath: keyPath] },
             set: { value in updatePreferences { $0[keyPath: keyPath] = value } }
+        )
+    }
+
+    private func calendarSourceBinding(_ keyPath: WritableKeyPath<PopupWorkspacePreferences, String?>) -> Binding<String?> {
+        Binding(
+            get: { model.preferences[keyPath: keyPath] },
+            set: { sourceID in
+                updatePreferences {
+                    $0[keyPath: keyPath] = sourceID
+                    if sourceID != nil { $0.calendarEnabled = true }
+                }
+            }
         )
     }
 

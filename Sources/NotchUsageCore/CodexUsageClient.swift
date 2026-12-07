@@ -26,27 +26,61 @@ public struct CodexUsageClient: CodexUsageFetching, Sendable {
     public func fetch(now: Date) async throws -> UsageSnapshot {
         guard let executablePath else { throw UsageClientError.cliNotFound }
         return try await Task.detached(priority: .utility) {
-            try Self.fetchSynchronously(
-                executablePath: executablePath,
-                timeout: timeout,
-                now: now,
-                processEnvironment: processEnvironment
-            )
+            try LocalJSONRPCConnection.withCodex(
+                executablePath: executablePath, environment: processEnvironment, timeout: timeout
+            ) { connection in
+                let response = try connection.request(id: 2, method: "account/rateLimits/read")
+                do {
+                    return try UsagePayloadDecoder.decode(response, now: now)
+                } catch {
+                    throw UsageClientError.invalidResponse
+                }
+            }
         }.value
     }
+}
 
-    private static func fetchSynchronously(
+struct LocalJSONRPCConnection {
+    private let input: FileHandle
+    private let reader: JSONRPCLineReader
+    private let deadline: DispatchTime
+    private let usesJSONRPCVersion: Bool
+
+    static func withCodex<Result>(
         executablePath: String,
+        environment: [String: String],
         timeout: TimeInterval,
-        now: Date,
-        processEnvironment: [String: String]
-    ) throws -> UsageSnapshot {
+        perform: (Self) throws -> Result
+    ) throws -> Result {
+        try withProcess(executablePath: executablePath, arguments: ["app-server", "--stdio"],
+                        environment: environment, timeout: timeout) { connection in
+            let response = try connection.request(id: 1, method: "initialize", params: [
+                "clientInfo": [
+                    "name": "CodexNotch",
+                    "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+                ]
+            ])
+            try JSONRPCResponseValidator.validateSuccess(response)
+            return try perform(connection)
+        }
+    }
+
+    static func withProcess<Result>(
+        executablePath: String,
+        arguments: [String],
+        directory: URL? = nil,
+        environment: [String: String],
+        timeout: TimeInterval,
+        usesJSONRPCVersion: Bool = false,
+        perform: (Self) throws -> Result
+    ) throws -> Result {
         let process = Process()
         let input = Pipe()
         let output = Pipe()
         process.executableURL = URL(fileURLWithPath: executablePath)
-        process.arguments = ["app-server", "--stdio"]
-        process.environment = processEnvironment
+        process.arguments = arguments
+        process.currentDirectoryURL = directory
+        process.environment = environment
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
@@ -65,38 +99,32 @@ public struct CodexUsageClient: CodexUsageFetching, Sendable {
             output.fileHandleForReading.closeFile()
         }
 
-        let deadline = DispatchTime.now() + .milliseconds(Int(timeout * 1_000))
-        try write(request(id: 1, method: "initialize", params: [
-            "clientInfo": [
-                "name": "CodexNotch",
-                "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
-            ]
-        ]), to: input.fileHandleForWriting)
-        let initializationResponse = try reader.response(withID: 1, deadline: deadline)
-        try JSONRPCResponseValidator.validateSuccess(initializationResponse)
-
-        try write(request(id: 2, method: "account/rateLimits/read", params: nil), to: input.fileHandleForWriting)
-        let response = try reader.response(withID: 2, deadline: deadline)
-
-        do {
-            return try UsagePayloadDecoder.decode(response, now: now)
-        } catch {
-            throw UsageClientError.invalidResponse
-        }
+        return try perform(Self(
+            input: input.fileHandleForWriting,
+            reader: reader,
+            deadline: .now() + .milliseconds(Int(timeout * 1_000)),
+            usesJSONRPCVersion: usesJSONRPCVersion
+        ))
     }
 
-    private static func request(id: Int, method: String, params: Any?) -> [String: Any] {
+    func request(id: Int, method: String, params: [String: Any]? = nil) throws -> Data {
         var request: [String: Any] = ["id": id, "method": method]
+        if usesJSONRPCVersion { request["jsonrpc"] = "2.0" }
         if let params {
             request["params"] = params
         }
-        return request
+        try write(request)
+        return try reader.response(withID: id, deadline: deadline)
     }
 
-    private static func write(_ object: [String: Any], to handle: FileHandle) throws {
+    func notifyInitialized() throws {
+        try write(["method": "initialized", "params": [:]])
+    }
+
+    private func write(_ object: [String: Any]) throws {
         var data = try JSONSerialization.data(withJSONObject: object)
         data.append(0x0A)
-        try handle.write(contentsOf: data)
+        try input.write(contentsOf: data)
     }
 
     private static func terminateAndWait(for process: Process) {
@@ -171,6 +199,7 @@ private final class JSONRPCLineReader: @unchecked Sendable {
             let line = buffer.prefix(upTo: newline)
             buffer.removeSubrange(...newline)
             guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  object["method"] == nil,
                   let identifier = object["id"] as? NSNumber,
                   identifier.intValue == expectedID else {
                 continue

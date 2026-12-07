@@ -86,6 +86,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let workBuddyConnectionChecker = WorkBuddyConnectionChecker()
     private let usageCardModel = UsageCardModel()
     private let workBuddyCardModel = WorkBuddyCardModel()
+    private let localCalendarModel = LocalCalendarModel()
+    private let weComCalendarModel = WeComCalendarModel()
+    private let calendarEventWindow = CalendarEventWindowController()
     private let codexDispatchModel = CodexDispatchModel()
     private let transcriptModel = ConversationTranscriptModel()
     private let chatModelDispatchModel = ChatModelDispatchModel()
@@ -124,6 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let errorLog = NexusErrorLog()
     private let workspacePreferencesStore: UserDefaultsPopupWorkspacePreferencesStore
     private var workspacePreferences: PopupWorkspacePreferences
+    private var isCreatingNotionMeetingRecord = false
     private var isCreatingNotionNote = false
     private let notionPageCreationMetadataCache = NotionPageCreationMetadataCache()
     private let tickTickCardModel = TickTickCardModel()
@@ -180,6 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var tickTickSettingsWindow: TickTickSettingsWindowController?
     private var popupWorkspaceSettingsWindow: PopupWorkspaceSettingsWindowController?
     private var codexDirectoryPanel: NSOpenPanel?
+    private var codexAttachmentPanel: NSOpenPanel?
     private var isChoosingCodexDirectory = false
 
     override init() {
@@ -195,6 +200,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         terminateOtherInstances()
         configureApplicationMenu()
         let layout = currentCardLayout
+        overlay.onCardContentTopInsetChanged = { [weak self] inset in
+            guard let model = self?.usageCardModel, model.topInset != inset else { return }
+            model.topInset = inset
+        }
         overlay.onTranscriptPlacementChanged = { [weak self] side, topInset in
             guard let model = self?.transcriptModel else { return }
             if model.side != side { model.side = side }
@@ -234,8 +243,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshOverlayLayout()
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if workspacePreferences.calendarProvider == .local {
+            refreshWorkspaceCalendar()
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         refreshTimer?.invalidate()
+        weComCalendarModel.cancelRefresh()
         stopChatModelReply()
         museChatModel.shutdown()
         cancelTaskRecognition()
@@ -276,6 +292,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         quitItem.target = self
         application.submenu = menu
         mainMenu.addItem(application)
+
+        let editMenu = NSMenu(title: "编辑")
+        editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let edit = NSMenuItem()
+        edit.submenu = editMenu
+        mainMenu.addItem(edit)
+
         NSApp.mainMenu = mainMenu
     }
 
@@ -365,19 +392,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func createNotionMeetingRecord() {
+        launchNotionMeetingRecord(calendarContext: nil)
+    }
+
+    private func launchNotionMeetingRecord(calendarContext: NotionCalendarPageContext?) {
+        guard !isCreatingNotionMeetingRecord else { return }
         // Menu-bar and global-shortcut paths do not flow through UsageCardView's action
         // callback. Hide the nonactivating panel before launching Notion in every path.
         overlay.dismissCardAfterAction()
+        isCreatingNotionMeetingRecord = true
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let result = await notionMeetingNotesLauncher.createAndOpenMeeting()
-            if result.requiresConfiguration {
+            defer { isCreatingNotionMeetingRecord = false }
+            let result = await notionMeetingNotesLauncher.createAndOpenMeeting(calendarContext: calendarContext)
+            if result == .templateFailed {
+                showNotionTemplateWarning()
+            } else if result.requiresConfiguration {
                 openPopupWorkspaceSettings(section: .notion)
             }
         }
     }
 
     @objc private func createNotionNote() {
+        launchNotionNote(calendarContext: nil)
+    }
+
+    private func launchNotionNote(calendarContext: NotionCalendarPageContext?) {
         guard !isCreatingNotionNote else { return }
         // Keep the Nexus panel from remaining above the Notion window while the page opens.
         overlay.dismissCardAfterAction()
@@ -386,7 +426,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor [weak self] in
             guard let self else { return }
             defer { isCreatingNotionNote = false }
-            let result = await notionNoteLauncher.createAndOpenNote()
+            let result = await notionNoteLauncher.createAndOpenNote(calendarContext: calendarContext)
             switch result {
             case .opened:
                 notionConnectionCardModel.noteActionStatus = "已新建 Notion 笔记"
@@ -395,7 +435,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 openPopupWorkspaceSettings(section: .notion)
             case .openFailed:
                 notionConnectionCardModel.noteActionStatus = "笔记已创建，但无法自动打开"
+            case .templateFailed:
+                notionConnectionCardModel.noteActionStatus = "已保存日程信息，Notion 模板未能套用"
+                showNotionTemplateWarning()
             }
+        }
+    }
+
+    private func showNotionTemplateWarning() {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "日程信息已保存，Notion 模板未能套用"
+        alert.informativeText = "可以从原来的 Notion 数据库打开这条记录。"
+        alert.addButton(withTitle: "好")
+        if let window = calendarEventWindow.window, window.isVisible {
+            alert.beginSheetModal(for: window)
+        } else {
+            alert.runModal()
         }
     }
 
@@ -433,6 +489,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = PopupWorkspaceSettingsWindowController(
             initialPreferences: workspacePreferences,
             museChatModel: museChatModel,
+            localCalendarModel: localCalendarModel,
+            weComCalendarModel: weComCalendarModel,
             codexConnectionState: codexConnectionState,
             workBuddyConnectionState: workBuddyConnectionState,
             tickTickConnectionState: tickTickConnectionState,
@@ -1093,6 +1151,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshCodex(force: force)
         refreshTickTick(force: force)
         refreshWorkBuddyConnection(force: force)
+        refreshWorkspaceCalendar(force: force)
+    }
+
+    private func refreshWorkspaceCalendar(force: Bool = false) {
+        let preferences = workspacePreferences
+        let readsLocal = preferences.calendarEnabled && preferences.calendarProvider == .local
+        let readsWeCom = preferences.calendarEnabled && preferences.calendarProvider == .weCom
+        localCalendarModel.refresh(sourceIDs: readsLocal ? preferences.localCalendarSourceIDs : [])
+        weComCalendarModel.refresh(sourceID: readsWeCom ? preferences.weComCalendarSourceID : nil, force: force)
     }
 
     private func refreshWorkBuddyConnection(force: Bool = false) {
@@ -1195,12 +1262,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for: tickTickCardModel.state,
             range: workspacePreferences.tickTickTaskRange
         )
+        let events = workspacePreferences.calendarProvider == .local ? localCalendarModel.events : weComCalendarModel.events
+        let activeChat = workspacePreferences.activeConversation(preferred: transcriptModel.selectedChat)
         return NotchCardLayout.resolve(
             preferences: workspacePreferences,
             taskCount: visibleTasks.count,
             hasTickTickMessage: tickTickMessage != nil,
             showsTickTickContent: showsTickTickContent,
-            hasCollectionStatus: collectionStatusModel.state.showsBottomStatus
+            hasCollectionStatus: collectionStatusModel.state.showsBottomStatus,
+            calendarEventCount: WorkspaceCalendarEvent.upcoming(in: events).count,
+            showsCodexAttachmentRow: activeChat == .codex && codexDispatchModel.showsAttachmentRow
         )
     }
 
@@ -1244,17 +1315,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func refreshCollectionStatusPresentation() {
         if let activeTaskStatus {
+            collectionStatusModel.fontApplication = .tickTick
             collectionStatusModel.state = activeTaskStatus
             collectionStatusModel.queueProgress = nil
         } else if let activeProgress = collectionSubmissionQueue.progress {
+            collectionStatusModel.fontApplication = collectionFontApplication
             let detail = activeCollectionArticleTitle.isEmpty ? activeCollectionDomain : activeCollectionArticleTitle
             collectionStatusModel.state = .submitting(domain: detail)
             collectionStatusModel.queueProgress = activeProgress
         } else {
+            collectionStatusModel.fontApplication = collectionFontApplication
             collectionStatusModel.state = backgroundCollectionStatus
             collectionStatusModel.queueProgress = backgroundCollectionQueueProgress
         }
         refreshOverlayLayout()
+    }
+
+    private var collectionFontApplication: WorkspaceFontApplication? {
+        switch activeCollectionDestination {
+        case .cubox: .cubox
+        case .notion: .notion
+        case .disabled: nil
+        }
     }
 
     private func setCodexCardState(_ state: LoadState) {
@@ -1307,17 +1389,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateWorkspacePreferences(_ preferences: PopupWorkspacePreferences) {
         var contentPreferences = preferences
         contentPreferences.useWorkspaceOrder(from: workspacePreferences)
+        contentPreferences.codexDefaultModel = workspacePreferences.codexDefaultModel
+        contentPreferences.workBuddyDefaultModel = workspacePreferences.workBuddyDefaultModel
         contentPreferences.tickTickTaskRange = workspacePreferences.tickTickTaskRange
+        contentPreferences.fontSizes = workspacePreferences.fontSizes
         contentPreferences.workspaceEntryMode = workspacePreferences.workspaceEntryMode
         contentPreferences.floatingBallPosition = workspacePreferences.floatingBallPosition
         contentPreferences.floatingBallDisplayID = workspacePreferences.floatingBallDisplayID
         let updatesOnlyCardPresentation = contentPreferences == workspacePreferences
         let overlayLayoutChanged = workspacePreferences.tickTickTaskRange != preferences.tickTickTaskRange
+            || workspacePreferences.fontSizes != preferences.fontSizes
+            || workspacePreferences.workspaceCardSections.first != preferences.workspaceCardSections.first
             || workspacePreferences.workspaceEntryMode != preferences.workspaceEntryMode
             || workspacePreferences.floatingBallPosition != preferences.floatingBallPosition
             || workspacePreferences.floatingBallDisplayID != preferences.floatingBallDisplayID
         let defaultDirectoryChanged = workspacePreferences.codexDefaultDirectoryPath != preferences.codexDefaultDirectoryPath
+        let calendarSourceChanged = workspacePreferences.calendarProvider != preferences.calendarProvider
+            || workspacePreferences.calendarEnabled != preferences.calendarEnabled
+            || workspacePreferences.localCalendarSourceIDs != preferences.localCalendarSourceIDs
+            || workspacePreferences.weComCalendarSourceID != preferences.weComCalendarSourceID
         workspacePreferences = preferences
+        if calendarSourceChanged { refreshWorkspaceCalendar() }
         if let selected = transcriptModel.selectedChat {
             transcriptModel.selectedChat = preferences.activeConversation(preferred: selected)
         }
@@ -1368,8 +1460,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 museChatModel: museChatModel,
                 collectionStatusModel: collectionStatusModel,
                 notionConnectionModel: notionConnectionCardModel,
+                localCalendarModel: localCalendarModel,
+                weComCalendarModel: weComCalendarModel,
                 preferences: workspacePreferences,
                 onOpenConfiguration: { [weak self] in self?.openPopupWorkspaceSettings() },
+                onOpenCalendarSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .calendar) },
+                onOpenCalendarEvent: { [weak self] event, provider in
+                    guard let self else { return }
+                    let localCalendarItemID = provider == .weCom ? self.localCalendarModel.matchingCalendarItemID(
+                        for: event, sourceIDs: self.workspacePreferences.localCalendarSourceIDs
+                    ) : nil
+                    self.calendarEventWindow.show(
+                        event, provider: provider, appearance: self.workspacePreferences.appearance,
+                        localCalendarItemID: localCalendarItemID,
+                        onCreateNotionMeetingRecord: { [weak self] in
+                            self?.launchNotionMeetingRecord(calendarContext: .init(event: event, provider: provider))
+                        },
+                        onCreateNotionNote: { [weak self] in
+                            self?.launchNotionNote(calendarContext: .init(event: event, provider: provider))
+                        }
+                    )
+                },
                 onComplete: { [weak self] task in self?.completeTickTickTask(task) },
                 onOpenTickTickTask: { [weak self] task in self?.openTickTickTask(task) },
                 onRefreshTickTick: { [weak self] in self?.refreshTickTick(force: true) },
@@ -1377,10 +1488,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onCreateNotionMeetingRecord: { [weak self] in self?.createNotionMeetingRecord() },
                 onCreateNotionNote: { [weak self] in self?.createNotionNote() },
                 onCollectClipboard: { [weak self] in self?.collectClipboardLink() },
-                onSendCodex: { [weak self] prompt in
+                onSendCodex: { [weak self] prompt, attachments in
                     guard let self else { return false }
-                    return await self.sendCodexTask(prompt)
+                    return await self.sendCodexTask(prompt, attachments: attachments)
                 },
+                onChooseCodexAttachments: { [weak self] in self?.chooseCodexAttachments() },
                 onSendChatModel: { [weak self] prompt in self?.sendChatModelMessage(prompt) ?? false },
                 onStopChatModel: { [weak self] in self?.stopChatModelReply() },
                 onNewChatModelConversation: { [weak self] in self?.resetChatModelConversation() },
@@ -1390,7 +1502,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onComposerFocusChanged: { [weak self] isFocused in self?.overlay.setComposerFocused(isFocused) },
                 onActivateChatComposer: { [weak self] in self?.overlay.activateChatComposer() ?? false },
                 onCardHeightChanged: { [weak self] height in
-                    self?.applyCardHeight(height)
+                    self?.overlay.scheduleCardHeight(height)
                 },
                 onTranscriptVisibilityChanged: { [weak self] source in self?.setTranscript(source) }
             ))
@@ -1413,7 +1525,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func selectCodexDirectory(isDefault: Bool) {
-        guard !isChoosingCodexDirectory else { return }
+        guard !isChoosingCodexDirectory, codexAttachmentPanel == nil else { return }
         isChoosingCodexDirectory = true
         overlay.setModalInteractionActive(true)
         let panel = preparedCodexDirectoryPanel()
@@ -1437,6 +1549,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func chooseCodexAttachments() {
+        guard codexAttachmentPanel == nil, !isChoosingCodexDirectory else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.message = "为 Codex 消息选择附件"
+        panel.prompt = "添加"
+        codexAttachmentPanel = panel
+        overlay.setModalInteractionActive(true)
+        NSApp.activate(ignoringOtherApps: true)
+        panel.begin { [weak self] result in
+            Task { @MainActor in
+                guard let self, let panel = self.codexAttachmentPanel else { return }
+                if result == .OK { self.codexDispatchModel.addAttachments(panel.urls) }
+                self.codexAttachmentPanel = nil
+                self.overlay.restoreChatComposerAfterModal()
+                self.codexDispatchModel.attachmentPickerReturnID = UUID()
+            }
+        }
+    }
+
     private func setTranscript(_ source: WorkspaceTranscriptSource?) {
         if let source {
             guard workspacePreferences.canShowTranscript(source, preferred: transcriptModel.selectedChat) else { return }
@@ -1447,7 +1581,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         transcriptModel.source = source
     }
 
-    private func sendCodexTask(_ prompt: String) async -> Bool {
+    private func sendCodexTask(_ prompt: String, attachments: [URL]) async -> Bool {
         guard let directory = codexDispatchModel.directory, !codexDispatchModel.isSending else { return false }
         codexDispatchModel.toolbarStatus = nil
         if workspacePreferences.codexDefaultDirectoryPath == nil && directory == workspacePreferences.codexDefaultDirectoryURL {
@@ -1468,19 +1602,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             codexDispatchModel.chatControl = nil
             if codexDispatchModel.directory != directory { codexDispatchModel.resetConversation() }
         }
-        codexDispatchModel.turns.append(ChatModelTurn(prompt: prompt))
+        codexDispatchModel.turns.append(ChatModelTurn(prompt: prompt, attachmentNames: attachments.map(\.lastPathComponent)))
         setTranscript(.codex)
         let index = codexDispatchModel.turns.count - 1
         codexDispatchModel.replyStatus = "正在发送…"
+        let threadID = codexDispatchModel.threadID
+        let model = threadID == nil ? workspacePreferences.codexDefaultModel : codexDispatchModel.threadModel
         var accepted = false
         var needsAttention = false
         do {
-            for try await event in codexDispatcher.chat(prompt: prompt, workingDirectory: directory,
-                                                        threadID: codexDispatchModel.threadID, control: control) {
+            for try await event in codexDispatcher.chat(prompt: prompt, attachments: attachments, workingDirectory: directory,
+                                                        threadID: threadID, model: model,
+                                                        control: control) {
                 switch event {
                 case .accepted(let threadID):
                     accepted = true
                     codexDispatchModel.threadID = threadID
+                    codexDispatchModel.threadModel = model
                     if !codexDispatchModel.isStopping { codexDispatchModel.replyStatus = "Codex 正在回复…" }
                 case .delta(let text):
                     codexDispatchModel.turns[index].reply += text
@@ -1509,6 +1647,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 codexDispatchModel.replyStatus = "本轮需要额外确认"
             } else if (error as? CodexTaskDispatchError) == .invalidDirectory {
                 codexDispatchModel.replyStatus = "目录不可用，请重新选择"
+            } else if case .unreadableAttachment(let name) = error as? CodexTaskDispatchError {
+                codexDispatchModel.replyStatus = "无法读取附件“\(name)”，请重新添加或移除后再发送"
             } else {
                 codexDispatchModel.replyStatus = accepted ? "回复中断，可以继续追问" : "发送未确认，请重试"
             }
@@ -1585,14 +1725,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         chatModelConfiguration = configuration
         chatModelDispatchModel.modelName = configuration?.model
-    }
-
-    private func applyCardHeight(_ cardHeight: CGFloat) {
-        overlay.apply(
-            preferences: workspacePreferences,
-            cardHeight: cardHeight,
-            appearance: workspacePreferences.appearance
-        )
     }
 
     private func terminateOtherInstances() {

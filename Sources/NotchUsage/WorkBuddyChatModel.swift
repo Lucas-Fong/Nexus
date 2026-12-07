@@ -17,6 +17,7 @@ final class WorkBuddyCardModel: ObservableObject {
     let conversation = ChatModelDispatchModel()
     private let runner = WorkBuddyChatRunner()
     private var sessionID: UUID?
+    private var sessionModel: String?
     private var control: WorkBuddyChatControl?
     private var resetAfterStop = false
 
@@ -32,7 +33,7 @@ final class WorkBuddyCardModel: ObservableObject {
         return nil
     }
 
-    func send(_ prompt: String) -> Bool {
+    func send(_ prompt: String, defaultModel: String?) -> Bool {
         guard control == nil, conversation.modelName != nil,
               let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
         else { return false }
@@ -47,6 +48,7 @@ final class WorkBuddyCardModel: ObservableObject {
 
         let resuming = sessionID != nil
         let identifier = sessionID ?? UUID()
+        let model = resuming ? sessionModel : defaultModel
         let control = WorkBuddyChatControl()
         self.control = control
         if let last = conversation.turns.last, !last.completed, last.prompt == prompt {
@@ -69,7 +71,7 @@ final class WorkBuddyCardModel: ObservableObject {
             }
             do {
                 for try await event in runner.chat(
-                    prompt: prompt, directory: directory, sessionID: identifier, resuming: resuming, control: control
+                    prompt: prompt, directory: directory, sessionID: identifier, resuming: resuming, model: model, control: control
                 ) {
                     switch event {
                     case .delta(let text):
@@ -78,6 +80,7 @@ final class WorkBuddyCardModel: ObservableObject {
                         conversation.turns[index].reply = text
                         conversation.turns[index].completed = true
                         sessionID = identifier
+                        sessionModel = model
                     }
                 }
             } catch {
@@ -101,6 +104,7 @@ final class WorkBuddyCardModel: ObservableObject {
             return
         }
         sessionID = nil
+        sessionModel = nil
         conversation.turns = []
         conversation.errorMessage = nil
     }

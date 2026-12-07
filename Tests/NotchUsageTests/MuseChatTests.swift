@@ -17,7 +17,7 @@ enum MuseChatTests {
             TestCase.expectEqual(WorkspaceTranscriptSource.codex.isEnabled(in: settings), false)
             let layout = NotchCardLayout.resolve(preferences: settings, taskCount: 0, hasTickTickMessage: false)
             TestCase.expectEqual(layout.showsCard, true)
-            TestCase.expectEqual(layout.cardHeight, 115)
+            TestCase.expectEqual(layout.cardHeight, 143)
             let saved = try JSONEncoder().encode(settings)
             let restored = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: saved)
             TestCase.expectEqual(restored.museComposerEnabled, true)

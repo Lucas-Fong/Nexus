@@ -37,6 +37,10 @@ public final class WorkBuddyChatControl: @unchecked Sendable {
 }
 
 public struct WorkBuddyChatRunner: Sendable {
+    static let restrictedArguments = [
+        "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", #"{"mcpServers":{}}"#
+    ]
+
     private let executablePath: String?
     private let environment: [String: String]
 
@@ -48,14 +52,15 @@ public struct WorkBuddyChatRunner: Sendable {
     }
 
     public func chat(
-        prompt: String, directory: URL, sessionID: UUID, resuming: Bool, control: WorkBuddyChatControl
+        prompt: String, directory: URL, sessionID: UUID, resuming: Bool,
+        model: String? = nil, control: WorkBuddyChatControl
     ) -> AsyncThrowingStream<WorkBuddyChatEvent, Error> {
         AsyncThrowingStream { stream in
             stream.onTermination = { _ in control.stop() }
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
                     try run(prompt: prompt, directory: directory, sessionID: sessionID, resuming: resuming,
-                            control: control, stream: stream)
+                            model: model, control: control, stream: stream)
                     stream.finish()
                 } catch {
                     stream.finish(throwing: error)
@@ -65,7 +70,7 @@ public struct WorkBuddyChatRunner: Sendable {
     }
 
     private func run(
-        prompt: String, directory: URL, sessionID: UUID, resuming: Bool, control: WorkBuddyChatControl,
+        prompt: String, directory: URL, sessionID: UUID, resuming: Bool, model: String?, control: WorkBuddyChatControl,
         stream: AsyncThrowingStream<WorkBuddyChatEvent, Error>.Continuation
     ) throws {
         guard let executablePath else { throw WorkBuddyChatError.missingCLI }
@@ -76,12 +81,12 @@ public struct WorkBuddyChatRunner: Sendable {
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.currentDirectoryURL = directory
         process.environment = environment
-        process.arguments = [
+        var arguments = [
             resuming ? "--resume" : "--session-id", identifier,
-            "--print", "--output-format", "stream-json", "--include-partial-messages", "--verbose",
-            "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", #"{"mcpServers":{}}"#,
-            "--", prompt
-        ]
+            "--print", "--output-format", "stream-json", "--include-partial-messages", "--verbose"
+        ] + Self.restrictedArguments
+        if let model { arguments += ["--model", model] }
+        process.arguments = arguments + ["--", prompt]
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice

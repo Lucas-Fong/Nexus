@@ -130,13 +130,14 @@ public enum NotionMeetingNotesLaunchResult: Equatable, Sendable {
     case invalidConfiguration
     case creationFailed
     case openFailed
+    case templateFailed
 
     /// The AppKit host uses this to reveal the database configuration after any failure that
     /// prevents a usable Notion page from being opened. It deliberately says nothing about
     /// recording state because Nexus never starts recording.
     public var requiresConfiguration: Bool {
         switch self {
-        case .opened:
+        case .opened, .templateFailed:
             false
         case .notConfigured, .invalidConfiguration, .creationFailed, .openFailed:
             true
@@ -174,7 +175,9 @@ public final class NotionMeetingNotesLauncher {
         self.titleMaker = titleMaker
     }
 
-    public func createAndOpenMeeting(at date: Date = Date()) async -> NotionMeetingNotesLaunchResult {
+    public func createAndOpenMeeting(
+        at date: Date = Date(), calendarContext: NotionCalendarPageContext? = nil
+    ) async -> NotionMeetingNotesLaunchResult {
         let configuration: NotionMeetingNotesConfiguration
         do {
             configuration = try store.load()
@@ -188,8 +191,12 @@ public final class NotionMeetingNotesLauncher {
         do {
             pageURL = try await pageCreator.createPage(
                 configuration: configuration,
-                title: titleMaker(date)
+                title: calendarContext?.title ?? titleMaker(date),
+                calendarContext: calendarContext
             )
+        } catch NotionMeetingNotesPageCreationError.templateApplicationFailed(let pageURL) {
+            _ = opener(pageURL)
+            return .templateFailed
         } catch {
             return .creationFailed
         }

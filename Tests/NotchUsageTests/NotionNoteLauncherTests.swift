@@ -77,7 +77,7 @@ private final class InMemoryQuickNoteStore: NotionMeetingNotesConfigurationStori
 private struct StubQuickNotePageCreator: NotionNotePageCreating {
     let result: Result<URL, NotionMeetingNotesPageCreationError>
 
-    func createPage(configuration: NotionMeetingNotesConfiguration, title: String) async throws -> URL {
+    func createPage(configuration: NotionMeetingNotesConfiguration, title: String, calendarContext: NotionCalendarPageContext?) async throws -> URL {
         try result.get()
     }
 }
