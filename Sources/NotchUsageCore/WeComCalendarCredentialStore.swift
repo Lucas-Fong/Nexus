@@ -15,14 +15,30 @@ public struct WeComCalendarSourceSnapshot: Codable, Sendable {
     }
 }
 
+public struct WeComCalendarAgendaSnapshot: Codable, Sendable {
+    public let events: [WorkspaceCalendarEvent]
+    public let fetchedAt: Date
+
+    public func isUsable(at now: Date) -> Bool {
+        (0..<(24 * 60 * 60)).contains(now.timeIntervalSince(fetchedAt))
+    }
+}
+
 public struct FileWeComCalendarCredentialStore: Sendable {
     private struct SavedSources: Codable {
         let account: String
         let snapshot: WeComCalendarSourceSnapshot
     }
 
+    private struct SavedAgenda: Codable {
+        let account: String
+        let sourceID: String
+        let snapshot: WeComCalendarAgendaSnapshot
+    }
+
     private let file: NexusPrivateJSONFile
     private let sourcesFile: NexusPrivateJSONFile
+    private let agendaFile: NexusPrivateJSONFile
 
     public init(
         applicationSupportRoot: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!,
@@ -30,6 +46,7 @@ public struct FileWeComCalendarCredentialStore: Sendable {
     ) {
         file = .init(applicationSupportRoot: applicationSupportRoot, fileName: "wecom-calendar.json", expectedUserID: expectedUserID)
         sourcesFile = .init(applicationSupportRoot: applicationSupportRoot, fileName: "wecom-calendar-sources.json", expectedUserID: expectedUserID)
+        agendaFile = .init(applicationSupportRoot: applicationSupportRoot, fileName: "wecom-calendar-agenda.json", expectedUserID: expectedUserID)
     }
 
     public func load() throws -> WeComCalendarCredential? {
@@ -56,6 +73,7 @@ public struct FileWeComCalendarCredentialStore: Sendable {
             throw WeComCalendarCredentialStoreError.clearFailed
         }
         try? sourcesFile.clear()
+        try? clearAgenda()
     }
 
     public func loadSources(for account: String) throws -> WeComCalendarSourceSnapshot? {
@@ -67,6 +85,22 @@ public struct FileWeComCalendarCredentialStore: Sendable {
     public func saveSources(_ sources: [WeComCalendarSource], for account: String, fetchedAt: Date) throws {
         let snapshot = WeComCalendarSourceSnapshot(sources: sources, fetchedAt: fetchedAt)
         try sourcesFile.save(JSONEncoder().encode(SavedSources(account: account, snapshot: snapshot)))
+    }
+
+    public func loadAgenda(for account: String, sourceID: String) throws -> WeComCalendarAgendaSnapshot? {
+        guard let data = try agendaFile.load() else { return nil }
+        let saved = try JSONDecoder().decode(SavedAgenda.self, from: data)
+        guard saved.account == account, saved.sourceID == sourceID else { return nil }
+        return saved.snapshot
+    }
+
+    public func saveAgenda(_ events: [WorkspaceCalendarEvent], for account: String, sourceID: String, fetchedAt: Date) throws {
+        let snapshot = WeComCalendarAgendaSnapshot(events: WorkspaceCalendarEvent.upcoming(in: events, now: fetchedAt), fetchedAt: fetchedAt)
+        try agendaFile.save(JSONEncoder().encode(SavedAgenda(account: account, sourceID: sourceID, snapshot: snapshot)))
+    }
+
+    public func clearAgenda() throws {
+        try agendaFile.clear()
     }
 }
 

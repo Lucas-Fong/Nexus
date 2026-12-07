@@ -65,6 +65,38 @@ enum WeComCalendarTests {
             TestCase.expectEqual(try relaunched.loadSources(for: account) == nil, true)
         }
 
+        TestCase.run("重启只恢复同一企微账号和同一日历的近期日程，断开时清除") {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            let account = "fixture@example.test"
+            let fetchedAt = Date(timeIntervalSince1970: 2_000_000_000)
+            let upcoming = WorkspaceCalendarEvent(title: "例会", start: fetchedAt.addingTimeInterval(60),
+                                                  end: fetchedAt.addingTimeInterval(600), isAllDay: false,
+                                                  url: URL(string: "https://meeting.example.test/join"), location: "会议室")
+            let ended = WorkspaceCalendarEvent(title: "已结束", start: fetchedAt.addingTimeInterval(-600),
+                                               end: fetchedAt.addingTimeInterval(-60), isAllDay: false, url: nil)
+            let first = FileWeComCalendarCredentialStore(applicationSupportRoot: root)
+            try first.save(.init(account: account, password: "fixture-only"))
+            try first.saveAgenda([ended, upcoming], for: account, sourceID: "primary", fetchedAt: fetchedAt)
+
+            let relaunched = FileWeComCalendarCredentialStore(applicationSupportRoot: root)
+            let restored = try relaunched.loadAgenda(for: account, sourceID: "primary")
+            TestCase.expectEqual(restored?.events, [upcoming])
+            TestCase.expectEqual(restored?.isUsable(at: fetchedAt.addingTimeInterval(86399)), true)
+            TestCase.expectEqual(restored?.isUsable(at: fetchedAt.addingTimeInterval(86400)), false)
+            TestCase.expectEqual(try relaunched.loadAgenda(for: account, sourceID: "other") == nil, true)
+            TestCase.expectEqual(try relaunched.loadAgenda(for: "other@example.test", sourceID: "primary") == nil, true)
+            let cache = root.appendingPathComponent("Nexus/wecom-calendar-agenda.json")
+            let permissions = try FileManager.default.attributesOfItem(atPath: cache.path)[.posixPermissions] as? NSNumber
+            TestCase.expectEqual(permissions?.intValue, 0o600)
+            TestCase.expectEqual(try Data(contentsOf: cache).range(of: Data("fixture-only".utf8)) == nil, true)
+
+            try relaunched.clear()
+            TestCase.expectEqual(try relaunched.loadAgenda(for: account, sourceID: "primary") == nil, true)
+        }
+
         TestCase.run("迁移到本机日历时保留卡片，清除旧企微远程地址") {
             let data = Data("""
             {

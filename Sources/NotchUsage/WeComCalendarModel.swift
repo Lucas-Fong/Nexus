@@ -6,6 +6,7 @@ import NotchUsageCore
 final class WeComCalendarModel: ObservableObject {
     @Published private(set) var sources: [WeComCalendarSource] = []
     @Published private(set) var events: [WorkspaceCalendarEvent] = []
+    @Published private(set) var lastSyncedAt: Date?
     @Published private(set) var isConnecting = false
     @Published private(set) var isRefreshing = false
     @Published private(set) var needsCredentials = false
@@ -57,7 +58,8 @@ final class WeComCalendarModel: ObservableObject {
             if save {
                 try credentialStore.save(candidate)
                 cancelRefresh()
-                events = []
+                try? credentialStore.clearAgenda()
+                clearDisplayedAgenda()
                 calendarMessage = nil
             }
             let fetchedAt = Date.now
@@ -75,7 +77,7 @@ final class WeComCalendarModel: ObservableObject {
         } catch {
             guard !Task.isCancelled else { return false }
             if !save, requiresCredentialEntry(after: error) {
-                needsCredentials = true
+                requireCredentialsAgain()
             }
             settingsMessage = message(for: error)
             return false
@@ -101,9 +103,10 @@ final class WeComCalendarModel: ObservableObject {
         if sourceID != currentSourceID {
             cancelRefresh()
             currentSourceID = sourceID
-            events = []
+            clearDisplayedAgenda()
             calendarMessage = nil
             lastRequest = nil
+            if let sourceID { restoreAgenda(sourceID: sourceID) }
         }
         guard let sourceID, refreshTask == nil else { return }
         if !force, let lastRequest, Date().timeIntervalSince(lastRequest) < 60 { return }
@@ -129,13 +132,16 @@ final class WeComCalendarModel: ObservableObject {
                 }
                 let fetched = try await self.client.events(credential: credential, sourceID: sourceID)
                 guard self.refreshID == id else { return }
+                let fetchedAt = Date.now
                 self.needsCredentials = false
                 self.events = fetched
+                self.lastSyncedAt = fetchedAt
                 self.calendarMessage = nil
+                try? self.credentialStore.saveAgenda(fetched, for: credential.account, sourceID: sourceID, fetchedAt: fetchedAt)
             } catch {
                 guard self.refreshID == id else { return }
                 if self.requiresCredentialEntry(after: error) {
-                    self.needsCredentials = true
+                    self.requireCredentialsAgain()
                 }
                 self.calendarMessage = self.message(for: error)
             }
@@ -150,7 +156,7 @@ final class WeComCalendarModel: ObservableObject {
             credential = nil
             sourceSnapshot = nil
             sources = []
-            events = []
+            clearDisplayedAgenda()
             needsCredentials = true
             calendarMessage = nil
             settingsMessage = nil
@@ -164,6 +170,28 @@ final class WeComCalendarModel: ObservableObject {
     private func requiresCredentialEntry(after error: Error) -> Bool {
         if case .credentialsRejected? = error as? WeComCalendarError { return true }
         return error is WeComCalendarCredentialStoreError
+    }
+
+    private func restoreAgenda(sourceID: String) {
+        restoreConnection()
+        guard hasSavedConnection, let credential,
+              let snapshot = try? credentialStore.loadAgenda(for: credential.account, sourceID: sourceID) else { return }
+        let now = Date.now
+        guard snapshot.isUsable(at: now) else { return }
+        events = WorkspaceCalendarEvent.upcoming(in: snapshot.events, now: now)
+        lastSyncedAt = snapshot.fetchedAt
+    }
+
+    private func clearDisplayedAgenda() {
+        events = []
+        lastSyncedAt = nil
+    }
+
+    private func requireCredentialsAgain() {
+        needsCredentials = true
+        cancelRefresh()
+        clearDisplayedAgenda()
+        try? credentialStore.clearAgenda()
     }
 
     func cancelRefresh() {

@@ -42,7 +42,7 @@ public struct WorkspaceCalendarAgenda: Sendable {
     }
 }
 
-public struct WorkspaceCalendarEvent: Hashable, Sendable {
+public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
     public let title: String
     public let start: Date
     public let end: Date
