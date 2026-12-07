@@ -27,7 +27,9 @@ open "$HOME/Applications/Nexus.app"
 
 ### 发布版本号
 
-每次对外发布安装包前，都要在 `Resources/Info.plist` 递增 Finder 显示的版本号 `CFBundleShortVersionString`，同时递增构建号 `CFBundleVersion`。补丁修复通常递增版本号的第三段，例如从 `1.0.0` 更新到 `1.0.1`。DMG 文件名和包内试用说明使用同一个版本号。交付前挂载 DMG，核对包内应用的两个版本字段与源码一致。
+日常改动、本机验收版和试用版沿用 `main` 的 `CFBundleShortVersionString` 和 `CFBundleVersion`。使用 Git 分支和提交短号区分候验构建，试用包文件名附上提交短号。
+
+Lucas 确认验收并同意推送到 `main` 后，才在发布提交的 `Resources/Info.plist` 递增可见版本号和构建号。补丁修复通常递增版本号的第三段，例如从 `1.0.0` 更新到 `1.0.1`。正式版本标签应指向已推送到 GitHub `main` 的发布提交。制作正式 DMG 时，核对文件名、包内说明、应用版本字段与发布提交一致。
 
 ## 配置弹出工作台
 
