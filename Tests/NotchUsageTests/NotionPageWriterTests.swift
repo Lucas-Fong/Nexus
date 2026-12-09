@@ -198,6 +198,59 @@ enum NotionPageWriterTests {
             TestCase.expectEqual(secondLink?["url"] as? String, citedSource.absoluteString)
         }
 
+        await TestCase.run("Notion 写入：整段为单个链接时按回读的链接段落校验") {
+            let source = URL(string: "https://example.com/article")!
+            let link = URL(string: "https://example.com/reference")!
+            let article = WebArticle.validated(
+                metadata: .init(title: "带链接的文章", sourceURL: source),
+                nodes: [.richText(kind: .paragraph, runs: [.init(text: "查看原文", linkURL: link)])]
+            )!
+            let transport = RecordingNotionTransport(responses: [
+                .json(schemaJSON()),
+                .json(["id": "linked-paragraph-page"]),
+                .empty(statusCode: 200),
+                .json(readbackJSON(title: article.metadata.title, sourceURL: source.absoluteString)),
+                .json(["results": [[
+                    "type": "paragraph",
+                    "paragraph": ["rich_text": [[
+                        "plain_text": "查看原文",
+                        "text": ["content": "查看原文", "link": ["url": link.absoluteString]]
+                    ]]]
+                ]], "has_more": false])
+            ])
+            let writer = NotionPageWriter(configuration: configuration(), transport: transport)
+
+            let outcome = try await writer.writeFull(article)
+            TestCase.expectEqual(outcome, .fullSaved)
+        }
+
+        await TestCase.run("Notion 写入：允许正文链接参数中等号的等价编码") {
+            let link = URL(string: "https://mp.weixin.qq.com/s?__biz=abc==&idx=1#wechat_redirect")!
+            let runs: [WebArticleTextRun] = [.init(text: "更多内容："), .init(text: "了解详情", linkURL: link)]
+            let article = WebArticle.validated(
+                metadata: .init(title: "公众号文章", sourceURL: link),
+                nodes: [.richText(kind: .paragraph, runs: runs)]
+            )!
+            let equivalent = "https://mp.weixin.qq.com/s?__biz=abc%3D%3D&idx=1#wechat_redirect"
+            let different = "https://mp.weixin.qq.com/s?__biz=abc%3D%3D%26idx%3D1#wechat_redirect"
+            let readbacks = [equivalent, different].map { url in
+                RecordingNotionTransport.Response.json(["results": [[
+                    "type": "paragraph",
+                    "paragraph": ["rich_text": [
+                        ["plain_text": "更多内容："],
+                        ["plain_text": "了解详情", "text": ["link": ["url": url]]]
+                    ]]
+                ]], "has_more": false])
+            }
+            let transport = RecordingNotionTransport(responses: readbacks)
+            let writer = NotionPageWriter(configuration: configuration(), transport: transport)
+
+            let matchesEquivalent = try await writer.matchesSavedContent(pageID: "inline-links", article: article)
+            let matchesDifferent = try await writer.matchesSavedContent(pageID: "inline-links", article: article)
+            TestCase.expectEqual(matchesEquivalent, true)
+            TestCase.expectEqual(matchesDifferent, false)
+        }
+
         await TestCase.run("Notion 写入：正文回读缺块时归档页面且不报告完整保存") {
             let transport = RecordingNotionTransport(responses: [
                 .json(schemaJSON()),
