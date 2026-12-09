@@ -22,6 +22,9 @@ enum TickTickModelsTests {
         TestCase.run("TickTick shows the next three local calendar days in chronological order") {
             selectsNextThreeDays()
         }
+        TestCase.run("TickTick includes a task whose date range covers today") {
+            showsTasksSpanningToday()
+        }
         TestCase.run("TickTick labels future all-day tasks by their actual day") {
             labelsFutureAllDayTasks()
         }
@@ -127,7 +130,34 @@ enum TickTickModelsTests {
 
         let selected = TickTickTaskSelection.select(tasks, now: now, calendar: calendar, range: .nextThreeDays)
 
-        TestCase.expectEqual(selected.map(\.id), ["today-midnight", "today-late", "tomorrow", "last-in-range"])
+        TestCase.expectEqual(selected.map(\.id), [
+            "today-midnight", "today-late", "tomorrow", "last-in-range", "due-after-range",
+        ])
+    }
+
+    private static func showsTasksSpanningToday() {
+        let now = date(2026, 12, 9, 14)
+        let ongoing = task(id: "ongoing", start: date(2026, 12, 7, 14), due: date(2026, 12, 11, 15))
+        let tasks = [
+            task(id: "past", start: date(2026, 12, 7, 14), due: date(2026, 12, 8, 15)),
+            ongoing,
+            task(id: "tomorrow", start: date(2026, 12, 10, 0), due: date(2026, 12, 10, 0)),
+        ]
+        let state = TickTickLoadState.loaded(
+            TickTickTaskSnapshot(tasks: tasks, projects: [], defaultProjectID: nil, fetchedAt: now),
+            warning: nil
+        )
+
+        let todayAndOverdue = TickTickNotchPresentation.visibleTasks(
+            for: state, range: .todayAndOverdue, now: now, calendar: calendar
+        )
+        let today = TickTickNotchPresentation.visibleTasks(for: state, range: .today, now: now, calendar: calendar)
+        let deadlineLabel = TickTickNotchPresentation.taskDateLabel(for: ongoing, now: now, calendar: calendar)
+
+        TestCase.expectEqual(todayAndOverdue.map(\.id), ["past", "ongoing"])
+        TestCase.expectEqual(today.map(\.id), ["ongoing"])
+        TestCase.expectEqual(deadlineLabel?.hasPrefix("后天"), true)
+        TestCase.expectEqual(deadlineLabel?.hasSuffix("截止"), true)
     }
 
     private static func labelsFutureAllDayTasks() {

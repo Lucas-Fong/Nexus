@@ -32,10 +32,16 @@ public enum TickTickNotchPresentation {
             formatter.dateStyle = .short
             dateLabel = formatter.string(from: date)
         }
-        guard !task.isAllDay else { return dateLabel }
-        formatter.dateStyle = .none
-        formatter.timeStyle = .short
-        return "\(dateLabel) \(formatter.string(from: date))"
+        var label = dateLabel
+        if !task.isAllDay {
+            formatter.dateStyle = .none
+            formatter.timeStyle = .short
+            label += " \(formatter.string(from: date))"
+        }
+        if let start = task.startDate, start < calendar.startOfDay(for: date) {
+            label += " 截止"
+        }
+        return label
     }
 
     public static func showsTaskContent(for state: TickTickLoadState) -> Bool {
