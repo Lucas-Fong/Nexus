@@ -5,6 +5,7 @@ public enum FeishuPermissionSetup {
     static let writeDocumentScope = "docx:document:write_only"
     static let uploadDocumentMediaScope = "docs:document.media:upload"
     static let listFolderScope = "space:document:retrieve"
+    static let userScopes = [createDocumentScope, writeDocumentScope, uploadDocumentMediaScope, listFolderScope]
 
     public static let importJSON = """
     {
@@ -15,7 +16,12 @@ public enum FeishuPermissionSetup {
           "\(uploadDocumentMediaScope)",
           "\(listFolderScope)"
         ],
-        "user": []
+        "user": [
+          "\(createDocumentScope)",
+          "\(writeDocumentScope)",
+          "\(uploadDocumentMediaScope)",
+          "\(listFolderScope)"
+        ]
       }
     }
     """

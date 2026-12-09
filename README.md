@@ -57,14 +57,14 @@ Lucas 确认验收并同意推送到 `main` 后，才在发布提交的 `Resourc
 ### 接入飞书
 
 1. 在飞书开放平台创建企业自建应用，在应用的「凭证与基础信息」找到 App ID 和 App Secret，填入 Nexus「工具 → 飞书」。点击「复制权限 JSON」和「打开权限管理」，在飞书选择「批量处理 → 批量导入/导出权限」粘贴并确认开通，再到「版本管理与发布」发布应用。[飞书开放平台](https://open.feishu.cn/app)
-2. 在飞书云空间打开目标文件夹的「分享」，添加该应用并设为「可编辑」。在 Nexus「工具 → 飞书」的两个下拉菜单里分别选择网页收藏和笔记的文件夹。点击「读取云空间」刷新应用的文件夹列表，或用「读取子文件夹」将所选目录下的子文件夹加载到下拉菜单。若共享文件夹未列出，可在菜单中点「粘贴文件夹链接…」。最后点击「验证并保存」。[飞书云文档授权说明](https://open.feishu.cn/document/server-docs/docs/docs-overview)
+2. 点击「授权飞书账号」，在飞书授权页确认。Nexus 会读取个人云空间及子文件夹，显示已找到的文件夹数量。按名称在两个下拉菜单里分别选择网页收藏和笔记的文件夹，选中即保存。新选中的去向会以该账号创建文档，请选择自己有编辑权限的文件夹。[飞书云文档授权说明](https://open.feishu.cn/document/server-docs/docs/docs-overview)
 3. 在「功能入口 → 网页收藏」及「功能入口 → 笔记与会议纪要」选择飞书。收藏文章会在网页收藏文件夹创建文档。新建笔记和会议纪要会在笔记文件夹创建文档。
 
 如果出现 `99991672`，Nexus 会显示失败的步骤和飞书返回的 API 权限。点击「打开飞书应用权限管理」，按提示开通权限并发布应用版本，再重试。[飞书权限排查](https://open.feishu.cn/document/faq/trouble-shooting/how-to-fix-the-99991672-error?lang=zh-CN)
 
 如果出现 `91403` 或 `1061004`，请按 Nexus 提示，由资源所有者在对应的文档或文件夹里给应用授予阅读或编辑权限。[飞书资源授权说明](https://open.feishu.cn/document/server-docs/docs/docs-overview?lang=zh-CN)
 
-凭证保存在本机 `~/Library/Application Support/Nexus/feishu.json`，文件权限为 `0600`，可在飞书设置中断开并清除。
+应用凭证和账号授权分别保存在本机 `~/Library/Application Support/Nexus/feishu.json` 和 `feishu-user.json`，文件权限均为 `0600`。可以在飞书设置中断开并清除。此前已配置的去向继续以应用身份保存，重新选择该去向后使用飞书账号保存。
 
 ## 配置对话模型
 

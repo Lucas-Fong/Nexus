@@ -102,6 +102,11 @@ public enum FeishuTablePurpose: Sendable, Equatable {
     }
 }
 
+public enum FeishuDocumentDestination: Equatable, Sendable {
+    case collection
+    case note
+}
+
 public struct FeishuConfiguration: Codable, Equatable, Sendable {
     public let appID: String
     public let appSecret: String
@@ -111,10 +116,13 @@ public struct FeishuConfiguration: Codable, Equatable, Sendable {
     public let fieldMapping: FeishuFieldMapping?
     public let noteTableURL: String?
     public let noteFieldMapping: FeishuFieldMapping?
+    private let personalCollectionFolderName: String?
+    private let personalNoteFolderName: String?
 
     public init(
         appID: String, appSecret: String, tableURL: String, folderURL: String, fieldMapping: FeishuFieldMapping? = nil,
-        noteTableURL: String? = nil, noteFieldMapping: FeishuFieldMapping? = nil, collectionFolderURL: String? = nil
+        noteTableURL: String? = nil, noteFieldMapping: FeishuFieldMapping? = nil, collectionFolderURL: String? = nil,
+        personalCollectionFolderName: String? = nil, personalNoteFolderName: String? = nil
     ) {
         self.appID = appID.trimmingCharacters(in: .whitespacesAndNewlines)
         self.appSecret = appSecret.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -126,6 +134,8 @@ public struct FeishuConfiguration: Codable, Equatable, Sendable {
         let noteTable = noteTableURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.noteTableURL = noteTable.isEmpty ? nil : noteTable
         self.noteFieldMapping = noteFieldMapping
+        self.personalCollectionFolderName = personalCollectionFolderName
+        self.personalNoteFolderName = personalNoteFolderName
     }
 
     public var hasCredentials: Bool {
@@ -137,6 +147,21 @@ public struct FeishuConfiguration: Codable, Equatable, Sendable {
     public var collectionDocumentsEnabled: Bool { hasCredentials && FeishuFolderLink(collectionFolderURL ?? "") != nil }
     public var noteDocumentsEnabled: Bool { hasCredentials && FeishuFolderLink(folderURL) != nil }
     public var meetingNotesEnabled: Bool { noteDocumentsEnabled }
+
+    public func personalFolderName(for destination: FeishuDocumentDestination) -> String? {
+        destination == .collection ? personalCollectionFolderName : personalNoteFolderName
+    }
+
+    public func selectingPersonalFolder(_ folder: FeishuPersonalFolder, for destination: FeishuDocumentDestination) -> Self {
+        .init(
+            appID: appID, appSecret: appSecret, tableURL: tableURL,
+            folderURL: destination == .note ? folder.url : folderURL, fieldMapping: fieldMapping,
+            noteTableURL: noteTableURL, noteFieldMapping: noteFieldMapping,
+            collectionFolderURL: destination == .collection ? folder.url : collectionFolderURL,
+            personalCollectionFolderName: destination == .collection ? folder.name : personalCollectionFolderName,
+            personalNoteFolderName: destination == .note ? folder.name : personalNoteFolderName
+        )
+    }
 
     public func tableURL(for purpose: FeishuTablePurpose) -> String {
         purpose == .note ? noteTableURL ?? "" : tableURL

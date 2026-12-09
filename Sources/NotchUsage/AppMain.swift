@@ -1072,7 +1072,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if case let .missingScopes(_, _, scope) = error, let scope {
                 return .failedWithMessage("飞书应用缺少权限 \(scope)")
             }
+            if case .personalFolderForbidden = error {
+                return .failedWithMessage(error.localizedDescription)
+            }
             return .failed
+        } catch let error as FeishuUserAuthorizationError {
+            errorLog.record(.feishuCollectionWriteFailed, task: task)
+            return .failedWithMessage(error.localizedDescription)
         } catch {
             errorLog.record(.feishuCollectionWriteFailed, task: task)
             return .failed

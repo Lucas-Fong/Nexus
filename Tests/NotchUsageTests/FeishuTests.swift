@@ -4,7 +4,7 @@ import NotchUsageCore
 @MainActor
 enum FeishuTests {
     static func run() async {
-        TestCase.run("飞书批量导入 JSON 仅包含云文档所需的四项应用权限") {
+        TestCase.run("飞书批量导入 JSON 包含云文档所需的应用与用户权限") {
             let json = try JSONDecoder().decode([String: [String: [String]]].self, from: Data(FeishuPermissionSetup.importJSON.utf8))
             TestCase.expectEqual(json, [
                 "scopes": [
@@ -14,9 +14,65 @@ enum FeishuTests {
                         "docs:document.media:upload",
                         "space:document:retrieve"
                     ],
-                    "user": []
+                    "user": [
+                        "docx:document:create",
+                        "docx:document:write_only",
+                        "docs:document.media:upload",
+                        "space:document:retrieve"
+                    ]
                 ]
             ])
+        }
+
+        await TestCase.run("飞书个人授权列出各层文件夹并只把选中的去向改为个人保存") {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let server = FeishuFixture([
+                #"{"device_code":"test-device","user_code":"TEST","verification_uri_complete":"https://accounts.feishu.cn/oauth/v1/device/verify?user_code=TEST","expires_in":240,"interval":5}"#,
+                #"{"error":"authorization_pending"}"#,
+                #"{"code":0,"access_token":"first-user","refresh_token":"first-refresh","expires_in":10,"refresh_token_expires_in":604800,"scope":"offline_access docx:document:create docx:document:write_only docs:document.media:upload space:document:retrieve"}"#,
+                #"{"code":0,"access_token":"test-user","refresh_token":"test-refresh","expires_in":7200,"refresh_token_expires_in":604800,"scope":"offline_access docx:document:create docx:document:write_only docs:document.media:upload space:document:retrieve"}"#,
+                #"{"code":0,"data":{"files":[{"token":"root1","name":"工作","type":"folder","url":"https://team.feishu.cn/drive/folder/root1"},{"token":"doc1","name":"文档","type":"docx"}],"has_more":false}}"#,
+                #"{"code":0,"data":{"files":[{"token":"child1","name":"笔记","type":"folder"}],"has_more":true,"next_page_token":"page2"}}"#,
+                #"{"code":0,"data":{"files":[],"has_more":false}}"#,
+                #"{"code":0,"data":{"files":[],"has_more":false}}"#,
+                #"{"code":0,"data":{"document":{"document_id":"personalNote"}}}"#,
+                #"{"code":0,"data":{"children":[{"block_id":"heading1"}]}}"#
+            ], statuses: [200, 400])
+            let authorization = FeishuUserAuthorization(applicationSupportRoot: directory, send: server.send, pause: { _ in })
+            let client = FeishuClient(userAuthorization: authorization, send: server.send)
+            let existing = FeishuConfiguration(
+                appID: "cli_example", appSecret: "test-secret", tableURL: "", folderURL: "",
+                collectionFolderURL: "https://team.feishu.cn/drive/folder/legacy1"
+            )
+            let pending = try await authorization.begin(for: existing)
+            TestCase.expectEqual(pending.verificationURL.host, "accounts.feishu.cn")
+            try await authorization.complete(pending, for: existing)
+            let listing = try await client.listPersonalFolders(existing)
+            TestCase.expectEqual(listing.folders.map(\.path), ["工作", "工作 / 笔记"])
+            guard let choice = listing.folders.last else { throw FeishuError.invalidResponse }
+            let selected = existing.selectingPersonalFolder(choice, for: .note)
+            let store = FileFeishuConfigurationStore(applicationSupportRoot: directory)
+            try store.save(selected)
+            guard let restored = try store.load() else { throw FeishuError.invalidResponse }
+            TestCase.expectEqual(restored.folderURL, "https://team.feishu.cn/drive/folder/child1")
+            TestCase.expectEqual(restored.collectionFolderURL, existing.collectionFolderURL)
+            TestCase.expectEqual(restored.personalFolderName(for: .note), "笔记")
+            TestCase.expectEqual(restored.personalFolderName(for: .collection), nil)
+            let note = try await client.createDocument(.note, configuration: restored)
+            TestCase.expectEqual(note.url.absoluteString, "https://team.feishu.cn/docx/personalNote")
+            let requests = await server.requests
+            TestCase.expectEqual(requests[0].url?.path, "/oauth/v1/device_authorization")
+            TestCase.expectEqual(requests[1].url?.path, "/oauth/v3/token")
+            let refresh = try JSONDecoder().decode([String: String].self, from: requests[3].httpBody ?? Data())
+            TestCase.expectEqual(refresh["grant_type"], "refresh_token")
+            TestCase.expectEqual(refresh["refresh_token"], "first-refresh")
+            TestCase.expectEqual(URLComponents(url: requests[6].url!, resolvingAgainstBaseURL: false)?.queryItems?
+                .first(where: { $0.name == "page_token" })?.value, "page2")
+            TestCase.expectEqual(requests.dropFirst(4).allSatisfy {
+                $0.value(forHTTPHeaderField: "Authorization") == "Bearer test-user"
+            }, true)
         }
 
         TestCase.run("飞书权限链接跟随输入的 App ID，空值和无效 ID 打开应用列表") {
@@ -288,27 +344,6 @@ enum FeishuTests {
             let choices = try await client.listDrive(configuration())
             TestCase.expectEqual(choices.map(\.name), ["资料库", "会议"])
             TestCase.expectEqual(choices.last?.url, "https://team.feishu.cn/drive/folder/fld1")
-        }
-
-        await TestCase.run("飞书文件夹下拉保留已保存的共享文件夹，按文件夹 token 去重") {
-            let server = FeishuFixture([
-                #"{"code":0,"tenant_access_token":"test-token"}"#,
-                #"{"code":0,"data":{"files":[{"token":"folder1","name":"网页资料","type":"folder"},{"token":"base1","name":"数据表","type":"bitable"}],"has_more":false}}"#
-            ])
-            let listed = try await FeishuClient(send: server.send).listDrive(configuration())
-            let known = [
-                (name: "笔记文件夹（已保存）", url: "https://team.feishu.cn/drive/folder/shared1"),
-                (name: "笔记文件夹", url: "https://other.feishu.cn/drive/folder/shared1"),
-                (name: "网页收藏文件夹（已保存）", url: "https://team.feishu.cn/drive/folder/folder1"),
-                (name: "未完成的链接", url: "https://example.com/drive/folder/folder2")
-            ]
-            let options = FeishuDriveChoice.folderOptions(listed + listed, including: known)
-            TestCase.expectEqual(options.map(\.id), ["folder1", "shared1"])
-            TestCase.expectEqual(options.map(\.name), ["网页资料", "笔记文件夹（已保存）"])
-            TestCase.expectEqual(options.map(\.url), [known[2].url, known[0].url])
-            TestCase.expectEqual(
-                FeishuDriveChoice.folderOptions([], including: known).map(\.id), ["shared1", "folder1"]
-            )
         }
 
         await TestCase.run("收藏模板复用原列，补齐缺少的链接和日期列，重试不会重复新增") {

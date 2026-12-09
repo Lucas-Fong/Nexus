@@ -6,6 +6,7 @@ public enum FeishuError: LocalizedError, Equatable, Sendable {
     case credentials
     case tableLink
     case folderLink
+    case personalFolderForbidden
     case tableFields
     case articleBodyUnavailable
     case articleImageUnavailable
@@ -20,7 +21,8 @@ public enum FeishuError: LocalizedError, Equatable, Sendable {
         switch self {
         case .credentials: "请检查企业自建应用的 App ID 和 App Secret。"
         case .tableLink: "请使用飞书多维表格链接，并选择其中的数据表。知识库页面需指向多维表格。"
-        case .folderLink: "请粘贴飞书云空间文件夹的链接。"
+        case .folderLink: "请在「工具 → 飞书」选择云空间文件夹。"
+        case .personalFolderForbidden: "飞书账号无法编辑所选文件夹。请在「工具 → 飞书」选择有编辑权限的文件夹。"
         case .tableFields: "请重新读取数据表并映射标题与原文链接。每个项目需选择类型匹配且不同的列。"
         case .articleImageUnavailable: "公众号或网页原图无法读取，或超过飞书图片上传大小限制。"
         case .articleBodyUnavailable: "未能获取公众号正文，本次未向飞书新增收藏。若出现微信验证，请完成后重试。"
@@ -70,25 +72,23 @@ public struct FeishuDriveChoice: Identifiable, Sendable {
     public let url: String
     public let isFolder: Bool
 
-    public static func folderOptions(_ listed: [Self], including known: [(name: String, url: String)]) -> [Self] {
-        var knownURLs: [String: String] = [:]
-        let knownFolders: [Self] = known.compactMap { entry in
-            guard let folder = FeishuFolderLink(entry.url), knownURLs[folder.token] == nil else { return nil }
-            knownURLs[folder.token] = entry.url
-            return .init(id: folder.token, name: entry.name, url: entry.url, isFolder: true)
-        }
-        var seen = Set<String>()
-        return (listed + knownFolders).compactMap { entry in
-            guard entry.isFolder, let folder = FeishuFolderLink(entry.url),
-                  seen.insert(folder.token).inserted else { return nil }
-            return .init(id: folder.token, name: entry.name, url: knownURLs[folder.token] ?? entry.url, isFolder: true)
-        }
-    }
 }
 
 public struct FeishuNoteRecord: Equatable, Sendable {
     public let url: URL
     public let opensRecord: Bool
+}
+
+public struct FeishuPersonalFolder: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let path: String
+    public let url: String
+}
+
+public struct FeishuPersonalFolderListing: Equatable, Sendable {
+    public let folders: [FeishuPersonalFolder]
+    public let inaccessibleBranches: Int
 }
 
 public struct FeishuArticleTemplateResult: Sendable {
@@ -101,21 +101,26 @@ public struct FeishuClient: Sendable {
     public typealias Transport = @Sendable (URLRequest) async throws -> (Data, Int)
 
     private let send: Transport
+    private let userAuthorization: FeishuUserAuthorization
 
-    public init(send: @escaping Transport = { request in
+    public init(userAuthorization: FeishuUserAuthorization = .shared, send: @escaping Transport = { request in
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw FeishuError.invalidResponse }
         return (data, response.statusCode)
     }) {
         self.send = send
+        self.userAuthorization = userAuthorization
     }
 
     public func listDrive(
         _ configuration: FeishuConfiguration, in folderURL: String? = nil
     ) async throws -> [FeishuDriveChoice] {
+        try await listDrive(token: accessToken(configuration), in: folderURL)
+    }
+
+    private func listDrive(token: String, in folderURL: String? = nil) async throws -> [FeishuDriveChoice] {
         let folder = folderURL.flatMap(FeishuFolderLink.init)
         if folderURL != nil && folder == nil { throw FeishuError.folderLink }
-        let token = try await accessToken(configuration)
         let query = folder.map { [URLQueryItem(name: "folder_token", value: $0.token)] } ?? []
         let entries: [DriveEntry] = try await listItems("/drive/v1/files", token: token, parameters: query)
         let folderHost = folder?.host ?? "feishu.cn"
@@ -126,8 +131,40 @@ public struct FeishuClient: Sendable {
             let suffix = folder ? "drive/folder" : "base"
             let fallback = "https://\(folderHost)/\(suffix)/\(item.token)"
             let link = item.url ?? fallback
-            let valid = folder ? FeishuFolderLink(link) != nil : FeishuBaseLink(link) != nil
+            let valid = folder ? FeishuFolderLink(link)?.token == item.token : FeishuBaseLink(link) != nil
             return .init(id: item.token, name: item.name, url: valid ? link : fallback, isFolder: folder)
+        }
+    }
+
+    public func listPersonalFolders(_ configuration: FeishuConfiguration) async throws -> FeishuPersonalFolderListing {
+        let token = try await userAuthorization.accessToken(for: configuration)
+        let root = try await listDrive(token: token)
+        var seen = Set<String>()
+        var folders = Self.personalFolders(in: root, parent: nil, seen: &seen)
+        var index = 0
+        var inaccessibleBranches = 0
+        while index < folders.count {
+            let parent = folders[index]
+            index += 1
+            do {
+                let children = try await listDrive(token: token, in: parent.url)
+                folders.append(contentsOf: Self.personalFolders(in: children, parent: parent, seen: &seen))
+            } catch FeishuError.resourceForbidden {
+                inaccessibleBranches += 1
+            }
+        }
+        folders.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+        return .init(folders: folders, inaccessibleBranches: inaccessibleBranches)
+    }
+
+    private static func personalFolders(
+        in entries: [FeishuDriveChoice], parent: FeishuPersonalFolder?, seen: inout Set<String>
+    ) -> [FeishuPersonalFolder] {
+        entries.compactMap { item in
+            guard item.isFolder, seen.insert(item.id).inserted else { return nil }
+            let name = item.name.isEmpty ? "未命名文件夹" : item.name
+            let path = parent.map { "\($0.path) / \(name)" } ?? name
+            return .init(id: item.id, name: name, path: path, url: item.url)
         }
     }
 
@@ -298,16 +335,26 @@ public struct FeishuClient: Sendable {
     }
 
     public func validateDocuments(_ configuration: FeishuConfiguration) async throws {
-        let locations = [configuration.collectionFolderURL ?? "", configuration.folderURL].filter { !$0.isEmpty }
-        let folders = locations.compactMap(FeishuFolderLink.init)
+        let locations: [(FeishuDocumentDestination, String)] = [
+            (.collection, configuration.collectionFolderURL ?? ""), (.note, configuration.folderURL)
+        ].filter { !$0.1.isEmpty }
+        let folders = locations.compactMap { destination, url in FeishuFolderLink(url).map { (destination, $0) } }
         guard !folders.isEmpty, folders.count == locations.count else { throw FeishuError.folderLink }
-        let token = try await accessToken(configuration)
-        var verified = Set<String>()
-        for folder in folders where verified.insert(folder.token).inserted {
-            let _: FolderContents = try await request(
-                "/drive/v1/files", token: token,
-                query: [.init(name: "folder_token", value: folder.token), .init(name: "page_size", value: "1")]
-            )
+        var tokens: [Bool: String] = [:]
+        var verified: [Bool: Set<String>] = [:]
+        for (destination, folder) in folders {
+            let personal = configuration.personalFolderName(for: destination) != nil
+            guard verified[personal, default: []].insert(folder.token).inserted else { continue }
+            let token: String
+            if let existing = tokens[personal] {
+                token = existing
+            } else {
+                token = try await documentToken(configuration, destination: destination)
+                tokens[personal] = token
+            }
+            let _: FolderContents = try await request("/drive/v1/files", token: token, query: [
+                .init(name: "folder_token", value: folder.token), .init(name: "page_size", value: "1")
+            ])
         }
     }
 
@@ -325,7 +372,8 @@ public struct FeishuClient: Sendable {
         }
         let blocks = ((calendarContext?.blocks ?? []) + template).compactMap(Self.documentBlock)
         return try await writeDocument(
-            title: title, blocks: blocks, folderURL: configuration.folderURL, configuration: configuration
+            title: title, blocks: blocks, folderURL: configuration.folderURL, configuration: configuration,
+            destination: .note
         )
     }
 
@@ -359,7 +407,7 @@ public struct FeishuClient: Sendable {
         return try await writeDocument(
             title: String(metadata.title.prefix(200)), blocks: blocks,
             referrer: metadata.sourceURL, folderURL: configuration.collectionFolderURL ?? "",
-            configuration: configuration
+            configuration: configuration, destination: .collection
         )
     }
 
@@ -374,13 +422,18 @@ public struct FeishuClient: Sendable {
 
     private func writeDocument(
         title: String, blocks: [DocumentBlock], referrer: URL? = nil,
-        folderURL: String, configuration: FeishuConfiguration
+        folderURL: String, configuration: FeishuConfiguration, destination: FeishuDocumentDestination
     ) async throws -> FeishuDocument {
         guard let folder = FeishuFolderLink(folderURL) else { throw FeishuError.folderLink }
-        let token = try await accessToken(configuration)
-        let result: DocumentResult = try await request(
-            "/docx/v1/documents", token: token, body: ["folder_token": folder.token, "title": title]
-        )
+        let token = try await documentToken(configuration, destination: destination)
+        let result: DocumentResult
+        do {
+            result = try await request(
+                "/docx/v1/documents", token: token, body: ["folder_token": folder.token, "title": title]
+            )
+        } catch FeishuError.resourceForbidden where configuration.personalFolderName(for: destination) != nil {
+            throw FeishuError.personalFolderForbidden
+        }
         let id = result.document.document_id
         guard FeishuResourceLink.isToken(id),
               let url = URL(string: "https://\(folder.host)/docx/\(id)") else { throw FeishuError.invalidResponse }
@@ -481,6 +534,13 @@ public struct FeishuClient: Sendable {
         return mediaToken
     }
 
+    private func documentToken(_ configuration: FeishuConfiguration, destination: FeishuDocumentDestination) async throws -> String {
+        if configuration.personalFolderName(for: destination) != nil {
+            return try await userAuthorization.accessToken(for: configuration)
+        }
+        return try await accessToken(configuration)
+    }
+
     private func accessToken(_ configuration: FeishuConfiguration) async throws -> String {
         guard configuration.hasCredentials else { throw FeishuError.credentials }
         let data = try await responseData(
@@ -528,7 +588,7 @@ public struct FeishuClient: Sendable {
             items.append(contentsOf: page.items ?? page.files ?? [])
             pageToken = nil
             if page.has_more {
-                guard let next = page.page_token, !next.isEmpty, visited.insert(next).inserted else {
+                guard let next = page.next_page_token ?? page.page_token, !next.isEmpty, visited.insert(next).inserted else {
                     throw FeishuError.invalidResponse
                 }
                 pageToken = next
@@ -763,6 +823,7 @@ public struct FeishuClient: Sendable {
         let files: [T]?
         let has_more: Bool
         let page_token: String?
+        let next_page_token: String?
     }
     private struct DriveEntry: Decodable {
         let token: String
