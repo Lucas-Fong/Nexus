@@ -697,12 +697,14 @@ public struct FeishuClient: Sendable {
     ) -> (operation: String, recommended: String?, resource: String) {
         switch path {
         case "/wiki/v2/spaces/get_node": return ("读取知识库节点", "wiki:node:read", "目标知识库节点")
-        case "/drive/v1/medias/upload_all": return ("上传文档图片", "docs:document.media:upload", "目标文档")
+        case "/drive/v1/medias/upload_all":
+            return ("上传文档图片", FeishuPermissionSetup.uploadDocumentMediaScope, "目标文档")
         case "/drive/v1/files":
             return hasFolder
-                ? ("读取文件夹", "space:document:retrieve", "目标文件夹")
-                : ("读取应用云空间", "space:document:retrieve", "相关云空间资源")
-        case "/docx/v1/documents": return ("创建飞书文档", "docx:document:create", "目标文件夹")
+                ? ("读取文件夹", FeishuPermissionSetup.listFolderScope, "目标文件夹")
+                : ("读取应用云空间", FeishuPermissionSetup.listFolderScope, "相关云空间资源")
+        case "/docx/v1/documents":
+            return ("创建飞书文档", FeishuPermissionSetup.createDocumentScope, "目标文件夹")
         case "/auth/v3/tenant_access_token/internal": return ("获取应用访问凭证", nil, "目标资源")
         default: break
         }
@@ -714,7 +716,9 @@ public struct FeishuClient: Sendable {
                 : ("读取数据表字段", "base:field:read", "目标多维表格")
         }
         if path.hasSuffix("/records") { return ("写入数据表记录", "base:record:create", "目标多维表格") }
-        if path.hasSuffix("/children") || path.contains("/blocks/") { return ("写入飞书文档正文", "docx:document:write_only", "目标文档") }
+        if path.hasSuffix("/children") || path.contains("/blocks/") {
+            return ("写入飞书文档正文", FeishuPermissionSetup.writeDocumentScope, "目标文档")
+        }
         return ("调用飞书接口", nil, "目标资源")
     }
 

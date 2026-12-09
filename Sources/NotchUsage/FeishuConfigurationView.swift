@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import NotchUsageCore
 
@@ -17,6 +18,7 @@ struct FeishuConfigurationView: View {
     @State private var hasError = false
     @State private var feedbackLink: (title: String, url: URL)?
     @State private var confirmsDisconnect = false
+    @State private var permissionCopySucceeded: Bool?
 
     private let client = FeishuClient()
 
@@ -43,7 +45,7 @@ struct FeishuConfigurationView: View {
                     Text(saved == nil ? "尚未连接" : "已保存连接")
                         .font(.subheadline.weight(.semibold))
                     Spacer()
-                    Link("飞书开放平台", destination: URL(string: "https://open.feishu.cn/app")!)
+                    Link("飞书开放平台", destination: FeishuPermissionSetup.appsURL)
                 }
 
                 LabeledContent("App ID") {
@@ -61,11 +63,8 @@ struct FeishuConfigurationView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Text("请为企业自建应用开通所需 API 权限，并授予目标文件夹编辑权限。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Link("查看飞书云文档授权说明", destination: URL(string: "https://open.feishu.cn/document/server-docs/docs/docs-overview")!)
-                    .font(.caption)
+                Divider()
+                permissionSetup
             }
             .textFieldStyle(.roundedBorder)
             .disabled(busy)
@@ -91,6 +90,33 @@ struct FeishuConfigurationView: View {
         }
 
         feedback
+    }
+
+    private var permissionSetup: some View {
+        let url = FeishuPermissionSetup.managementURL(appID: appID)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Button("复制权限 JSON") {
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.clearContents()
+                    permissionCopySucceeded = pasteboard.setString(FeishuPermissionSetup.importJSON, forType: .string)
+                }
+                Link(url == FeishuPermissionSetup.appsURL ? "前往飞书选择应用" : "打开权限管理", destination: url)
+                if let permissionCopySucceeded {
+                    Text(permissionCopySucceeded ? "已复制权限 JSON" : "复制失败，请重试")
+                        .font(.caption)
+                        .foregroundStyle(permissionCopySucceeded ? Color.secondary : Color.orange)
+                }
+            }
+            Text("在飞书「权限管理」选择「批量处理 → 批量导入/导出权限」，粘贴 JSON 并确认开通，再按提示发布应用。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text("在飞书的目标文件夹中，将应用添加为可编辑的协作者。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Link("查看飞书云文档授权说明", destination: URL(string: "https://open.feishu.cn/document/server-docs/docs/docs-overview")!)
+                .font(.caption)
+        }
     }
 
     @ViewBuilder
@@ -185,12 +211,8 @@ struct FeishuConfigurationView: View {
                 message = error.localizedDescription
                 hasError = true
                 if case let .missingScopes(_, _, suggested) = error as? FeishuError {
-                    var components = URLComponents()
-                    components.scheme = "https"
-                    components.host = "open.feishu.cn"
-                    components.path = "/app/\(identifier)/auth"
-                    components.queryItems = suggested.map { [.init(name: "q", value: $0)] }
-                    if let url = components.url { feedbackLink = ("打开飞书应用权限管理", url) }
+                    let url = FeishuPermissionSetup.managementURL(appID: identifier, scope: suggested)
+                    feedbackLink = ("打开飞书应用权限管理", url)
                 } else if case .resourceForbidden = error as? FeishuError,
                           let url = URL(string: "https://open.feishu.cn/document/server-docs/docs/docs-overview?lang=zh-CN") {
                     feedbackLink = ("查看飞书资源授权说明", url)

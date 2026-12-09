@@ -4,6 +4,35 @@ import NotchUsageCore
 @MainActor
 enum FeishuTests {
     static func run() async {
+        TestCase.run("飞书批量导入 JSON 仅包含云文档所需的四项应用权限") {
+            let json = try JSONDecoder().decode([String: [String: [String]]].self, from: Data(FeishuPermissionSetup.importJSON.utf8))
+            TestCase.expectEqual(json, [
+                "scopes": [
+                    "tenant": [
+                        "docx:document:create",
+                        "docx:document:write_only",
+                        "docs:document.media:upload",
+                        "space:document:retrieve"
+                    ],
+                    "user": []
+                ]
+            ])
+        }
+
+        TestCase.run("飞书权限链接跟随输入的 App ID，空值和无效 ID 打开应用列表") {
+            TestCase.expectEqual(
+                FeishuPermissionSetup.managementURL(appID: " cli_example\n").absoluteString,
+                "https://open.feishu.cn/app/cli_example/auth"
+            )
+            let url = FeishuPermissionSetup.managementURL(appID: "cli_example", scope: "docx:document:create")
+            TestCase.expectEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+                                 [URLQueryItem(name: "q", value: "docx:document:create")])
+            for appID in ["", "cli_", "cli_example/other", "https://example.com"] {
+                TestCase.expectEqual(FeishuPermissionSetup.managementURL(appID: appID).absoluteString,
+                                     "https://open.feishu.cn/app")
+            }
+        }
+
         TestCase.run("飞书链接只接受飞书的多维表格、知识库表格和文件夹") {
             TestCase.expectEqual(FeishuTableLink("https://team.feishu.cn/base/base123?table=tbl1")?.tableID, "tbl1")
             TestCase.expectEqual(FeishuTableLink("https://team.feishu.cn/wiki/wiki123?table=tbl1")?.isWiki, true)

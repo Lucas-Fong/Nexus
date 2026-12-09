@@ -129,7 +129,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .collection: "开启网页收藏并选择保存去向。"
         case .notes: "设置笔记和会议纪要的保存去向与全局快捷键。"
         case .notion: "管理 Notion 的笔记数据库和网页收藏接入。"
-        case .feishu: "连接飞书多维表格和云文档。"
+        case .feishu: "将网页收藏、笔记和会议纪要保存为飞书文档。"
         case .cubox: "设置 Cubox 收藏 API 和默认收藏夹。"
         }
     }
