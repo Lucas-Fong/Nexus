@@ -1282,7 +1282,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var currentCardLayout: NotchCardLayout {
         let visibleTasks = TickTickNotchPresentation.visibleTasks(
             for: tickTickCardModel.state,
-            range: workspacePreferences.tickTickTaskRange
+            range: workspacePreferences.tickTickTaskRange,
+            includesOverdue: workspacePreferences.tickTickIncludesOverdue
         )
         let events = switch workspacePreferences.calendarProvider {
         case .local: localCalendarModel.events
@@ -1418,12 +1419,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         contentPreferences.codexDefaultModel = workspacePreferences.codexDefaultModel
         contentPreferences.workBuddyDefaultModel = workspacePreferences.workBuddyDefaultModel
         contentPreferences.tickTickTaskRange = workspacePreferences.tickTickTaskRange
+        contentPreferences.tickTickIncludesOverdue = workspacePreferences.tickTickIncludesOverdue
         contentPreferences.fontSizes = workspacePreferences.fontSizes
         contentPreferences.workspaceEntryMode = workspacePreferences.workspaceEntryMode
         contentPreferences.floatingBallPosition = workspacePreferences.floatingBallPosition
         contentPreferences.floatingBallDisplayID = workspacePreferences.floatingBallDisplayID
         let updatesOnlyCardPresentation = contentPreferences == workspacePreferences
         let overlayLayoutChanged = workspacePreferences.tickTickTaskRange != preferences.tickTickTaskRange
+            || workspacePreferences.tickTickIncludesOverdue != preferences.tickTickIncludesOverdue
             || workspacePreferences.fontSizes != preferences.fontSizes
             || workspacePreferences.workspaceCardSections.first != preferences.workspaceCardSections.first
             || workspacePreferences.workspaceEntryMode != preferences.workspaceEntryMode

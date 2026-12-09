@@ -63,24 +63,41 @@ enum PopupWorkspacePreferencesTests {
         TestCase.run("workspace preferences hide quick add without forgetting its choice") {
             quickAddDependencyPreservesStoredChoice()
         }
-        TestCase.run("workspace preferences preserve the TickTick task range and migrate older settings") {
+        TestCase.run("workspace preferences encode the TickTick date range and overdue choice separately") {
             let data = try JSONEncoder().encode(PopupWorkspacePreferences.default)
             var settings = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
-            TestCase.expectEqual(settings["tickTickTaskRange"] as? String, "todayAndOverdue")
-            settings.removeValue(forKey: "tickTickTaskRange")
+            TestCase.expectEqual(settings["tickTickTaskRange"] as? String, "today")
+            TestCase.expectEqual(settings["tickTickIncludesOverdue"] as? Bool, true)
+            settings.removeValue(forKey: "tickTickIncludesOverdue")
             settings["appearance"] = "dark"
-            let legacyData = try JSONSerialization.data(withJSONObject: settings)
-            let migrated = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: legacyData)
-            TestCase.expectEqual(migrated.tickTickTaskRange, .todayAndOverdue)
-            TestCase.expectEqual(migrated.appearance, .dark)
+            let legacySettings: [(String?, TickTickTaskRange, Bool)] = [
+                (nil, .today, true),
+                ("todayAndOverdue", .today, true),
+                ("today", .today, false),
+                ("nextThreeDays", .nextThreeDays, false),
+                ("nextSevenDays", .nextSevenDays, false),
+                ("nextFourteenDays", .nextFourteenDays, false),
+            ]
+            for (storedRange, expectedRange, expectedOverdue) in legacySettings {
+                settings["tickTickTaskRange"] = storedRange
+                let legacyData = try JSONSerialization.data(withJSONObject: settings)
+                let migrated = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: legacyData)
+                TestCase.expectEqual(migrated.tickTickTaskRange, expectedRange)
+                TestCase.expectEqual(migrated.tickTickIncludesOverdue, expectedOverdue)
+                TestCase.expectEqual(migrated.appearance, .dark)
+            }
 
             let (defaults, suiteName) = makeDefaults()
             defer { removeDefaults(defaults, suiteName: suiteName) }
-            var updated = migrated
+            let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+            var updated = PopupWorkspacePreferences.default
             updated.tickTickTaskRange = .nextThreeDays
-            try UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults).save(updated)
-            let reloaded = try UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults).load()
-            TestCase.expectEqual(reloaded, updated)
+            try store.save(updated)
+            TestCase.expectEqual(try store.load(), updated)
+            updated.tickTickIncludesOverdue = false
+            updated.tickTickTaskRange = .today
+            try store.save(updated)
+            TestCase.expectEqual(try store.load(), updated)
         }
         TestCase.run("workspace settings default and persist Codex task composer visibility") {
             codexComposerVisibilityDefaultsAndRoundTrips()

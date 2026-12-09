@@ -4,11 +4,14 @@ public enum TickTickNotchPresentation {
     public static func visibleTasks(
         for state: TickTickLoadState,
         range: TickTickTaskRange,
+        includesOverdue: Bool,
         now: Date = .now,
         calendar: Calendar = .current
     ) -> [TickTickTask] {
         guard showsTaskContent(for: state), let snapshot = state.snapshot else { return [] }
-        return TickTickTaskSelection.select(snapshot.tasks, now: now, calendar: calendar, range: range)
+        return TickTickTaskSelection.select(
+            snapshot.tasks, now: now, calendar: calendar, range: range, includesOverdue: includesOverdue
+        )
     }
 
     public static func taskDateLabel(
