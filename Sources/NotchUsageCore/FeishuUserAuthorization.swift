@@ -14,7 +14,7 @@ public enum FeishuUserAuthorizationError: LocalizedError, Equatable, Sendable {
         case .denied: "飞书账号未授权。可以返回 Nexus 重新发起授权。"
         case .expired: "飞书账号授权已过期，请重新授权。"
         case .missingScopes: "请点击「在飞书开通权限」，确认应用权限已生效后重新授权账号。"
-        case .extraScopes: "飞书返回了额外权限，本次凭证未保存。请重新授权并取消勾选「一并开通并授权」。"
+        case .extraScopes: "飞书未能换发仅含所需权限的凭证。请在飞书应用授权管理中撤销此应用的授权，再重新授权所需权限。"
         case let .rejected(code): "飞书账号授权失败（\(code)）。请检查应用状态和用户身份权限，再重试。"
         }
     }
@@ -112,7 +112,16 @@ public actor FeishuUserAuthorization {
                 continue
             default: break
             }
-            let session = try Self.session(reply, status: status, appID: configuration.appID)
+            try Task.checkCancellation()
+            let session: Session
+            do {
+                session = try Self.session(reply, status: status, appID: configuration.appID)
+            } catch FeishuUserAuthorizationError.extraScopes {
+                guard let token = reply.refresh_token, !token.isEmpty else {
+                    throw FeishuUserAuthorizationError.extraScopes
+                }
+                session = try await limitedSession(for: configuration, refreshToken: token)
+            }
             try Task.checkCancellation()
             guard expectedRevision == revision else { throw CancellationError() }
             try save(session)
@@ -136,17 +145,7 @@ public actor FeishuUserAuthorization {
         let expectedRevision = revision
         let task = Task {
             defer { if expectedRevision == revision { refresh = nil } }
-            var request = URLRequest(url: Self.tokenURL, timeoutInterval: 30)
-            request.httpMethod = "POST"
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONEncoder().encode([
-                "grant_type": "refresh_token", "refresh_token": refreshToken,
-                "client_id": configuration.appID, "client_secret": configuration.appSecret,
-                "scope": FeishuPermissionSetup.authorizationScopes.joined(separator: " ")
-            ])
-            let (data, status) = try await send(request)
-            let reply = try Self.decode(TokenReply.self, from: data)
-            let next = try Self.session(reply, status: status, appID: configuration.appID)
+            let next = try await limitedSession(for: configuration, refreshToken: refreshToken)
             try Task.checkCancellation()
             guard expectedRevision == revision else { throw CancellationError() }
             try save(next)
@@ -159,6 +158,20 @@ public actor FeishuUserAuthorization {
     public func clear() throws {
         invalidateRefresh()
         try file.clear()
+    }
+
+    private func limitedSession(for configuration: FeishuConfiguration, refreshToken: String) async throws -> Session {
+        var request = URLRequest(url: Self.tokenURL, timeoutInterval: 30)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode([
+            "grant_type": "refresh_token", "refresh_token": refreshToken,
+            "client_id": configuration.appID, "client_secret": configuration.appSecret,
+            "scope": FeishuPermissionSetup.authorizationScopes.joined(separator: " ")
+        ])
+        let (data, status) = try await send(request)
+        let reply = try Self.decode(TokenReply.self, from: data)
+        return try Self.session(reply, status: status, appID: configuration.appID)
     }
 
     private func invalidateRefresh() {

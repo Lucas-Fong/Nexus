@@ -20,13 +20,41 @@ enum FeishuTests {
             TestCase.expectEqual(FeishuPermissionSetup.userPermissionURL(appID: ""), FeishuPermissionSetup.appsURL)
         }
 
-        await TestCase.run("飞书授权页附带的额外权限不会写入本机授权文件") {
+        await TestCase.run("飞书授权带有额外权限时先换取限定权限凭证再读取文件夹") {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: directory) }
             let server = FeishuFixture([
                 #"{"device_code":"test-device","verification_uri_complete":"https://accounts.feishu.cn/oauth/v1/device/verify","expires_in":240,"interval":5}"#,
-                #"{"code":0,"access_token":"overbroad-test-token","expires_in":7200,"scope":"offline_access auth:user.id:read docx:document:create docx:document:write_only docs:document.media:upload space:document:retrieve base:record:update"}"#
+                #"{"code":0,"access_token":"broad-token","refresh_token":"initial-refresh","expires_in":7200,"scope":"offline_access auth:user.id:read docx:document:create docx:document:write_only docs:document.media:upload space:document:retrieve base:record:update"}"#,
+                #"{"code":0,"access_token":"limited-token","refresh_token":"limited-refresh","expires_in":7200,"refresh_token_expires_in":604800,"scope":"offline_access docx:document:create docx:document:write_only docs:document.media:upload space:document:retrieve"}"#,
+                #"{"code":0,"data":{"files":[],"has_more":false}}"#
+            ])
+            let authorization = FeishuUserAuthorization(applicationSupportRoot: directory, send: server.send, pause: { _ in })
+            let client = FeishuClient(userAuthorization: authorization, send: server.send)
+            let config = configuration()
+            let pending = try await authorization.begin(for: config)
+            try await authorization.complete(pending, for: config)
+            _ = try await client.listPersonalFolders(config)
+            let requests = await server.requests
+            let refresh = try JSONDecoder().decode([String: String].self, from: requests[2].httpBody ?? Data())
+            TestCase.expectEqual(refresh["refresh_token"], "initial-refresh")
+            TestCase.expectEqual(refresh["scope"], "docx:document:create docx:document:write_only docs:document.media:upload space:document:retrieve offline_access")
+            TestCase.expectEqual(requests[3].value(forHTTPHeaderField: "Authorization"), "Bearer limited-token")
+            let receipt = directory.appendingPathComponent("Nexus/feishu-user.json")
+            let stored = try JSONSerialization.jsonObject(with: Data(contentsOf: receipt)) as? [String: Any]
+            TestCase.expectEqual(stored?["accessToken"] as? String, "limited-token")
+            TestCase.expectEqual(stored?["refreshToken"] as? String, "limited-refresh")
+        }
+
+        await TestCase.run("无法缩小范围时飞书额外权限不会写入本机授权文件") {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let server = FeishuFixture([
+                #"{"device_code":"test-device","verification_uri_complete":"https://accounts.feishu.cn/oauth/v1/device/verify","expires_in":240,"interval":5}"#,
+                #"{"code":0,"access_token":"overbroad-test-token","refresh_token":"test-refresh","expires_in":7200,"scope":"offline_access auth:user.id:read docx:document:create docx:document:write_only docs:document.media:upload space:document:retrieve base:record:update"}"#,
+                #"{"code":0,"access_token":"still-overbroad","expires_in":7200,"scope":"offline_access docx:document:create docx:document:write_only docs:document.media:upload space:document:retrieve base:record:update"}"#
             ])
             let authorization = FeishuUserAuthorization(applicationSupportRoot: directory, send: server.send, pause: { _ in })
             let config = configuration()

@@ -55,6 +55,7 @@ struct FeishuConfigurationView: View {
                         .disabled(operation != nil)
                 }
                 accountActions
+                feedback
                 Divider()
                 permissionSetup
             }
@@ -62,6 +63,17 @@ struct FeishuConfigurationView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 4)
         }
+        .task(id: draft.appID) {
+            let configuration = draft
+            listing = nil
+            let hasSession = await userAuthorization.hasSession(for: configuration.appID)
+            guard !Task.isCancelled else { return }
+            accountAuthorized = hasSession
+            if configuration.hasCredentials, accountAuthorized {
+                refreshFolders()
+            }
+        }
+        .onDisappear { operation?.cancel() }
 
         if let listing {
             Text("个人云空间 · \(listing.folders.count) 个文件夹")
@@ -84,18 +96,6 @@ struct FeishuConfigurationView: View {
                 Text("从本机清除应用凭证、账号授权和保存位置。")
             }
 
-        feedback
-            .task(id: draft.appID) {
-                let configuration = draft
-                listing = nil
-                let hasSession = await userAuthorization.hasSession(for: configuration.appID)
-                guard !Task.isCancelled else { return }
-                accountAuthorized = hasSession
-                if configuration.hasCredentials, accountAuthorized {
-                    refreshFolders()
-                }
-            }
-            .onDisappear { operation?.cancel() }
     }
 
     private var accountActions: some View {
@@ -234,35 +234,55 @@ struct FeishuConfigurationView: View {
     private func authorizeAccount() {
         let configuration = draft
         perform {
+            message = "正在发起飞书账号授权…"
             let authorization = try await userAuthorization.begin(for: configuration)
             try Task.checkCancellation()
             deviceAuthorization = authorization
+            message = "请在飞书网页确认授权。"
             openURL(authorization.verificationURL)
             try await userAuthorization.complete(authorization, for: configuration)
             deviceAuthorization = nil
             accountAuthorized = true
             listing = nil
-            listing = try await client.listPersonalFolders(configuration)
+            if saved == nil || saved?.appID == configuration.appID {
+                if saved != configuration {
+                    try saveConfiguration(configuration)
+                }
+                appSecret = ""
+            }
+            try await loadFolders(configuration)
         }
     }
 
     private func refreshFolders() {
         let configuration = draft
         perform {
-            listing = try await client.listPersonalFolders(configuration)
+            try await loadFolders(configuration)
         }
+    }
+
+    private func loadFolders(_ configuration: FeishuConfiguration) async throws {
+        message = "飞书账号已连接，正在读取文件夹…"
+        let fetched = try await client.listPersonalFolders(configuration)
+        try Task.checkCancellation()
+        listing = fetched
+        message = fetched.folders.isEmpty ? "飞书个人云空间没有可选文件夹。" : "已读取飞书文件夹，可选择保存位置。"
+    }
+
+    private func saveConfiguration(_ configuration: FeishuConfiguration) throws {
+        try store.save(configuration)
+        saved = configuration
+        onConfigurationChanged()
     }
 
     private func select(_ folder: FeishuPersonalFolder, destination: FeishuDocumentDestination, title: String) {
         do {
             let configuration = draft.selectingPersonalFolder(folder, for: destination)
-            try store.save(configuration)
-            saved = configuration
+            try saveConfiguration(configuration)
             appSecret = ""
             message = "已保存\(title)「\(folder.path)」。"
             hasError = false
             feedbackLink = nil
-            onConfigurationChanged()
         } catch {
             message = "保存飞书文件夹失败，请重试。"
             hasError = true
