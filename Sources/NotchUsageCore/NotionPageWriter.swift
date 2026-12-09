@@ -232,7 +232,7 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
             let property = properties[field] as? [String: Any]
             let date = property?["date"] as? [String: Any]
             let saved = WebPublicationDate.normalized(date?["start"] as? String, sourceURL: article.metadata.sourceURL)
-            guard saved == expected else { throw NotionPageWriterError.verificationFailed }
+            guard saved == Self.notionPublicationDate(expected) else { throw NotionPageWriterError.verificationFailed }
         }
         if let coverURL = article.metadata.coverURL,
            coverURLValue(object["cover"]) != coverURL.absoluteString {
@@ -297,9 +297,17 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
             properties[originalLinkProperty] = ["url": article.metadata.sourceURL.absoluteString]
         }
         if let field = schema.publicationDateProperty, let publishedAt = article.metadata.publishedAt {
-            properties[field] = ["date": ["start": publishedAt]]
+            properties[field] = ["date": ["start": Self.notionPublicationDate(publishedAt)]]
         }
         return properties
+    }
+
+    private static func notionPublicationDate(_ value: String) -> String {
+        // Notion stores date-times at minute precision. Date-only values stay date-only.
+        let formatter = ISO8601DateFormatter()
+        guard let date = formatter.date(from: value) else { return value }
+        let startOfMinute = floor(date.timeIntervalSince1970 / 60) * 60
+        return formatter.string(from: Date(timeIntervalSince1970: startOfMinute))
     }
 
     static func blockPayload(for block: NotionPageBlock) -> [String: Any] {

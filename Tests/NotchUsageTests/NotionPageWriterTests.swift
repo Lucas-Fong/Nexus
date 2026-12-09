@@ -4,8 +4,8 @@ import NotchUsageCore
 @MainActor
 enum NotionPageWriterTests {
     static func run() async {
-        await TestCase.run("Notion 写入：按目标库日期字段保存并回读发布时间") {
-            let start = "2026-11-30T10:00:00Z"
+        await TestCase.run("Notion 写入：按日期字段的分钟精度保存并回读发布时间") {
+            let start = "2026-11-30T10:00:42Z"
             let savedArticle = article(publishedAt: start)
             var schema = schemaJSON()
             var fields = schema["properties"] as! [String: Any]
@@ -27,7 +27,7 @@ enum NotionPageWriterTests {
             let create = try requestBody(requests[1])
             let properties = create["properties"] as? [String: Any]
             let dateProperty = properties?["发布日期"] as? [String: [String: String]]
-            TestCase.expectEqual(dateProperty?["date"]?["start"], start)
+            TestCase.expectEqual(dateProperty?["date"]?["start"], "2026-11-30T10:00:00Z")
             TestCase.expectNil(properties?["State"])
         }
 
