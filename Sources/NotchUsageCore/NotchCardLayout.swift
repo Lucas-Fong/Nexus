@@ -17,6 +17,7 @@ public struct NotchCardLayout: Equatable, Sendable {
     public static let headerActionWidth: CGFloat = 20
     public static let headerStatusSize: CGFloat = 8
     public static let headerActionSpacing: CGFloat = 8
+    public static let calendarSyncTimeHeight: CGFloat = 16
     public static let calendarRowHeight: CGFloat = 36
     public static let maximumVisibleCalendarRows = 3
     public static let transcriptHeight: CGFloat = 280
@@ -69,6 +70,7 @@ public struct NotchCardLayout: Equatable, Sendable {
         showsTickTickContent: Bool = true,
         hasCollectionStatus: Bool = false,
         calendarEventCount: Int = 0,
+        hasCalendarSyncTime: Bool = false,
         showsCodexAttachmentRow: Bool = false
     ) -> NotchCardLayout {
         let preferences = preferences.normalized
@@ -88,7 +90,9 @@ public struct NotchCardLayout: Equatable, Sendable {
         let contentSections = sections.filter { $0 != .tickTick || taskHeight > 0 }
         let dividersHeight = CGFloat(max(0, contentSections.count - 1)) * Self.sectionDividerHeight
         let headerGap = contentSections.isEmpty ? 0 : Self.cardSectionSpacing
-        let baseHeight = Self.verticalPadding + Self.headerHeight + headerGap + dividersHeight
+        let showsCalendarSyncTime = sections.first == .calendar && preferences.calendarProvider == .weComCLI && hasCalendarSyncTime
+        let calendarSyncHeight = showsCalendarSyncTime ? Self.calendarSyncTimeHeight + Self.cardSectionSpacing : 0
+        let baseHeight = Self.verticalPadding + Self.headerHeight + calendarSyncHeight + headerGap + dividersHeight
         let cardHeight = contentSections.reduce(baseHeight) { height, section in
             switch section {
             case .aiChat:

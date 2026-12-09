@@ -278,6 +278,7 @@ struct UsageCardView: View {
             showsTickTickContent: showsTickTickContent,
             hasCollectionStatus: collectionStatusModel.state.showsBottomStatus,
             calendarEventCount: calendarAgenda.count,
+            hasCalendarSyncTime: weComCLICalendarModel.lastSyncedAt != nil,
             showsCodexAttachmentRow: selectedConversation == .codex && codexDispatchModel.showsAttachmentRow
         )
     }
@@ -361,7 +362,19 @@ struct UsageCardView: View {
         let sections = cardLayout.contentSections
         return VStack(alignment: .leading, spacing: NotchCardLayout.cardSectionSpacing) {
             if let first = preferences.workspaceCardSections.first {
-                workspaceHeader(first)
+                VStack(alignment: .leading, spacing: NotchCardLayout.cardSectionSpacing) {
+                    workspaceHeader(first)
+                    if first == .calendar, preferences.calendarProvider == .weComCLI,
+                       let updated = weComCLICalendarModel.lastSyncedAt {
+                        Text("同步 \(updated.formatted(date: .omitted, time: .shortened))")
+                            .font(.system(size: calendarFontSize.points(10)))
+                            .foregroundStyle(weComCLICalendarModel.message == nil ? Color.secondary : Color.orange)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .frame(height: NotchCardLayout.calendarSyncTimeHeight)
+                            .help(cliCalendarStatus.detail)
+                    }
+                }
             }
             ForEach(sections, id: \.self) { section in
                 if section != sections.first {
@@ -421,15 +434,6 @@ struct UsageCardView: View {
             }
             .frame(width: NotchCardLayout.titleWidth(for: section), alignment: .leading)
             Spacer(minLength: 0)
-            if section == .calendar, preferences.calendarProvider == .weComCLI,
-               let updated = weComCLICalendarModel.lastSyncedAt {
-                Text("同步 \(updated.formatted(date: .omitted, time: .shortened))")
-                    .font(.system(size: fontSize.points(10)))
-                    .foregroundStyle(weComCLICalendarModel.message == nil ? Color.secondary : Color.orange)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .help(cliCalendarStatus.detail)
-            }
             HStack(spacing: NotchCardLayout.headerActionSpacing) {
                 if section == .calendar || preferences.tickTickTasksEnabled {
                     let refreshLabel = section == .calendar ? "刷新日历" : "刷新滴答清单任务"

@@ -242,7 +242,8 @@ public enum NotchLayout {
         }
 
         let titleWidth = NotchCardLayout.titleWidth(for: leadingSection)
-        let actionsWidth = NotchCardLayout.headerActionsWidth(showsTaskRefresh: showsTaskRefresh)
+        let showsRefresh = leadingSection == .calendar || showsTaskRefresh
+        let actionsWidth = NotchCardLayout.headerActionsWidth(showsTaskRefresh: showsRefresh)
         let headerHeightWithSpacing = NotchCardLayout.headerHeight + NotchCardLayout.cardSectionSpacing
 
         let contentHalfWidth = NotchCardLayout.cardWidth / 2 - NotchCardLayout.contentPadding

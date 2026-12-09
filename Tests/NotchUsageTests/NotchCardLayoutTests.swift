@@ -44,6 +44,9 @@ enum NotchCardLayoutTests {
         TestCase.run("滴答清单居首时用标题行填满刘海两侧并保护任务控件") {
             tickTickHeaderUsesSafeSpaceBesideNotch()
         }
+        TestCase.run("日历同步时间在标题下方占用独立高度") {
+            calendarSyncTimeReservesHeaderHeight()
+        }
         TestCase.run("compact Codex summary reserves its bottom actions") {
             compactCodexSummaryReservesBottomActions()
         }
@@ -256,6 +259,25 @@ enum NotchCardLayoutTests {
         let limitedRight = CGRect(x: 854, y: 924, width: 616, height: 32)
         TestCase.expectEqual(inset(32, left: left, right: limitedRight), 0)
         TestCase.expectEqual(inset(32, left: left, right: limitedRight, showsTaskRefresh: true), 32)
+        TestCase.expectEqual(inset(32, left: left, right: limitedRight, leadingSection: .calendar), 32)
+    }
+
+    private static func calendarSyncTimeReservesHeaderHeight() {
+        var preferences = PopupWorkspacePreferences(
+            codexUsageEnabled: false, chatModelComposerEnabled: false, workBuddyStatusEnabled: false,
+            tickTickTasksEnabled: false, calendarEnabled: true, calendarProvider: .weComCLI
+        )
+
+        func height(hasSyncTime: Bool) -> CGFloat {
+            NotchCardLayout.resolve(
+                preferences: preferences, taskCount: 0, hasTickTickMessage: false,
+                calendarEventCount: 6, hasCalendarSyncTime: hasSyncTime
+            ).cardHeight
+        }
+
+        TestCase.expectEqual(height(hasSyncTime: true) - height(hasSyncTime: false), 24)
+        preferences.calendarProvider = .local
+        TestCase.expectEqual(height(hasSyncTime: true), height(hasSyncTime: false))
     }
 
     private static func tickTickHeaderUsesSafeSpaceBesideNotch() {
