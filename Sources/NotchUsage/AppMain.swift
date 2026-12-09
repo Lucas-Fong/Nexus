@@ -990,7 +990,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !didDrainQueue else {
             activeCollectionDomain = ""
             activeCollectionArticleTitle = ""
-            let terminalResult: CollectionSubmissionResult = collectionQueueFailureCount == 0 ? result : .failed
+            let terminalResult: CollectionSubmissionResult
+            if case .failedWithMessage = result {
+                terminalResult = result
+            } else {
+                terminalResult = collectionQueueFailureCount == 0 ? result : .failed
+            }
             collectionQueueFailureCount = 0
             overlay.finishCollectionSubmission(terminalResult)
             return
@@ -1008,7 +1013,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch result {
         case .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly:
             true
-        case .notConfigured, .invalidLink, .inProgress, .unconfirmed, .failed:
+        case .notConfigured, .invalidLink, .inProgress, .unconfirmed, .failed, .failedWithMessage:
             false
         }
     }
@@ -1052,13 +1057,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let article = try? await webCaptureSession.capture(url: url)
         guard !Task.isCancelled else { return .unconfirmed }
         if let article {
+            errorLog.record(.webCaptureSucceeded, task: task, title: article.metadata.title)
             onArticleCaptured(article.metadata.title)
         } else {
             errorLog.record(.webCaptureFailed, task: task)
         }
+        errorLog.record(.feishuCollectionWriteStarted, task: task)
         do {
-            return try await feishuClient.saveCollection(source: url, article: article, configuration: configuration)
+            let result = try await feishuClient.saveCollection(source: url, article: article, configuration: configuration)
+            if case .savedToFeishu = result {
+                errorLog.record(.feishuCollectionWriteSucceeded, task: task)
+            }
+            return result
+        } catch let error as FeishuError {
+            errorLog.record(.feishuCollectionWriteFailed, task: task, detail: .feishuWriteFailure(error))
+            if case let .resourceForbidden(_, resource, writes, _) = error {
+                return .failedWithMessage("飞书应用需要\(resource)的\(writes ? "编辑" : "阅读")权限")
+            }
+            if case let .missingScopes(_, _, scope) = error, let scope {
+                return .failedWithMessage("飞书应用缺少权限 \(scope)")
+            }
+            return .failed
         } catch {
+            errorLog.record(.feishuCollectionWriteFailed, task: task)
             return .failed
         }
     }
@@ -1078,11 +1099,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             try await writer.validateSchema()
         } catch {
-            errorLog.record(
-                .notionSchemaCheckFailed,
-                task: task,
-                detail: .notionSchemaCheckFailure(error as? NotionPageWriterError ?? .transportFailed)
-            )
+            let failure = error as? NotionPageWriterError ?? .transportFailed
+            errorLog.record(.notionSchemaCheckFailed, task: task, detail: .notionSchemaCheckFailure(failure))
+            if failure == .requestTimedOut {
+                return .failedWithMessage("Notion 读取收藏库字段超时")
+            }
             return .failed
         }
         let article: WebArticle

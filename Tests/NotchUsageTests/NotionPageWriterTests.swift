@@ -45,6 +45,20 @@ enum NotionPageWriterTests {
             TestCase.expectEqual(requests.first?.url, requests.last?.url)
         }
 
+        await TestCase.run("Notion 收藏：字段读取超时后可重试成功") {
+            let transport = RecordingNotionTransport(responses: [
+                .urlError(.timedOut),
+                .json(schemaJSON())
+            ])
+            let writer = NotionPageWriter(configuration: configuration(), transport: transport)
+
+            try await writer.validateSchema()
+
+            let requests = await transport.requests
+            TestCase.expectEqual(requests.map(\.httpMethod), ["GET", "GET"])
+            TestCase.expectEqual(requests.first?.url, requests.last?.url)
+        }
+
         await TestCase.run("Notion 收藏：字段检查仅重试一次 TLS 握手错误") {
             let transport = RecordingNotionTransport(responses: [
                 .urlError(.secureConnectionFailed),

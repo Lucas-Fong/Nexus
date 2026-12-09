@@ -1162,7 +1162,7 @@ struct UsageCardView: View {
         switch state {
         case .submitted, .savedToNotion, .savedToFeishu, .taskAdded:
             "checkmark.circle.fill"
-        case .savedLinkOnly, .failed, .unconfirmed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured:
+        case .savedLinkOnly, .failed, .failedWithMessage, .unconfirmed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured:
             "exclamationmark.triangle.fill"
         case .taskInputUnavailable, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
             "exclamationmark.triangle.fill"
@@ -1177,7 +1177,7 @@ struct UsageCardView: View {
         switch state {
         case .submitted, .savedToNotion, .savedToFeishu, .taskAdded:
             .green
-        case .savedLinkOnly, .failed, .unconfirmed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured:
+        case .savedLinkOnly, .failed, .failedWithMessage, .unconfirmed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured:
             .orange
         case .taskInputUnavailable, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
             .orange

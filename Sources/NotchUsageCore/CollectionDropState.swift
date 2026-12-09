@@ -12,6 +12,7 @@ public enum CollectionDropState: Equatable, Sendable {
     case savedLinkOnly
     case unconfirmed
     case failed
+    case failedWithMessage(String)
     case clipboardEmpty
     case clipboardInvalidLink
     case clipboardNotConfigured
@@ -31,7 +32,7 @@ public extension CollectionDropState {
         switch self {
         case .ready, .readyTask, .notConfigured, .invalidLink, .taskInputUnavailable:
             true
-        case .idle, .submitting, .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .unconfirmed, .failed,
+        case .idle, .submitting, .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage,
              .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .recognizingTask,
              .taskAdded, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
             false
@@ -41,7 +42,7 @@ public extension CollectionDropState {
     /// 投放后的进度与结果显示在工作台底部，不再继续占用拖拽遮罩。
     var showsBottomStatus: Bool {
         switch self {
-        case .submitting, .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .unconfirmed, .failed,
+        case .submitting, .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage,
              .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .taskInputUnavailable,
              .recognizingTask, .taskAdded, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
             true
@@ -128,6 +129,9 @@ public struct CollectionDropPresentation: Equatable, Sendable {
         case .failed:
             title = "保存失败，请稍后重试"
             detail = ""
+        case let .failedWithMessage(message):
+            title = "保存失败"
+            detail = message
         }
     }
 }
@@ -160,7 +164,7 @@ public final class CollectionDropMachine {
         switch state {
         case .ready, .readyTask, .notConfigured, .invalidLink, .taskInputUnavailable:
             state = .idle
-        case .idle, .submitting, .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .unconfirmed, .failed,
+        case .idle, .submitting, .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage,
              .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .recognizingTask,
              .taskAdded, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
             break
@@ -198,6 +202,7 @@ public final class CollectionDropMachine {
             state = .unconfirmed
         case .unconfirmed: state = .unconfirmed
         case .failed: state = .failed
+        case let .failedWithMessage(message): state = .failedWithMessage(message)
         }
     }
 
@@ -241,7 +246,7 @@ private extension CollectionDropState {
              .imageTextNotFound, .unreadableImage, .taskFailed:
             true
         case .idle, .ready, .notConfigured, .invalidLink, .submitting, .submitted, .savedToNotion, .savedToFeishu,
-             .savedLinkOnly, .unconfirmed, .failed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured:
+             .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured:
             false
         }
     }

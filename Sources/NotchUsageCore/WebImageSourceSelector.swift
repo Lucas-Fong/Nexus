@@ -25,6 +25,10 @@ public enum WebImageSourceSelector {
     /// background image on a section instead of an `<img>` tag.
     public static let javaScriptBackgroundImageURLRegularExpression = #"/url\(\s*['\"]?([^'\")\s]+)['\"]?\s*\)/gi"#
 
+    // Use whitespace or a srcset descriptor to distinguish a separator from an image URL comma.
+    private static let sourceSetSeparator = #"\s+[0-9.]+[wx]\s*,\s*|,\s+"#
+    public static let javaScriptSourceSetSeparator = "/\(sourceSetSeparator)/"
+
     public static func firstPublicHTTPS(_ candidates: [String]) -> String? {
         for candidate in candidates {
             for source in imageSourceCandidates(in: candidate) {
@@ -87,7 +91,8 @@ public enum WebImageSourceSelector {
             return [trimmed]
         }
         return trimmed
-            .split(separator: ",")
+            .replacingOccurrences(of: sourceSetSeparator, with: "\n", options: .regularExpression)
+            .split(separator: "\n")
             .compactMap { entry in
                 entry
                     .trimmingCharacters(in: .whitespacesAndNewlines)

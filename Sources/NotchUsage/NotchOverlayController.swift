@@ -689,7 +689,7 @@ final class NotchOverlayController: NSObject {
 
     private func scheduleCollectionStatusDismissIfTerminal() {
         switch collectionDropMachine.state {
-        case .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .notConfigured, .invalidLink, .unconfirmed, .failed:
+        case .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .notConfigured, .invalidLink, .unconfirmed, .failed, .failedWithMessage:
             break
         case .idle, .ready, .submitting, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured,
              .readyTask, .taskInputUnavailable, .recognizingTask, .taskAdded, .noActionableTask,
@@ -714,7 +714,7 @@ final class NotchOverlayController: NSObject {
         case .taskInputUnavailable, .taskAdded, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
             break
         case .idle, .ready, .notConfigured, .invalidLink, .submitting, .submitted, .savedToNotion, .savedToFeishu,
-             .savedLinkOnly, .unconfirmed, .failed, .clipboardEmpty, .clipboardInvalidLink,
+             .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage, .clipboardEmpty, .clipboardInvalidLink,
              .clipboardNotConfigured, .readyTask, .recognizingTask:
             return
         }
@@ -751,7 +751,7 @@ private extension CollectionDropState {
         case .ready, .readyTask:
             true
         case .idle, .notConfigured, .invalidLink, .submitting, .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly,
-             .unconfirmed, .failed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured,
+             .unconfirmed, .failed, .failedWithMessage, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured,
              .taskInputUnavailable, .recognizingTask, .taskAdded, .noActionableTask, .imageTextNotFound,
              .unreadableImage, .taskFailed:
             false
@@ -1027,7 +1027,7 @@ private final class CollectionDropOverlayView: NSView {
         case .readyTask, .taskInputUnavailable:
             symbolName = "sparkles"
         case .idle, .ready, .notConfigured, .invalidLink, .submitting, .submitted, .savedToNotion, .savedToFeishu,
-             .savedLinkOnly, .unconfirmed, .failed, .clipboardEmpty, .clipboardInvalidLink,
+             .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage, .clipboardEmpty, .clipboardInvalidLink,
              .clipboardNotConfigured, .recognizingTask, .taskAdded, .noActionableTask,
              .imageTextNotFound, .unreadableImage, .taskFailed:
             symbolName = "link"

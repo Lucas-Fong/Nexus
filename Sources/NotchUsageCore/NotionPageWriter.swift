@@ -37,6 +37,7 @@ public enum NotionPageWriterError: Error, Equatable, Sendable {
     case rateLimited
     case requestFailed
     case transportFailed
+    case requestTimedOut
     case secureConnectionFailed
     case invalidSchema
     case malformedResponse
@@ -151,7 +152,8 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
         let response: NotionHTTPResponse
         do {
             response = try await send(method: "GET", path: path)
-        } catch NotionPageWriterError.secureConnectionFailed {
+        } catch let error as NotionPageWriterError
+            where error == .secureConnectionFailed || error == .requestTimedOut {
             try await Task.sleep(for: .milliseconds(350))
             response = try await send(method: "GET", path: path)
         }
@@ -269,6 +271,8 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
             throw error
         } catch let error as URLError where error.code == .secureConnectionFailed {
             throw NotionPageWriterError.secureConnectionFailed
+        } catch let error as URLError where error.code == .timedOut {
+            throw NotionPageWriterError.requestTimedOut
         } catch {
             throw NotionPageWriterError.transportFailed
         }

@@ -11,6 +11,7 @@ public enum CollectionSubmissionResult: Equatable, Sendable {
     case inProgress
     case unconfirmed
     case failed
+    case failedWithMessage(String)
 }
 
 public struct CollectionHTTPResponse: Sendable {

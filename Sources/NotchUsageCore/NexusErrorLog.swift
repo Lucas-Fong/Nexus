@@ -41,7 +41,7 @@ public enum NexusTaskLogOutcome: String, Equatable, Sendable {
             self = .inProgress
         case .unconfirmed:
             self = .unconfirmed
-        case .failed:
+        case .failed, .failedWithMessage:
             self = .failed
         }
     }
@@ -75,6 +75,7 @@ public enum NexusCollectionLogDetail: Equatable, Sendable {
     case notionSchemaCheckFailure(NotionPageWriterError)
     case notionWriteInput(blockCount: Int, batchCount: Int)
     case notionWriteFailure(NotionPageWriterError)
+    case feishuWriteFailure(FeishuError)
 
     fileprivate var inputText: String? {
         switch self {
@@ -82,7 +83,7 @@ public enum NexusCollectionLogDetail: Equatable, Sendable {
             "PicGo 原图：\(imageCount) 张"
         case let .notionWriteInput(blockCount, batchCount):
             "Notion 正文：\(blockCount) 个块（\(batchCount) 批）"
-        case .webCaptureOutput, .picGoImageOutput, .notionSchemaCheckFailure, .notionWriteFailure:
+        case .webCaptureOutput, .picGoImageOutput, .notionSchemaCheckFailure, .notionWriteFailure, .feishuWriteFailure:
             nil
         }
     }
@@ -93,7 +94,7 @@ public enum NexusCollectionLogDetail: Equatable, Sendable {
             "网页正文：\(nodeCount) 个节点、\(imageCount) 张图片、\(videoCount) 个视频；Notion 块：\(notionBlockCount) 个（\(notionBatchCount) 批）"
         case let .picGoImageOutput(imageCount):
             "PicGo 已转存 \(imageCount) 张原图"
-        case .picGoImageInput, .notionSchemaCheckFailure, .notionWriteInput, .notionWriteFailure:
+        case .picGoImageInput, .notionSchemaCheckFailure, .notionWriteInput, .notionWriteFailure, .feishuWriteFailure:
             nil
         }
     }
@@ -103,6 +104,8 @@ public enum NexusCollectionLogDetail: Equatable, Sendable {
         switch self {
         case let .notionSchemaCheckFailure(failure), let .notionWriteFailure(failure):
             error = failure
+        case let .feishuWriteFailure(failure):
+            return failure.errorDescription?.replacingOccurrences(of: "\n", with: " ")
         default:
             return nil
         }
@@ -119,6 +122,8 @@ public enum NexusCollectionLogDetail: Equatable, Sendable {
             "Notion 请求未成功"
         case .transportFailed:
             "Notion 网络请求失败"
+        case .requestTimedOut:
+            "Notion 请求超时（-1001）"
         case .secureConnectionFailed:
             "Notion TLS 握手失败（-1200）"
         case .invalidSchema:
@@ -155,6 +160,9 @@ public enum NexusErrorLogEvent: Equatable, Sendable {
     case notionFallbackWriteStarted
     case notionFallbackWriteSucceeded
     case notionFallbackWriteFailed
+    case feishuCollectionWriteStarted
+    case feishuCollectionWriteSucceeded
+    case feishuCollectionWriteFailed
     case cuboxSubmissionStarted
     case cuboxSubmissionFailed
     case collectionTaskFinished(NexusTaskLogOutcome)
@@ -175,6 +183,8 @@ public enum NexusErrorLogEvent: Equatable, Sendable {
              .notionCollectionWriteStarted, .notionCollectionWriteSucceeded, .notionCollectionWriteFailed,
              .notionFallbackWriteStarted, .notionFallbackWriteSucceeded, .notionFallbackWriteFailed:
             "Notion"
+        case .feishuCollectionWriteStarted, .feishuCollectionWriteSucceeded, .feishuCollectionWriteFailed:
+            "飞书"
         case .cuboxSubmissionStarted, .cuboxSubmissionFailed:
             "Cubox"
         case .codexDispatchFailed:
@@ -189,7 +199,7 @@ public enum NexusErrorLogEvent: Equatable, Sendable {
         case .webCaptureFailed, .webCaptureStaticDocumentUnavailable, .webCaptureStaticDocumentRejected,
              .picGoCollectionConfigurationFailed, .picGoRuntimeConfigurationFailed, .picGoImageUploadFailed,
              .notionSchemaCheckFailed,
-             .notionCollectionWriteFailed,
+             .notionCollectionWriteFailed, .feishuCollectionWriteFailed,
              .notionFallbackWriteFailed, .cuboxSubmissionFailed, .codexDispatchFailed,
              .errorLogExportFailed:
             .error
@@ -198,7 +208,8 @@ public enum NexusErrorLogEvent: Equatable, Sendable {
         case .collectionTaskStarted, .webCaptureStarted, .webCaptureSucceeded,
              .picGoRuntimeConfigurationStarted, .picGoImageUploadStarted, .picGoImageUploadSucceeded,
              .notionSchemaCheckStarted, .notionCollectionWriteStarted, .notionCollectionWriteSucceeded,
-             .notionFallbackWriteStarted, .notionFallbackWriteSucceeded, .cuboxSubmissionStarted:
+             .notionFallbackWriteStarted, .notionFallbackWriteSucceeded, .cuboxSubmissionStarted,
+             .feishuCollectionWriteStarted, .feishuCollectionWriteSucceeded:
             .information
         }
     }
@@ -245,6 +256,12 @@ public enum NexusErrorLogEvent: Equatable, Sendable {
             "已回退保存原始链接"
         case .notionFallbackWriteFailed:
             "Notion 回退链接写入失败"
+        case .feishuCollectionWriteStarted:
+            "开始写入飞书收藏记录"
+        case .feishuCollectionWriteSucceeded:
+            "飞书收藏记录已写入"
+        case .feishuCollectionWriteFailed:
+            "飞书收藏记录写入失败"
         case .cuboxSubmissionStarted:
             "开始提交收藏请求"
         case .cuboxSubmissionFailed:

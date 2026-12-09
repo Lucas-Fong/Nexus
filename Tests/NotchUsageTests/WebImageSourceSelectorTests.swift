@@ -45,6 +45,15 @@ enum WebImageSourceSelectorTests {
             )
         }
 
+        TestCase.run("网页图片地址：保留 CDN 变换参数中的逗号") {
+            let original = "https://img.36krcdn.com/article.jpg?x-oss-process=image/resize,w_800/format,jpg"
+            TestCase.expectEqual(WebImageSourceSelector.firstPublicHTTPS([original]), original)
+            TestCase.expectEqual(
+                WebImageSourceSelector.firstPublicHTTPS(["\(original) 800w, https://img.36krcdn.com/large.jpg 1600w"]),
+                original
+            )
+        }
+
         TestCase.run("网页图片地址：延迟加载字段覆盖公众号的 srcset 与原图地址") {
             TestCase.expectEqual(
                 WebImageSourceSelector.lazyLoadAttributeNames.contains("data-srcset"),

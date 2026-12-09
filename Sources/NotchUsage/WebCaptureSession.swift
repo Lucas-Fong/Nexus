@@ -852,7 +852,7 @@ final class WebCaptureSession: NSObject, WKNavigationDelegate, NSWindowDelegate 
     const publicHTTPSURL = candidates => {
       for (const candidate of candidates) {
         if (!candidate) continue;
-        const sourceCandidates = String(candidate).trim().split(',').map(entry =>
+        const sourceCandidates = String(candidate).trim().split(\(WebImageSourceSelector.javaScriptSourceSetSeparator)).map(entry =>
           entry.trim().split(/\\s+/)[0]
         );
         for (const source of sourceCandidates) {
