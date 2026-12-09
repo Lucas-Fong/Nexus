@@ -12,7 +12,6 @@ struct FeishuConfigurationView: View {
     @State private var appSecret = ""
     @State private var accountAuthorized = false
     @State private var listing: FeishuPersonalFolderListing?
-    @State private var folderSearch = ""
     @State private var operation: Task<Void, Never>?
     @State private var deviceAuthorization: FeishuDeviceAuthorization?
     @State private var message = ""
@@ -67,14 +66,8 @@ struct FeishuConfigurationView: View {
         }
 
         if let listing {
-            HStack(spacing: 12) {
-                Text("个人云空间 · \(listing.folders.count) 个文件夹")
-                    .font(.subheadline.weight(.semibold))
-                if listing.folders.count > 12 {
-                    TextField("按名称搜索文件夹", text: $folderSearch)
-                        .textFieldStyle(.roundedBorder)
-                }
-            }
+            Text("个人云空间 · \(listing.folders.count) 个文件夹")
+                .font(.subheadline.weight(.semibold))
             if listing.inaccessibleBranches > 0 {
                 Text("\(listing.inaccessibleBranches) 个文件夹无法读取子目录。")
                     .font(.caption)
@@ -97,7 +90,6 @@ struct FeishuConfigurationView: View {
             .task(id: draft.appID) {
                 let configuration = draft
                 listing = nil
-                folderSearch = ""
                 let hasSession = await userAuthorization.hasSession(for: configuration.appID)
                 guard !Task.isCancelled else { return }
                 accountAuthorized = hasSession
@@ -182,21 +174,13 @@ struct FeishuConfigurationView: View {
         let current = listing?.folders.first(where: { $0.id == currentID })
         let name = current?.path ?? configuration.personalFolderName(for: destination)
             ?? (currentID == nil ? "选择文件夹" : "\(title)（已保存）")
-        let filter = folderSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        let choices = listing?.folders.filter { filter.isEmpty || $0.path.localizedStandardContains(filter) } ?? []
+        let choices = listing?.folders ?? []
         return GroupBox(title) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Menu(name) {
-                        ForEach(choices) { folder in
-                            Button { select(folder, destination: destination, title: title) } label: {
-                                if folder.id == currentID { Label(folder.path, systemImage: "checkmark") }
-                                else { Text(folder.path) }
-                            }
-                        }
+                    FeishuFolderPicker(title: title, name: name, selectedID: currentID, choices: choices) { folder in
+                        select(folder, destination: destination, title: title)
                     }
-                    .accessibilityLabel("\(title)选择")
-                    .accessibilityValue(name)
                     .disabled(!accountAuthorized || !configuration.hasCredentials || choices.isEmpty || operation != nil)
 
                     if let savedURL, currentID != nil, let url = URL(string: savedURL) {
@@ -305,5 +289,84 @@ struct FeishuConfigurationView: View {
             message = "已断开飞书连接。"
             onConfigurationChanged()
         }
+    }
+}
+
+private struct FeishuFolderPicker: View {
+    let title: String
+    let name: String
+    let selectedID: String?
+    let choices: [FeishuPersonalFolder]
+    let onSelect: (FeishuPersonalFolder) -> Void
+
+    @State private var presented = false
+    @State private var search = ""
+    @FocusState private var searchFocused: Bool
+
+    private var results: [FeishuPersonalFolder] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return choices }
+        return choices.filter { $0.path.localizedStandardContains(query) }
+    }
+
+    var body: some View {
+        Button {
+            search = ""
+            presented.toggle()
+        } label: {
+            HStack(spacing: 8) {
+                Text(name).lineLimit(1).truncationMode(.head)
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityLabel("\(title)选择")
+        .accessibilityValue(name)
+        .popover(isPresented: $presented, arrowEdge: .bottom) {
+            let results = results
+            VStack(alignment: .leading, spacing: 8) {
+                TextField("搜索文件夹", text: $search)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($searchFocused)
+                    .onSubmit {
+                        if results.count == 1, let folder = results.first { choose(folder) }
+                    }
+                if results.isEmpty {
+                    Text("没有匹配的文件夹")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(results) { folder in
+                                Button { choose(folder) } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "checkmark")
+                                            .opacity(folder.id == selectedID ? 1 : 0)
+                                            .accessibilityHidden(true)
+                                        Text(folder.path).lineLimit(1).truncationMode(.head)
+                                    }
+                                    .padding(.horizontal, 6)
+                                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .help(folder.path)
+                            }
+                        }
+                    }
+                    .frame(height: min(CGFloat(results.count) * 28, 224))
+                }
+            }
+            .frame(width: 320)
+            .padding(10)
+            .onAppear { searchFocused = true }
+        }
+    }
+
+    private func choose(_ folder: FeishuPersonalFolder) {
+        presented = false
+        onSelect(folder)
     }
 }
