@@ -124,7 +124,8 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
         let expected = article.notionBlockBatches()
             .flatMap { $0 }
             .map(canonicalReadbackBlock)
-        return try await readBlocks(pageID: pageID) == expected
+        let saved = try await readBlocks(pageID: pageID)
+        return saved.map(canonicalReadbackBlock) == expected
     }
 
     /// Removes only a page whose identifier came from this writer's just-completed create call.
@@ -361,8 +362,36 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
     }
 
     private func canonicalReadbackBlock(_ block: NotionPageBlock) -> NotionPageBlock {
-        guard case let .code(language, text) = block else { return block }
-        return .code(language: Self.notionCodeLanguage(language), text: text)
+        switch block {
+        case let .code(language, text):
+            return .code(language: Self.notionCodeLanguage(language), text: text)
+        case let .richText(kind, runs):
+            let canonicalRuns = runs.map { run in
+                WebArticleTextRun(text: run.text, linkURL: run.linkURL.map(canonicalReadbackLink))
+            }
+            return plainOrRichTextBlock(kind: kind, runs: canonicalRuns)
+        case let .link(text, externalURL):
+            return .link(text: text, externalURL: canonicalReadbackLink(externalURL))
+        default:
+            return block
+        }
+    }
+
+    private func canonicalReadbackLink(_ url: URL) -> URL {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let query = components.percentEncodedQuery else { return url }
+        // Notion can escape literal equals signs within parameter values. Preserve the
+        // separators and all other encoded characters so different destinations still fail.
+        let canonicalQuery = query.split(separator: "&", omittingEmptySubsequences: false).map { item in
+            guard let separator = item.firstIndex(of: "=") else { return String(item) }
+            let value = item[item.index(after: separator)...]
+                .replacingOccurrences(of: "%3d", with: "%3D")
+                .replacingOccurrences(of: "=", with: "%3D")
+            return String(item[...separator]) + value
+        }.joined(separator: "&")
+        guard canonicalQuery != query else { return url }
+        components.percentEncodedQuery = canonicalQuery
+        return components.url ?? url
     }
 
     private func minimumLinkBlock(for article: WebArticle) -> [String: Any] {
@@ -534,7 +563,7 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
     private func plainOrRichTextBlock(
         kind: WebArticleRichTextBlockKind,
         runs: [WebArticleTextRun]
-    ) -> NotionPageBlock? {
+    ) -> NotionPageBlock {
         guard runs.count == 1 else { return .richText(kind: kind, runs: runs) }
         let run = runs[0]
         switch kind {
