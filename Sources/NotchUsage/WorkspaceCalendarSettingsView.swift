@@ -63,7 +63,7 @@ struct WorkspaceCalendarSettingsView: View {
                     Text("列表来自未来 7 天有日程的日历。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Text("工作台运行时每分钟刷新，只查询今天起的日程。")
+                Text("每 \(WeComCLICalendarRefreshPolicy.automaticIntervalMinutes) 分钟自动同步今天起的日程。也可在日历卡片手动刷新。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

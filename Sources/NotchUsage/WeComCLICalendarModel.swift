@@ -41,14 +41,15 @@ final class WeComCLICalendarModel: ObservableObject {
             }
         }
         guard sourceID != nil || discover, refreshTask == nil else { return }
-        if !force, let lastRequest, Date.now.timeIntervalSince(lastRequest) < 59 { return }
+        let now = Date.now
+        guard WeComCLICalendarRefreshPolicy.shouldRefresh(lastRequest: lastRequest, now: now, force: force) else { return }
         guard let currentProfile else {
             message = WeComCLICalendarError.missingAuthorization.errorDescription
             return
         }
         let request = UUID()
         requestID = request
-        lastRequest = .now
+        lastRequest = now
         isRefreshing = true
         refreshTask = Task { [weak self] in
             guard let self else { return }

@@ -2,6 +2,17 @@ import CryptoKit
 import Darwin
 import Foundation
 
+public enum WeComCLICalendarRefreshPolicy {
+    public static let automaticIntervalMinutes = 15
+    public static let automaticInterval = TimeInterval(automaticIntervalMinutes * 60)
+
+    public static func shouldRefresh(lastRequest: Date?, now: Date, force: Bool = false) -> Bool {
+        if force { return true }
+        guard let lastRequest else { return true }
+        return now.timeIntervalSince(lastRequest) >= automaticInterval
+    }
+}
+
 public enum WeComCLICalendarError: LocalizedError, Sendable {
     case missingCLI, missingAuthorization, failed, timedOut, invalidResponse
 

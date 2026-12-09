@@ -51,7 +51,7 @@ mkdir -p -m 700 "$HOME/Library/Application Support/Nexus/WeComCLI"
 WECOM_CLI_CONFIG_DIR="$HOME/Library/Application Support/Nexus/WeComCLI" wecom-cli auth init
 ```
 
-授权后点击「刷新日历列表」，选择要显示的日历本。官方 CLI 按日期返回日程，Nexus 按日历本 ID 筛选，只显示今天起 7 天内未结束的日程。工作台运行时每分钟刷新，打开工作台、Mac 唤醒或点击「刷新日历」时立即刷新；失败时保留上次成功结果和同步时间。Nexus 只调用日程列表命令。日程权限到期后，在企业微信的机器人权限页续期。
+授权后点击「刷新日历列表」，选择要显示的日历本。官方 CLI 按日期返回日程，Nexus 按日历本 ID 筛选，只显示今天起 7 天内未结束的日程。工作台运行时每 15 分钟自动刷新，也可点日历卡片的「刷新日历」立即同步。同步失败时保留上次成功结果和同步时间。Nexus 只调用日程列表命令。日程权限到期后，在企业微信的机器人权限页续期。
 
 “外观”支持跟随电脑（默认）、深色和浅色三种模式，只影响 Nexus。配置中心底部和状态菜单都提供“退出 Nexus”。
 

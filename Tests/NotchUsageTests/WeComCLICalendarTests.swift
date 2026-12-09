@@ -4,6 +4,15 @@ import NotchUsageCore
 @MainActor
 enum WeComCLICalendarTests {
     static func run() {
+        TestCase.run("企微 CLI 的自动刷新至少间隔 15 分钟，手动刷新可以提前") {
+            let lastRequest = Date(timeIntervalSince1970: 1_800_000_000)
+            TestCase.expectEqual(WeComCLICalendarRefreshPolicy.shouldRefresh(lastRequest: nil, now: lastRequest), true)
+            TestCase.expectEqual(WeComCLICalendarRefreshPolicy.shouldRefresh(lastRequest: lastRequest, now: lastRequest + 60), false)
+            TestCase.expectEqual(WeComCLICalendarRefreshPolicy.shouldRefresh(lastRequest: lastRequest, now: lastRequest + 899), false)
+            TestCase.expectEqual(WeComCLICalendarRefreshPolicy.shouldRefresh(lastRequest: lastRequest, now: lastRequest + 900), true)
+            TestCase.expectEqual(WeComCLICalendarRefreshPolicy.shouldRefresh(lastRequest: lastRequest, now: lastRequest + 60, force: true), true)
+        }
+
         TestCase.run("企微 CLI 只保留所选日历本的未结束日程并区分周期场次") {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!

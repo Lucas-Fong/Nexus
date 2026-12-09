@@ -152,7 +152,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     )
     private lazy var overlay = NotchOverlayController(
         onExpanded: { [weak self] in
-            self?.refreshCLICalendar(force: true)
             self?.refresh(force: false)
         },
         onDropSourceText: { [weak self] sourceText in
@@ -242,12 +241,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh(force: false) }
         }
-        cliCalendarTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+        cliCalendarTimer = Timer.scheduledTimer(withTimeInterval: WeComCLICalendarRefreshPolicy.automaticInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refreshCLICalendar() }
         }
         calendarWakeObserver = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
             .sink { [weak self] _ in
-                Task { @MainActor in self?.refreshCLICalendar(force: true) }
+                Task { @MainActor in self?.refreshCLICalendar() }
             }
     }
 
