@@ -26,6 +26,7 @@ struct WebCollectionSettingsView: View {
                         Text("请选择").tag(CollectionDestination.disabled)
                     }
                     Text("Notion").tag(CollectionDestination.notion)
+                    Text("飞书").tag(CollectionDestination.feishu)
                     Text("Cubox").tag(CollectionDestination.cubox)
                 }
                 .pickerStyle(.menu)

@@ -1,6 +1,10 @@
 import Foundation
 
 Task { @MainActor in
+    if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "feishu" {
+        await FeishuTests.run()
+        exit(TestCase.failureCount == 0 ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "muse-chat" {
         MuseChatTests.run()
         await MuseReconnectTests.run()
@@ -265,6 +269,7 @@ Task { @MainActor in
     NotionNoteLaunchPresentationTests.run()
     NotionMeetingNotesGlobalHotKeyTests.run()
     NexusErrorLogTests.run()
+    await FeishuTests.run()
     await NotchOverlayStateTests.run()
     exit(TestCase.failureCount == 0 ? 0 : 1)
 }

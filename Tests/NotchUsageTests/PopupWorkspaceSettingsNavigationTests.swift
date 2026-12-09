@@ -23,7 +23,7 @@ enum PopupWorkspaceSettingsNavigationTests {
         let expectedSections: [[PopupWorkspaceSettingsSection]] = [
             [.display, .appearance, .support],
             [.codex, .chatModel, .workBuddy, .muse],
-            [.tickTick, .calendar, .notion, .cubox],
+            [.tickTick, .calendar, .notion, .feishu, .cubox],
             [.collection]
         ]
         TestCase.expectEqual(groups.map(\.rawValue), ["公共设置", "AI 平台", "工具", "功能入口"])

@@ -242,7 +242,7 @@ struct NotionMeetingNotesConfigurationView: View {
     }
 }
 
-private struct MeetingNotesShortcutRecorder: NSViewRepresentable {
+struct MeetingNotesShortcutRecorder: NSViewRepresentable {
     let shortcut: NotionMeetingNotesShortcut
     let onShortcutCaptured: (NotionMeetingNotesShortcut) -> Void
 
@@ -267,7 +267,7 @@ private struct MeetingNotesShortcutRecorder: NSViewRepresentable {
     }
 }
 
-private final class MeetingNotesShortcutRecorderControl: NSTextField {
+final class MeetingNotesShortcutRecorderControl: NSTextField {
     var onShortcutCaptured: ((NotionMeetingNotesShortcut) -> Void)?
     var displayedShortcut: NotionMeetingNotesShortcut = .default {
         didSet { stringValue = displayedShortcut.displayName }

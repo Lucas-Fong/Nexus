@@ -23,12 +23,13 @@ final class CalendarEventWindowController: NSWindowController {
         provider: WorkspaceCalendarProvider,
         appearance: WorkspaceAppearance,
         localCalendarItemID: String? = nil,
+        notesProvider: WorkspaceNotesProvider = .notion,
         onCreateNotionMeetingRecord: (() -> Void)? = nil,
         onCreateNotionNote: (() -> Void)? = nil
     ) {
         guard let window else { return }
         window.contentView = NSHostingView(rootView: CalendarEventDetails(
-            event: event, provider: provider, localCalendarItemID: localCalendarItemID,
+            event: event, provider: provider, localCalendarItemID: localCalendarItemID, notesProvider: notesProvider,
             onCreateNotionMeetingRecord: onCreateNotionMeetingRecord, onCreateNotionNote: onCreateNotionNote
         ))
         WorkspaceAppearanceApplier.apply(appearance, to: window)
@@ -43,18 +44,21 @@ private struct CalendarEventDetails: View {
     let provider: WorkspaceCalendarProvider
     let details: WorkspaceCalendarEventDetails
     let localCalendarItemID: String?
+    let notesProvider: WorkspaceNotesProvider
     let onCreateNotionMeetingRecord: (() -> Void)?
     let onCreateNotionNote: (() -> Void)?
     @State private var openError: String?
 
     init(
         event: WorkspaceCalendarEvent, provider: WorkspaceCalendarProvider, localCalendarItemID: String?,
+        notesProvider: WorkspaceNotesProvider,
         onCreateNotionMeetingRecord: (() -> Void)?, onCreateNotionNote: (() -> Void)?
     ) {
         self.event = event
         self.provider = provider
         details = WorkspaceCalendarEventDetails(event: event)
         self.localCalendarItemID = localCalendarItemID
+        self.notesProvider = notesProvider
         self.onCreateNotionMeetingRecord = onCreateNotionMeetingRecord
         self.onCreateNotionNote = onCreateNotionNote
     }
@@ -255,14 +259,14 @@ private struct CalendarEventDetails: View {
                 Label(NotionQuickActionShortcutTarget.meetingRecord.cardActionTitle,
                       systemImage: NotionDataSourceTemplatePurpose.meetingRecord.cardSymbolName)
             }
-            .help("新建 Notion 会议纪要")
+            .help("在\(notesProvider.title)中创建会议纪要")
         }
         if let onCreateNotionNote {
             Button(action: onCreateNotionNote) {
                 Label(NotionQuickActionShortcutTarget.note.cardActionTitle,
                       systemImage: NotionDataSourceTemplatePurpose.newTask.cardSymbolName)
             }
-            .help("新建 Notion 笔记")
+            .help("在\(notesProvider.title)中创建笔记")
         }
     }
 

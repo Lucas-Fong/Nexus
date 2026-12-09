@@ -46,6 +46,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
     public var tickTickIncludesOverdue: Bool
     public var quickAddEnabled: Bool
     public var webCollectionEnabled: Bool
+    public var notesProvider: WorkspaceNotesProvider
     public var notionMeetingNotesShortcut: NotionMeetingNotesShortcut
     public var notionNoteShortcut: NotionMeetingNotesShortcut
     public var appearance: WorkspaceAppearance
@@ -81,6 +82,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         tickTickIncludesOverdue: Bool = true,
         quickAddEnabled: Bool = true,
         webCollectionEnabled: Bool = true,
+        notesProvider: WorkspaceNotesProvider = .notion,
         notionMeetingNotesShortcut: NotionMeetingNotesShortcut = .default,
         notionNoteShortcut: NotionMeetingNotesShortcut = .noteDefault,
         appearance: WorkspaceAppearance = .system,
@@ -110,6 +112,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         self.tickTickIncludesOverdue = tickTickIncludesOverdue
         self.quickAddEnabled = quickAddEnabled
         self.webCollectionEnabled = webCollectionEnabled
+        self.notesProvider = notesProvider
         self.notionMeetingNotesShortcut = notionMeetingNotesShortcut
         self.notionNoteShortcut = notionNoteShortcut
         self.appearance = appearance
@@ -143,6 +146,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         case quickAddEnabled
         case webCollectionEnabled = "collectionDragEnabled"
         case notionMeetingNotesShortcut
+        case notesProvider
         case notionNoteShortcut
         case appearance
         case fontSizes
@@ -184,6 +188,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
             ?? (storedTaskRange == nil)
         quickAddEnabled = try container.decode(Bool.self, forKey: .quickAddEnabled)
         webCollectionEnabled = try container.decodeIfPresent(Bool.self, forKey: .webCollectionEnabled) ?? true
+        notesProvider = (try? container.decode(WorkspaceNotesProvider.self, forKey: .notesProvider)) ?? .notion
         notionMeetingNotesShortcut = try container.decodeIfPresent(NotionMeetingNotesShortcut.self, forKey: .notionMeetingNotesShortcut) ?? .default
         notionNoteShortcut = try container.decodeIfPresent(NotionMeetingNotesShortcut.self, forKey: .notionNoteShortcut) ?? .noteDefault
         appearance = try container.decode(WorkspaceAppearance.self, forKey: .appearance)
@@ -237,6 +242,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         try container.encode(tickTickIncludesOverdue, forKey: .tickTickIncludesOverdue)
         try container.encode(quickAddEnabled, forKey: .quickAddEnabled)
         try container.encode(webCollectionEnabled, forKey: .webCollectionEnabled)
+        try container.encode(notesProvider, forKey: .notesProvider)
         try container.encode(notionMeetingNotesShortcut, forKey: .notionMeetingNotesShortcut)
         try container.encode(notionNoteShortcut, forKey: .notionNoteShortcut)
         try container.encode(appearance, forKey: .appearance)

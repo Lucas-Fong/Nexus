@@ -4,6 +4,7 @@ import Foundation
 public enum CollectionSubmissionResult: Equatable, Sendable {
     case submitted(domain: String)
     case savedToNotion
+    case savedToFeishu(linkOnly: Bool)
     case savedLinkOnly
     case notConfigured
     case invalidLink

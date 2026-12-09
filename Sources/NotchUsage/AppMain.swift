@@ -120,6 +120,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let collectionDestinationStore = FileCollectionDestinationStore()
     private let collectionConfigurationStore = FileCollectionConfigurationStore()
     private let notionCollectionConfigurationStore = FileNotionCollectionConfigurationStore()
+    private let feishuConfigurationStore = FileFeishuConfigurationStore()
+    private let feishuClient = FeishuClient()
+    private var isCreatingFeishuDocument = false
     private let notionMeetingNotesConfigurationStore = FileNotionMeetingNotesConfigurationStore()
     private let picGoRuntimeConfigurationStore = PicGoRuntimeConfigurationStore()
     private let picGoCoreWorker = PicGoCoreWorker()
@@ -198,6 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         super.init()
         codexDispatchModel.directory = workspacePreferences.codexDefaultDirectoryURL
         refreshNotionConnectionStatus()
+        refreshFeishuConnectionStatus()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -374,11 +378,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateNotionMeetingNotesMenuShortcut() {
         guard let menuItem = notionMeetingNotesMenuItem else { return }
+        menuItem.title = "新建 \(workspacePreferences.notesProvider.title) 会议记录"
         applyMenuShortcut(workspacePreferences.notionMeetingNotesShortcut, to: menuItem)
     }
 
     private func updateNotionNoteMenuShortcut() {
         guard let menuItem = notionNoteMenuItem else { return }
+        menuItem.title = "新建 \(workspacePreferences.notesProvider.title) 笔记"
         applyMenuShortcut(workspacePreferences.notionNoteShortcut, to: menuItem)
     }
 
@@ -411,6 +417,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func launchNotionMeetingRecord(calendarContext: NotionCalendarPageContext?) {
+        if workspacePreferences.notesProvider == .feishu {
+            launchFeishuDocument(.meetingRecord, calendarContext: calendarContext)
+            return
+        }
         guard !isCreatingNotionMeetingRecord else { return }
         // Menu-bar and global-shortcut paths do not flow through UsageCardView's action
         // callback. Hide the nonactivating panel before launching Notion in every path.
@@ -433,6 +443,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func launchNotionNote(calendarContext: NotionCalendarPageContext?) {
+        if workspacePreferences.notesProvider == .feishu {
+            launchFeishuDocument(.note, calendarContext: calendarContext)
+            return
+        }
         guard !isCreatingNotionNote else { return }
         // Keep the Nexus panel from remaining above the Notion window while the page opens.
         overlay.dismissCardAfterAction()
@@ -454,6 +468,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 notionConnectionCardModel.noteActionStatus = "已保存日程信息，Notion 模板未能套用"
                 showNotionTemplateWarning()
             }
+        }
+    }
+
+    private func refreshFeishuConnectionStatus() {
+        notionConnectionCardModel.feishuNotesReady = (try? feishuConfigurationStore.load())?.notesEnabled ?? false
+    }
+
+    private func launchFeishuDocument(
+        _ kind: NotionQuickActionShortcutTarget, calendarContext: NotionCalendarPageContext?
+    ) {
+        guard !isCreatingFeishuDocument else { return }
+        overlay.dismissCardAfterAction()
+        guard let configuration = try? feishuConfigurationStore.load(), configuration.notesEnabled else {
+            openPopupWorkspaceSettings(section: .feishu)
+            return
+        }
+        isCreatingFeishuDocument = true
+        notionConnectionCardModel.feishuActionStatus = "正在创建飞书文档…"
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { isCreatingFeishuDocument = false }
+            do {
+                let document = try await feishuClient.createDocument(kind, calendarContext: calendarContext, configuration: configuration)
+                let opened = NSWorkspace.shared.open(document.url)
+                let message = document.contentAdded ? "已创建飞书文档" : "飞书文档已创建，部分正文未写入"
+                notionConnectionCardModel.feishuActionStatus = opened ? message : message + "，自动打开失败"
+                if !opened {
+                    showFeishuDocumentAlert(message, detail: document.url.absoluteString)
+                } else if !document.contentAdded {
+                    showFeishuDocumentAlert(message, detail: "已打开文档，可在飞书中补写。")
+                }
+            } catch {
+                let message = error is URLError || error as? FeishuError == .invalidResponse
+                    ? "创建状态未确认，请先检查飞书文件夹。"
+                    : error.localizedDescription
+                notionConnectionCardModel.feishuActionStatus = message
+                showFeishuDocumentAlert("无法完成飞书文档创建", detail: message)
+            }
+        }
+    }
+
+    private func showFeishuDocumentAlert(_ title: String, detail: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: "好")
+        if let window = calendarEventWindow.window, window.isVisible {
+            alert.beginSheetModal(for: window)
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
         }
     }
 
@@ -544,6 +610,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             collectionDestinationStore: collectionDestinationStore,
             collectionConfigurationStore: collectionConfigurationStore,
             notionCollectionConfigurationStore: notionCollectionConfigurationStore,
+            feishuConfigurationStore: feishuConfigurationStore,
+            onFeishuConfigurationChanged: { [weak self] in self?.refreshFeishuConnectionStatus() },
             notionMeetingNotesConfigurationStore: notionMeetingNotesConfigurationStore,
             onDisconnect: { [weak self] in
                 self?.disconnectTickTick()
@@ -654,6 +722,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             (try? collectionConfigurationStore.load()) != nil
         case .notion:
             (try? notionCollectionConfigurationStore.load())??.isReady ?? false
+        case .feishu:
+            (try? feishuConfigurationStore.load())?.collectionEnabled ?? false
         }
     }
 
@@ -920,7 +990,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func isSuccessfulCollectionSubmission(_ result: CollectionSubmissionResult) -> Bool {
         switch result {
-        case .submitted, .savedToNotion, .savedLinkOnly:
+        case .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly:
             true
         case .notConfigured, .invalidLink, .inProgress, .unconfirmed, .failed:
             false
@@ -946,6 +1016,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return result
         case .notion:
             return await submitNotionCollection(sourceText, task: task, onArticleCaptured: onArticleCaptured)
+        case .feishu:
+            return await submitFeishuCollection(sourceText, task: task, onArticleCaptured: onArticleCaptured)
+        }
+    }
+
+    private func submitFeishuCollection(
+        _ sourceText: String,
+        task: NexusCollectionLogTask?,
+        onArticleCaptured: @escaping @MainActor (String) -> Void
+    ) async -> CollectionSubmissionResult {
+        guard let configuration = try? feishuConfigurationStore.load(), configuration.collectionEnabled else {
+            return .notConfigured
+        }
+        guard CollectionURLValidation.isPublicHTTPSLink(sourceText), let url = URL(string: sourceText) else {
+            return .invalidLink
+        }
+        errorLog.record(.webCaptureStarted, task: task)
+        let article = try? await webCaptureSession.capture(url: url)
+        guard !Task.isCancelled else { return .unconfirmed }
+        if let article {
+            onArticleCaptured(article.metadata.title)
+        } else {
+            errorLog.record(.webCaptureFailed, task: task)
+        }
+        do {
+            return try await feishuClient.saveCollection(source: url, article: article, configuration: configuration)
+        } catch {
+            return .failed
         }
     }
 
@@ -1362,7 +1460,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var collectionFontApplication: WorkspaceFontApplication? {
         switch activeCollectionDestination {
         case .cubox: .cubox
-        case .notion: .notion
+        case .notion, .feishu: .notion
         case .disabled: nil
         }
     }
@@ -1506,6 +1604,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.calendarEventWindow.show(
                         event, provider: provider, appearance: self.workspacePreferences.appearance,
                         localCalendarItemID: localCalendarItemID,
+                        notesProvider: self.workspacePreferences.notesProvider,
                         onCreateNotionMeetingRecord: { [weak self] in
                             self?.launchNotionMeetingRecord(calendarContext: .init(event: event, provider: provider))
                         },

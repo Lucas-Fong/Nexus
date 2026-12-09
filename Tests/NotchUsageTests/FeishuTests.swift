@@ -1,0 +1,170 @@
+import Foundation
+import NotchUsageCore
+
+@MainActor
+enum FeishuTests {
+    static func run() async {
+        TestCase.run("飞书链接只接受飞书的多维表格、知识库表格和文件夹") {
+            TestCase.expectEqual(FeishuTableLink("https://team.feishu.cn/base/base123?table=tbl1")?.tableID, "tbl1")
+            TestCase.expectEqual(FeishuTableLink("https://team.feishu.cn/wiki/wiki123?table=tbl1")?.isWiki, true)
+            for link in [
+                "https://team.feishu.cn/base/base123",
+                "https://team.feishu.cn.evil.test/base/base123?table=tbl1",
+                "https://team.feishu.cn/base/base%2F123?table=tbl1",
+                "https://team.feishu.cn/base/base123?table=tbl1&table=tbl2",
+                "http://team.feishu.cn/base/base123?table=tbl1"
+            ] {
+                TestCase.expectEqual(FeishuTableLink(link) == nil, true)
+            }
+            TestCase.expectEqual(FeishuFolderLink("https://team.feishu.cn/drive/folder/fld123")?.token, "fld123")
+        }
+
+        TestCase.run("飞书设置保存、读回和断开，旧工作台默认继续使用 Notion") {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let store = FileFeishuConfigurationStore(applicationSupportRoot: directory)
+            try store.save(configuration())
+            TestCase.expectEqual(try store.load(), configuration())
+            let settings = directory.appendingPathComponent("Nexus/feishu.json")
+            let info = try FileManager.default.attributesOfItem(atPath: settings.path)
+            TestCase.expectEqual(info[.posixPermissions] as? Int, 0o600)
+            try store.clear()
+            TestCase.expectEqual(try store.load(), nil)
+            let old = try JSONEncoder().encode(PopupWorkspacePreferences())
+            var json = try JSONSerialization.jsonObject(with: old) as? [String: Any] ?? [:]
+            json.removeValue(forKey: "notesProvider")
+            let legacy = try JSONSerialization.data(withJSONObject: json)
+            var preferences = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: legacy)
+            TestCase.expectEqual(preferences.notesProvider, .notion)
+            preferences.notesProvider = .feishu
+            preferences.codexUsageEnabled = false
+            let roundTrip = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: JSONEncoder().encode(preferences))
+            TestCase.expectEqual(roundTrip.notesProvider, .feishu)
+            TestCase.expectEqual(roundTrip.workspaceCardSections.contains(.notion), true)
+        }
+
+        await TestCase.run("飞书验证连接只读目标文件夹，普通笔记创建后返回可打开的链接") {
+            let server = FeishuFixture([
+                #"{"code":0,"tenant_access_token":"test-token"}"#,
+                #"{"code":0,"data":{"files":[],"has_more":false}}"#,
+                #"{"code":0,"tenant_access_token":"test-token"}"#,
+                #"{"code":0,"data":{"document":{"document_id":"note123"}}}"#,
+                #"{"code":0,"data":{"children":[{"block_id":"block1"}]}}"#
+            ])
+            let client = FeishuClient(send: server.send)
+            let config = FeishuConfiguration(
+                appID: "cli_example", appSecret: "test-secret", tableURL: "",
+                folderURL: "https://team.feishu.cn/drive/folder/fld123"
+            )
+            try await client.validate(config)
+            let result = try await client.createDocument(.note, configuration: config)
+            TestCase.expectEqual(result.url.absoluteString, "https://team.feishu.cn/docx/note123")
+            TestCase.expectEqual(result.contentAdded, true)
+            let requests = await server.requests
+            TestCase.expectEqual(requests.map(\.httpMethod), ["POST", "GET", "POST", "POST", "POST"])
+            TestCase.expectEqual(requests.dropFirst().first?.url?.path, "/open-apis/drive/v1/files")
+        }
+
+        await TestCase.run("飞书收藏解析知识库链接和分页字段后写入标题、来源、正文") {
+            let server = FeishuFixture([
+                #"{"code":0,"tenant_access_token":"test-token"}"#,
+                #"{"code":0,"data":{"node":{"obj_type":"bitable","obj_token":"base123"}}}"#,
+                #"{"code":0,"data":{"items":[{"type":1,"field_name":"名称","is_primary":true}],"has_more":true,"page_token":"next"}} "#,
+                #"{"code":0,"data":{"items":[{"type":15,"field_name":"来源链接"},{"type":1,"field_name":"正文"}],"has_more":false}}"#,
+                #"{"code":0,"data":{"record":{"record_id":"rec1"}}}"#
+            ])
+            let client = FeishuClient(send: server.send)
+            let source = URL(string: "https://example.com/read")!
+            let article = WebArticle.validated(
+                metadata: .init(title: "文章标题", sourceURL: source, author: "作者甲"),
+                nodes: [.paragraph("文章正文")]
+            )
+            let result = try await client.saveCollection(source: source, article: article, configuration: configuration())
+            TestCase.expectEqual(result, .savedToFeishu(linkOnly: false))
+            let requests = await server.requests
+            TestCase.expectEqual(requests.map { $0.url?.path }, [
+                "/open-apis/auth/v3/tenant_access_token/internal", "/open-apis/wiki/v2/spaces/get_node",
+                "/open-apis/bitable/v1/apps/base123/tables/tbl1/fields",
+                "/open-apis/bitable/v1/apps/base123/tables/tbl1/fields",
+                "/open-apis/bitable/v1/apps/base123/tables/tbl1/records"
+            ])
+            guard let request = requests.last else { return }
+            TestCase.expectEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-token")
+            let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
+            let fields = body?["fields"] as? [String: Any]
+            TestCase.expectEqual(fields?["名称"] as? String, "文章标题")
+            TestCase.expectEqual((fields?["来源链接"] as? [String: String])?["link"], source.absoluteString)
+            TestCase.expectEqual(fields?["正文"] as? String, "作者甲\n\n文章正文")
+        }
+
+        await TestCase.run("飞书不把 HTTP 200 的业务错误当作收藏成功") {
+            let server = FeishuFixture([
+                #"{"code":0,"tenant_access_token":"test-token"}"#,
+                #"{"code":0,"data":{"node":{"obj_type":"bitable","obj_token":"base123"}}}"#,
+                #"{"code":0,"data":{"items":[{"type":1,"field_name":"名称","is_primary":true},{"type":1,"field_name":"来源链接"}],"has_more":false}}"#,
+                #"{"code":1254302,"msg":"forbidden"}"#
+            ])
+            let client = FeishuClient(send: server.send)
+            do {
+                _ = try await client.saveCollection(source: URL(string: "https://example.com/read")!, article: nil, configuration: configuration())
+                TestCase.expectEqual("成功", "业务错误")
+            } catch let error as FeishuError {
+                TestCase.expectEqual(error, .api(1254302))
+            }
+        }
+
+        await TestCase.run("用飞书从日程创建会议纪要，正文写入失败仍返回已建文档") {
+            let server = FeishuFixture([
+                #"{"code":0,"tenant_access_token":"test-token"}"#,
+                #"{"code":0,"data":{"document":{"document_id":"doc123"}}}"#,
+                #"{"code":1770032,"msg":"forbidden"}"#
+            ])
+            let client = FeishuClient(send: server.send)
+            let start = Date(timeIntervalSince1970: 0)
+            let context = NotionCalendarPageContext(
+                event: .init(title: "项目评审", start: start, end: start.addingTimeInterval(3600), isAllDay: false,
+                             url: URL(string: "https://meeting.example.com/invite"), location: "会议室", attendees: ["同事甲"]),
+                provider: .local,
+                timeZone: TimeZone(secondsFromGMT: 28_800)!
+            )
+            let document = try await client.createDocument(.meetingRecord, calendarContext: context, configuration: configuration())
+            TestCase.expectEqual(document.url.absoluteString, "https://team.feishu.cn/docx/doc123")
+            TestCase.expectEqual(document.contentAdded, false)
+            let requests = await server.requests
+            TestCase.expectEqual(requests.last?.url?.path, "/open-apis/docx/v1/documents/doc123/blocks/doc123/children")
+            let payload = String(decoding: requests.last?.httpBody ?? Data(), as: UTF8.self)
+            for part in ["会议室", "参会人", "1970-01-01 08:00", "讨论记录", "行动项"] {
+                TestCase.expectEqual(payload.contains(part), true)
+            }
+        }
+
+        TestCase.run("飞书收藏反馈与已有收藏结果一致地显示在工作台底部") {
+            let machine = CollectionDropMachine()
+            machine.finished(.savedToFeishu(linkOnly: true))
+            TestCase.expectEqual(machine.state.showsBottomStatus, true)
+            TestCase.expectEqual(machine.state.showsDragOverlay, false)
+            TestCase.expectEqual(CollectionDropPresentation(machine.state).title, "已保存原链接到飞书")
+        }
+    }
+
+    private static func configuration() -> FeishuConfiguration {
+        .init(appID: "cli_example", appSecret: "test-secret", tableURL: "https://team.feishu.cn/wiki/wiki123?table=tbl1",
+              folderURL: "https://team.feishu.cn/drive/folder/fld123")
+    }
+}
+
+private actor FeishuFixture {
+    private var responses: [String]
+    private(set) var requests: [URLRequest] = []
+
+    init(_ responses: [String]) {
+        self.responses = responses
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, Int) {
+        requests.append(request)
+        guard !responses.isEmpty else { throw URLError(.badServerResponse) }
+        return (Data(responses.removeFirst().utf8), 200)
+    }
+}

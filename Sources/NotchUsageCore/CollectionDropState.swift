@@ -8,6 +8,7 @@ public enum CollectionDropState: Equatable, Sendable {
     case submitting(domain: String)
     case submitted(domain: String)
     case savedToNotion
+    case savedToFeishu(linkOnly: Bool)
     case savedLinkOnly
     case unconfirmed
     case failed
@@ -30,7 +31,7 @@ public extension CollectionDropState {
         switch self {
         case .ready, .readyTask, .notConfigured, .invalidLink, .taskInputUnavailable:
             true
-        case .idle, .submitting, .submitted, .savedToNotion, .savedLinkOnly, .unconfirmed, .failed,
+        case .idle, .submitting, .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .unconfirmed, .failed,
              .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .recognizingTask,
              .taskAdded, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
             false
@@ -40,7 +41,7 @@ public extension CollectionDropState {
     /// 投放后的进度与结果显示在工作台底部，不再继续占用拖拽遮罩。
     var showsBottomStatus: Bool {
         switch self {
-        case .submitting, .submitted, .savedToNotion, .savedLinkOnly, .unconfirmed, .failed,
+        case .submitting, .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .unconfirmed, .failed,
              .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .taskInputUnavailable,
              .recognizingTask, .taskAdded, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
             true
@@ -115,6 +116,9 @@ public struct CollectionDropPresentation: Equatable, Sendable {
         case .savedToNotion:
             title = "已验证保存到 Notion"
             detail = ""
+        case let .savedToFeishu(linkOnly):
+            title = linkOnly ? "已保存原链接到飞书" : "已保存正文到飞书"
+            detail = ""
         case .savedLinkOnly:
             title = "已验证保存链接（正文或图片未完成）"
             detail = ""
@@ -156,7 +160,7 @@ public final class CollectionDropMachine {
         switch state {
         case .ready, .readyTask, .notConfigured, .invalidLink, .taskInputUnavailable:
             state = .idle
-        case .idle, .submitting, .submitted, .savedToNotion, .savedLinkOnly, .unconfirmed, .failed,
+        case .idle, .submitting, .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .unconfirmed, .failed,
              .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .recognizingTask,
              .taskAdded, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
             break
@@ -185,6 +189,7 @@ public final class CollectionDropMachine {
         switch result {
         case let .submitted(domain): state = .submitted(domain: domain)
         case .savedToNotion: state = .savedToNotion
+        case let .savedToFeishu(linkOnly): state = .savedToFeishu(linkOnly: linkOnly)
         case .savedLinkOnly: state = .savedLinkOnly
         case .notConfigured: state = .notConfigured
         case .invalidLink: state = .invalidLink
@@ -235,7 +240,7 @@ private extension CollectionDropState {
         case .readyTask, .taskInputUnavailable, .recognizingTask, .taskAdded, .noActionableTask,
              .imageTextNotFound, .unreadableImage, .taskFailed:
             true
-        case .idle, .ready, .notConfigured, .invalidLink, .submitting, .submitted, .savedToNotion,
+        case .idle, .ready, .notConfigured, .invalidLink, .submitting, .submitted, .savedToNotion, .savedToFeishu,
              .savedLinkOnly, .unconfirmed, .failed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured:
             false
         }

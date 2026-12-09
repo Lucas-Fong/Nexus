@@ -90,6 +90,8 @@ final class CollectionStatusModel: ObservableObject {
 
 @MainActor
 final class NotionConnectionCardModel: ObservableObject {
+    @Published var feishuNotesReady = false
+    @Published var feishuActionStatus: String?
     @Published var status: NotionConnectionStatus = .unavailable
     @Published var noteActionStatus: String?
 }
@@ -400,7 +402,7 @@ struct UsageCardView: View {
         }
         return HStack {
             HStack(spacing: 4) {
-                Text(section.title)
+                Text(section == .notion ? preferences.notesProvider.title : section.title)
                     .font(fontSize == .standard ? .headline : .system(size: fontSize.points(13), weight: .semibold))
                     .fixedSize(horizontal: true, vertical: false)
                     .accessibilityAddTraits(.isHeader)
@@ -459,7 +461,7 @@ struct UsageCardView: View {
             case .tickTick:
                 return [(section.title, tickTickStatus)]
             case .notion:
-                return [(section.title, notionStatus)]
+                return [(preferences.notesProvider.title, notionStatus)]
             case .calendar:
                 let title = usesLocalCalendar ? "本地日历" : "企业微信日历"
                 return [(title, calendarStatus)]
@@ -807,7 +809,7 @@ struct UsageCardView: View {
             }
             .buttonStyle(.borderedProminent)
             .frame(maxWidth: .infinity)
-            .help("新建 Notion 会议记录；录音和转写仍需在 Notion 中确认")
+            .help("在\(preferences.notesProvider.title)中创建会议纪要")
 
             Button {
                 onCreateNotionNote()
@@ -821,7 +823,7 @@ struct UsageCardView: View {
             }
             .buttonStyle(.borderedProminent)
             .frame(maxWidth: .infinity)
-            .help("在已配置的 Notion 数据库中使用 New task 模板新建笔记")
+            .help("在\(preferences.notesProvider.title)中创建笔记")
 
             Button(action: onCollectClipboard) {
                 Image(systemName: "doc.on.clipboard")
@@ -1158,7 +1160,7 @@ struct UsageCardView: View {
 
     private func collectionStatusSymbol(for state: CollectionDropState) -> String {
         switch state {
-        case .submitted, .savedToNotion, .taskAdded:
+        case .submitted, .savedToNotion, .savedToFeishu, .taskAdded:
             "checkmark.circle.fill"
         case .savedLinkOnly, .failed, .unconfirmed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured:
             "exclamationmark.triangle.fill"
@@ -1173,7 +1175,7 @@ struct UsageCardView: View {
 
     private func collectionStatusColor(for state: CollectionDropState) -> Color {
         switch state {
-        case .submitted, .savedToNotion, .taskAdded:
+        case .submitted, .savedToNotion, .savedToFeishu, .taskAdded:
             .green
         case .savedLinkOnly, .failed, .unconfirmed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured:
             .orange
@@ -1409,6 +1411,11 @@ struct UsageCardView: View {
     }
 
     private var notionStatus: WorkspaceStatusDetail {
+        if preferences.notesProvider == .feishu {
+            let ready = notionConnectionModel.feishuNotesReady
+            let detail = notionConnectionModel.feishuActionStatus ?? (ready ? "已配置" : "请配置飞书文档文件夹")
+            return .init(state: ready ? .ready : .unconfigured, detail: detail)
+        }
         let isReady = notionConnectionModel.status.isConnected
         let connection = isReady ? "已配置" : "尚未配置"
         let detail = [connection, notionConnectionModel.noteActionStatus].compactMap { $0 }.joined(separator: " · ")

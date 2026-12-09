@@ -163,6 +163,8 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
         collectionDestinationStore: any CollectionDestinationStoring,
         collectionConfigurationStore: any CollectionConfigurationStoring,
         notionCollectionConfigurationStore: any NotionCollectionConfigurationStoring,
+        feishuConfigurationStore: FileFeishuConfigurationStore,
+        onFeishuConfigurationChanged: @escaping () -> Void,
         notionMeetingNotesConfigurationStore: any NotionMeetingNotesConfigurationStoring,
         onDisconnect: @escaping () -> Void,
         onDownloadErrorLog: @escaping () -> Void,
@@ -194,6 +196,8 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
             collectionDestinationStore: collectionDestinationStore,
             collectionConfigurationStore: collectionConfigurationStore,
             notionCollectionConfigurationStore: notionCollectionConfigurationStore,
+            feishuConfigurationStore: feishuConfigurationStore,
+            onFeishuConfigurationChanged: onFeishuConfigurationChanged,
             notionMeetingNotesConfigurationStore: notionMeetingNotesConfigurationStore,
             onDisconnect: onDisconnect,
             onDownloadErrorLog: onDownloadErrorLog,
@@ -260,6 +264,8 @@ private struct PopupWorkspaceSettingsView: View {
     let collectionDestinationStore: any CollectionDestinationStoring
     let collectionConfigurationStore: any CollectionConfigurationStoring
     let notionCollectionConfigurationStore: any NotionCollectionConfigurationStoring
+    let feishuConfigurationStore: FileFeishuConfigurationStore
+    let onFeishuConfigurationChanged: () -> Void
     let notionMeetingNotesConfigurationStore: any NotionMeetingNotesConfigurationStoring
     let onDisconnect: () -> Void
     let onDownloadErrorLog: () -> Void
@@ -396,6 +402,15 @@ private struct PopupWorkspaceSettingsView: View {
             NotionCollectionConfigurationView(
                 store: notionCollectionConfigurationStore,
                 onConfigurationChanged: onNotionCollectionConfigurationChanged
+            )
+        case .feishu:
+            FeishuConfigurationView(
+                store: feishuConfigurationStore,
+                notesProvider: preferenceBinding(\.notesProvider),
+                shortcuts: .init(meetingRecord: model.preferences.notionMeetingNotesShortcut, note: model.preferences.notionNoteShortcut),
+                onMeetingShortcutChanged: onMeetingNotesShortcutChanged,
+                onNoteShortcutChanged: onNoteShortcutChanged,
+                onConfigurationChanged: onFeishuConfigurationChanged
             )
         case .cubox:
             CollectionConfigurationView(store: collectionConfigurationStore)

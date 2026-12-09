@@ -15,6 +15,7 @@ public struct NexusCollectionLogTask: Equatable, Hashable, Sendable {
 public enum NexusTaskLogOutcome: String, Equatable, Sendable {
     case submitted = "已提交收藏服务"
     case savedToNotion = "已写入 Notion"
+    case savedToFeishu = "已写入飞书"
     case savedLinkOnly = "已保存原始链接"
     case notConfigured = "未配置收藏目标"
     case invalidLink = "无效收藏地址"
@@ -28,6 +29,8 @@ public enum NexusTaskLogOutcome: String, Equatable, Sendable {
             self = .submitted
         case .savedToNotion:
             self = .savedToNotion
+        case let .savedToFeishu(linkOnly):
+            self = linkOnly ? .savedLinkOnly : .savedToFeishu
         case .savedLinkOnly:
             self = .savedLinkOnly
         case .notConfigured:

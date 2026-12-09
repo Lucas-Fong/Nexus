@@ -19,7 +19,7 @@ public enum WorkspaceCardSection: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .aiChat: preferences.codexUsageEnabled || !preferences.visibleConversationSources.isEmpty
         case .tickTick: preferences.tickTickTasksEnabled
-        case .notion: preferences.codexUsageEnabled
+        case .notion: preferences.codexUsageEnabled || preferences.notesProvider == .feishu
         case .calendar: preferences.calendarEnabled
         }
     }
