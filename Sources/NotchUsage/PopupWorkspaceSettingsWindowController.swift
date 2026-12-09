@@ -404,10 +404,6 @@ private struct PopupWorkspaceSettingsView: View {
         case .notion:
             NotionMeetingNotesConfigurationView(
                 store: notionMeetingNotesConfigurationStore,
-                meetingShortcut: model.preferences.notionMeetingNotesShortcut,
-                noteShortcut: model.preferences.notionNoteShortcut,
-                onMeetingShortcutChanged: onMeetingNotesShortcutChanged,
-                onNoteShortcutChanged: onNoteShortcutChanged,
                 onConfigurationChanged: onMeetingNotesConfigurationChanged
             )
             NotionCollectionConfigurationView(

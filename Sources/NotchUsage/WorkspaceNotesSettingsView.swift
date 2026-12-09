@@ -12,32 +12,42 @@ struct WorkspaceNotesSettingsView: View {
     @State private var shortcutFailed = false
 
     var body: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 10) {
-                Picker("创建到", selection: $notesProvider) {
-                    ForEach(WorkspaceNotesProvider.allCases, id: \.self) { provider in
-                        Text(provider.title).tag(provider)
+        VStack(alignment: .leading, spacing: 12) {
+            GroupBox {
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker("创建到", selection: $notesProvider) {
+                        ForEach(WorkspaceNotesProvider.allCases, id: \.self) { provider in
+                            Text(provider.title).tag(provider)
+                        }
                     }
-                }
-                .pickerStyle(.segmented)
+                    .pickerStyle(.segmented)
 
-                if notesProvider == .feishu {
-                    if !hasFeishuFolder {
+                    if notesProvider == .feishu && !hasFeishuFolder {
                         Text("请在「工具 → 飞书」配置笔记文件夹。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    shortcutRow("会议纪要", shortcut: shortcuts.meetingRecord, defaultValue: .default, update: onMeetingShortcutChanged)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 4)
+            }
+
+            GroupBox("全局快捷键") {
+                VStack(alignment: .leading, spacing: 8) {
+                    shortcutRow("创建会议纪要", shortcut: shortcuts.meetingRecord, defaultValue: .default, update: onMeetingShortcutChanged)
                     shortcutRow("新建笔记", shortcut: shortcuts.note, defaultValue: .noteDefault, update: onNoteShortcutChanged)
+                    Text("点击快捷键框，按下包含 Control、Option 或 Command 的组合即可修改。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     if !shortcutMessage.isEmpty {
                         Text(shortcutMessage)
                             .font(.caption)
                             .foregroundStyle(shortcutFailed ? Color.orange : Color.secondary)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 4)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
         }
     }
 
@@ -46,23 +56,28 @@ struct WorkspaceNotesSettingsView: View {
         update: @escaping (NotionMeetingNotesShortcut) -> Bool
     ) -> some View {
         HStack(spacing: 10) {
-            Text(label).frame(width: 74, alignment: .leading)
-            MeetingNotesShortcutRecorder(shortcut: shortcut) { candidate in
-                applyShortcut(candidate, update: update)
+            Text(label).frame(width: 94, alignment: .leading)
+            MeetingNotesShortcutRecorder(label: label, shortcut: shortcut) { candidate in
+                applyShortcut(candidate, action: label, update: update)
             }
             .frame(width: 210, height: 30)
-            Button("恢复默认") { applyShortcut(defaultValue, update: update) }
+            Button("恢复默认") { applyShortcut(defaultValue, action: label, update: update) }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("恢复\(label)的默认快捷键")
         }
     }
 
-    private func applyShortcut(_ candidate: NotionMeetingNotesShortcut, update: (NotionMeetingNotesShortcut) -> Bool) {
-        if candidate.isValid && update(candidate) {
-            shortcutMessage = "已保存快捷键 \(candidate.displayName)。"
+    private func applyShortcut(
+        _ candidate: NotionMeetingNotesShortcut,
+        action: String,
+        update: (NotionMeetingNotesShortcut) -> Bool
+    ) {
+        if update(candidate) {
+            shortcutMessage = "\(action)的快捷键已保存为 \(candidate.displayName)。"
             shortcutFailed = false
         } else {
-            shortcutMessage = "无法使用该快捷键，请检查修饰键或选择其他组合。"
+            shortcutMessage = "无法使用 \(candidate.displayName)，可能已被系统或其他应用占用。请试试其他组合。"
             shortcutFailed = true
         }
     }
-
 }

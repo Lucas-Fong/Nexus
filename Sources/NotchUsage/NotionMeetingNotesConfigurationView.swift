@@ -1,5 +1,3 @@
-import AppKit
-import Carbon.HIToolbox
 import SwiftUI
 import NotchUsageCore
 
@@ -9,8 +7,6 @@ struct NotionMeetingNotesConfigurationView: View {
     let store: any NotionMeetingNotesConfigurationStoring
     let authorizer: any NotionCLIAuthorizing
     let databaseDiscoverer: any NotionMeetingNotesDatabaseDiscovering
-    let onMeetingShortcutChanged: (NotionMeetingNotesShortcut) -> Bool
-    let onNoteShortcutChanged: (NotionMeetingNotesShortcut) -> Bool
     let onConfigurationChanged: () -> Void
 
     @State private var accessToken: String
@@ -18,23 +14,16 @@ struct NotionMeetingNotesConfigurationView: View {
     @State private var selectedDataSourceID: String
     @State private var statusMessage = ""
     @State private var isReadingDatabases = false
-    @State private var shortcuts: NotionQuickActionShortcuts
 
     init(
         store: any NotionMeetingNotesConfigurationStoring,
         authorizer: any NotionCLIAuthorizing = NotionCLIAuthorizer(),
         databaseDiscoverer: any NotionMeetingNotesDatabaseDiscovering = NotionMeetingNotesDatabaseDiscoverer(),
-        meetingShortcut: NotionMeetingNotesShortcut = .default,
-        noteShortcut: NotionMeetingNotesShortcut = .noteDefault,
-        onMeetingShortcutChanged: @escaping (NotionMeetingNotesShortcut) -> Bool = { _ in true },
-        onNoteShortcutChanged: @escaping (NotionMeetingNotesShortcut) -> Bool = { _ in true },
         onConfigurationChanged: @escaping () -> Void = {}
     ) {
         self.store = store
         self.authorizer = authorizer
         self.databaseDiscoverer = databaseDiscoverer
-        self.onMeetingShortcutChanged = onMeetingShortcutChanged
-        self.onNoteShortcutChanged = onNoteShortcutChanged
         self.onConfigurationChanged = onConfigurationChanged
         let configuration = (try? store.load()) ?? .init()
         _accessToken = State(initialValue: configuration.token)
@@ -46,51 +35,13 @@ struct NotionMeetingNotesConfigurationView: View {
                 titleProperty: configuration.titleProperty
             )
         ])
-        _shortcuts = State(initialValue: .init(
-            meetingRecord: meetingShortcut,
-            note: noteShortcut
-        ))
     }
 
     var body: some View {
         GroupBox("Notion AI Meeting Notes") {
             VStack(alignment: .leading, spacing: 12) {
-                Text("选择一个 Notion 数据库。Nexus 可用下方两个全局快捷键或菜单栏，分别创建“会议记录 @Now”与“New task”模板的新页面。")
+                Text("选择一个 Notion 数据库，用于创建“会议记录 @Now”与“New task”模板的新页面。")
                     .font(.body)
-
-                Divider()
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("全局快捷键")
-                        .font(.headline)
-                    HStack(spacing: 10) {
-                        Text("创建会议纪要")
-                            .frame(width: 94, alignment: .leading)
-                        MeetingNotesShortcutRecorder(
-                            shortcut: shortcuts.meetingRecord,
-                            onShortcutCaptured: applyMeetingShortcut
-                        )
-                            .frame(width: 210, height: 30)
-                            .id(NotionQuickActionShortcutTarget.meetingRecord)
-                        Button("恢复默认") { applyMeetingShortcut(.default) }
-                            .buttonStyle(.bordered)
-                    }
-                    HStack(spacing: 10) {
-                        Text("新建 Notion 笔记")
-                            .frame(width: 94, alignment: .leading)
-                        MeetingNotesShortcutRecorder(
-                            shortcut: shortcuts.note,
-                            onShortcutCaptured: applyNoteShortcut
-                        )
-                            .frame(width: 210, height: 30)
-                            .id(NotionQuickActionShortcutTarget.note)
-                        Button("恢复默认") { applyNoteShortcut(.noteDefault) }
-                            .buttonStyle(.bordered)
-                    }
-                    Text("点击快捷键框后，按包含 Control、Option 或 Command 的组合会立即生效。会议纪要默认 Control + F1；笔记默认 Control + Option + N。若与 macOS 或其它应用冲突，将保持原快捷键，菜单入口不受影响。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
 
                 Picker("Notion 数据库", selection: $selectedDataSourceID) {
                     Text("请选择数据库").tag("")
@@ -190,7 +141,7 @@ struct NotionMeetingNotesConfigurationView: View {
                 titleProperty: database.titleProperty
             ))
             onConfigurationChanged()
-            statusMessage = "已保存。可使用 \(shortcuts.meetingRecord.displayName) 创建会议纪要，或使用 \(shortcuts.note.displayName) 新建 Notion 笔记。"
+            statusMessage = "已保存 Notion 数据库设置。"
         } catch {
             statusMessage = "暂时无法保存会议纪要配置，请稍后重试。"
         }
@@ -202,130 +153,10 @@ struct NotionMeetingNotesConfigurationView: View {
             accessToken = ""
             databases = []
             selectedDataSourceID = ""
-            statusMessage = "已清除会议纪要授权与数据库设置；两个全局快捷键保持不变。"
+            statusMessage = "已清除 Notion 授权与数据库设置。"
             onConfigurationChanged()
         } catch {
             statusMessage = "暂时无法清除设置，请稍后重试。"
         }
-    }
-
-    private func applyMeetingShortcut(_ candidate: NotionMeetingNotesShortcut) {
-        applyShortcut(candidate, for: .meetingRecord)
-    }
-
-    private func applyNoteShortcut(_ candidate: NotionMeetingNotesShortcut) {
-        applyShortcut(candidate, for: .note)
-    }
-
-    private func applyShortcut(
-        _ candidate: NotionMeetingNotesShortcut,
-        for target: NotionQuickActionShortcutTarget
-    ) {
-        guard candidate.isValid else {
-            statusMessage = "快捷键必须包含 Control、Option 或 Command。"
-            return
-        }
-        let onChanged = switch target {
-        case .meetingRecord: onMeetingShortcutChanged
-        case .note: onNoteShortcutChanged
-        }
-        guard onChanged(candidate) else {
-            statusMessage = "无法注册 \(candidate.displayName)，可能已被 macOS 或其它应用占用；原快捷键保持不变。"
-            return
-        }
-        shortcuts.update(candidate, for: target)
-        let actionName = switch target {
-        case .meetingRecord: "会议纪要"
-        case .note: "Notion 笔记"
-        }
-        statusMessage = "已保存\(actionName)全局快捷键：\(candidate.displayName)。"
-    }
-}
-
-struct MeetingNotesShortcutRecorder: NSViewRepresentable {
-    let shortcut: NotionMeetingNotesShortcut
-    let onShortcutCaptured: (NotionMeetingNotesShortcut) -> Void
-
-    func makeNSView(context: Context) -> MeetingNotesShortcutRecorderControl {
-        let control = MeetingNotesShortcutRecorderControl()
-        control.displayedShortcut = shortcut
-        bindCallback(to: control)
-        return control
-    }
-
-    func updateNSView(_ nsView: MeetingNotesShortcutRecorderControl, context: Context) {
-        nsView.displayedShortcut = shortcut
-        bindCallback(to: nsView)
-    }
-
-    private func bindCallback(to control: MeetingNotesShortcutRecorderControl) {
-        control.onShortcutCaptured = { candidate in
-            DispatchQueue.main.async {
-                onShortcutCaptured(candidate)
-            }
-        }
-    }
-}
-
-final class MeetingNotesShortcutRecorderControl: NSTextField {
-    var onShortcutCaptured: ((NotionMeetingNotesShortcut) -> Void)?
-    var displayedShortcut: NotionMeetingNotesShortcut = .default {
-        didSet { stringValue = displayedShortcut.displayName }
-    }
-
-    override var acceptsFirstResponder: Bool { true }
-
-    override func becomeFirstResponder() -> Bool {
-        true
-    }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        isEditable = false
-        isSelectable = false
-        isBezeled = true
-        focusRingType = .default
-        alignment = .left
-        lineBreakMode = .byTruncatingTail
-    }
-
-    required init?(coder: NSCoder) {
-        nil
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        guard window?.makeFirstResponder(self) == true else {
-            NSSound.beep()
-            return
-        }
-        needsDisplay = true
-    }
-
-    override func keyDown(with event: NSEvent) {
-        capture(event)
-    }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        capture(event)
-        return true
-    }
-
-    private func capture(_ event: NSEvent) {
-        var modifiers: UInt32 = 0
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags.contains(.control) { modifiers |= UInt32(controlKey) }
-        if flags.contains(.option) { modifiers |= UInt32(optionKey) }
-        if flags.contains(.shift) { modifiers |= UInt32(shiftKey) }
-        if flags.contains(.command) { modifiers |= UInt32(cmdKey) }
-
-        let candidate = NotionMeetingNotesShortcut(
-            keyCode: UInt32(event.keyCode),
-            modifiers: modifiers
-        )
-        guard candidate.isValid else {
-            NSSound.beep()
-            return
-        }
-        onShortcutCaptured?(candidate)
     }
 }
