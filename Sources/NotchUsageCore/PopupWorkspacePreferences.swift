@@ -43,6 +43,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
     public var workBuddyStatusEnabled: Bool
     public var tickTickTasksEnabled: Bool
     public var tickTickTaskRange: TickTickTaskRange
+    public var tickTickIncludesOverdue: Bool
     public var quickAddEnabled: Bool
     public var webCollectionEnabled: Bool
     public var notionMeetingNotesShortcut: NotionMeetingNotesShortcut
@@ -68,7 +69,8 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         chatModelComposerEnabled: Bool = true,
         workBuddyStatusEnabled: Bool = true,
         tickTickTasksEnabled: Bool = true,
-        tickTickTaskRange: TickTickTaskRange = .todayAndOverdue,
+        tickTickTaskRange: TickTickTaskRange = .today,
+        tickTickIncludesOverdue: Bool = true,
         quickAddEnabled: Bool = true,
         webCollectionEnabled: Bool = true,
         notionMeetingNotesShortcut: NotionMeetingNotesShortcut = .default,
@@ -90,6 +92,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         self.workBuddyStatusEnabled = workBuddyStatusEnabled
         self.tickTickTasksEnabled = tickTickTasksEnabled
         self.tickTickTaskRange = tickTickTaskRange
+        self.tickTickIncludesOverdue = tickTickIncludesOverdue
         self.quickAddEnabled = quickAddEnabled
         self.webCollectionEnabled = webCollectionEnabled
         self.notionMeetingNotesShortcut = notionMeetingNotesShortcut
@@ -114,6 +117,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         case workBuddyStatusEnabled
         case tickTickTasksEnabled
         case tickTickTaskRange
+        case tickTickIncludesOverdue
         case quickAddEnabled
         case webCollectionEnabled = "collectionDragEnabled"
         case notionMeetingNotesShortcut
@@ -141,7 +145,11 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
             ?? container.decodeIfPresent(Bool.self, forKey: .legacyDSHComposerEnabled) ?? true
         workBuddyStatusEnabled = try container.decodeIfPresent(Bool.self, forKey: .workBuddyStatusEnabled) ?? true
         tickTickTasksEnabled = try container.decode(Bool.self, forKey: .tickTickTasksEnabled)
-        tickTickTaskRange = (try? container.decode(TickTickTaskRange.self, forKey: .tickTickTaskRange)) ?? .todayAndOverdue
+        let storedTaskRange = try? container.decode(TickTickTaskRange.self, forKey: .tickTickTaskRange)
+        tickTickTaskRange = storedTaskRange ?? .today
+        // The legacy combined setting and the missing setting both defaulted to today plus overdue.
+        tickTickIncludesOverdue = (try? container.decode(Bool.self, forKey: .tickTickIncludesOverdue))
+            ?? (storedTaskRange == nil)
         quickAddEnabled = try container.decode(Bool.self, forKey: .quickAddEnabled)
         webCollectionEnabled = try container.decodeIfPresent(Bool.self, forKey: .webCollectionEnabled) ?? true
         notionMeetingNotesShortcut = try container.decodeIfPresent(NotionMeetingNotesShortcut.self, forKey: .notionMeetingNotesShortcut) ?? .default
@@ -178,6 +186,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         try container.encode(workBuddyStatusEnabled, forKey: .workBuddyStatusEnabled)
         try container.encode(tickTickTasksEnabled, forKey: .tickTickTasksEnabled)
         try container.encode(tickTickTaskRange, forKey: .tickTickTaskRange)
+        try container.encode(tickTickIncludesOverdue, forKey: .tickTickIncludesOverdue)
         try container.encode(quickAddEnabled, forKey: .quickAddEnabled)
         try container.encode(webCollectionEnabled, forKey: .webCollectionEnabled)
         try container.encode(notionMeetingNotesShortcut, forKey: .notionMeetingNotesShortcut)

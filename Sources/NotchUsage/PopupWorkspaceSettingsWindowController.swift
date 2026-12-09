@@ -29,7 +29,7 @@ enum TickTickConnectionState: Equatable {
         case .checking:
             "正在验证本机保存的连接。"
         case .connected:
-            "可读取今日和逾期任务。"
+            "可读取滴答清单任务。"
         case .reconnectRequired:
             "请重新配置滴答清单 Open API Token。"
         }
@@ -516,6 +516,8 @@ private struct PopupWorkspaceSettingsView: View {
                 Text("近几天从今天算起，按任务日期从近到远排列。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Toggle("显示逾期任务", isOn: preferenceBinding(\.tickTickIncludesOverdue))
+                    .disabled(!model.preferences.tickTickTasksEnabled)
                 Toggle("快速添加任务", isOn: preferenceBinding(\.quickAddEnabled))
                     .disabled(!model.preferences.tickTickTasksEnabled)
                     .opacity(model.preferences.tickTickTasksEnabled ? 1 : 0.55)

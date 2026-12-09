@@ -1193,7 +1193,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var currentCardLayout: NotchCardLayout {
         let visibleTasks = TickTickNotchPresentation.visibleTasks(
             for: tickTickCardModel.state,
-            range: workspacePreferences.tickTickTaskRange
+            range: workspacePreferences.tickTickTaskRange,
+            includesOverdue: workspacePreferences.tickTickIncludesOverdue
         )
         return NotchCardLayout.resolve(
             preferences: workspacePreferences,
@@ -1308,11 +1309,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var contentPreferences = preferences
         contentPreferences.useWorkspaceOrder(from: workspacePreferences)
         contentPreferences.tickTickTaskRange = workspacePreferences.tickTickTaskRange
+        contentPreferences.tickTickIncludesOverdue = workspacePreferences.tickTickIncludesOverdue
         contentPreferences.workspaceEntryMode = workspacePreferences.workspaceEntryMode
         contentPreferences.floatingBallPosition = workspacePreferences.floatingBallPosition
         contentPreferences.floatingBallDisplayID = workspacePreferences.floatingBallDisplayID
         let updatesOnlyCardPresentation = contentPreferences == workspacePreferences
         let overlayLayoutChanged = workspacePreferences.tickTickTaskRange != preferences.tickTickTaskRange
+            || workspacePreferences.tickTickIncludesOverdue != preferences.tickTickIncludesOverdue
             || workspacePreferences.workspaceEntryMode != preferences.workspaceEntryMode
             || workspacePreferences.floatingBallPosition != preferences.floatingBallPosition
             || workspacePreferences.floatingBallDisplayID != preferences.floatingBallDisplayID

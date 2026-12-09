@@ -116,7 +116,6 @@ public struct TickTickTaskSnapshot: Equatable, Sendable {
 }
 
 public enum TickTickTaskRange: String, Codable, CaseIterable, Sendable {
-    case todayAndOverdue
     case today
     case nextThreeDays
     case nextSevenDays
@@ -124,8 +123,7 @@ public enum TickTickTaskRange: String, Codable, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .todayAndOverdue: "今天和逾期"
-        case .today: "仅今天"
+        case .today: "今天"
         case .nextThreeDays: "近 3 天"
         case .nextSevenDays: "近 7 天"
         case .nextFourteenDays: "近 14 天"
@@ -134,7 +132,7 @@ public enum TickTickTaskRange: String, Codable, CaseIterable, Sendable {
 
     fileprivate var dayCount: Int {
         switch self {
-        case .todayAndOverdue, .today: 1
+        case .today: 1
         case .nextThreeDays: 3
         case .nextSevenDays: 7
         case .nextFourteenDays: 14
@@ -147,7 +145,8 @@ public enum TickTickTaskSelection {
         _ tasks: [TickTickTask],
         now: Date,
         calendar: Calendar,
-        range: TickTickTaskRange = .todayAndOverdue
+        range: TickTickTaskRange = .today,
+        includesOverdue: Bool = true
     ) -> [TickTickTask] {
         let startOfToday = calendar.startOfDay(for: now)
         guard let dayAfterRange = calendar.date(byAdding: .day, value: range.dayCount, to: startOfToday) else {
@@ -159,7 +158,7 @@ public enum TickTickTaskSelection {
 
         for task in tasks where !task.isCompleted {
             guard let date = task.scheduledDate,
-                  range == .todayAndOverdue || date >= startOfToday else { continue }
+                  includesOverdue || date >= startOfToday else { continue }
             // A task can start within the displayed range and remain open beyond it.
             let start = min(task.startDate ?? date, date)
             guard start < end else { continue }

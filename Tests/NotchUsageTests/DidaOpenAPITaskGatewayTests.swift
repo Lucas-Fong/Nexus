@@ -92,6 +92,9 @@ enum DidaOpenAPITaskGatewayTests {
         let transport = RecordingDidaOpenAPITransport(responses: [
             response([["id": "inbox", "name": "收集箱", "permission": "write"]]),
             response(["tasks": [
+                ["id": "outside-range", "projectId": "inbox", "title": "范围外", "dueDate": "2026-10-13T00:00:00+0800"],
+                ["id": "fourteenth-day", "projectId": "inbox", "title": "第 14 天", "dueDate": "2026-10-12T00:00:00+0800"],
+                ["id": "seventh-day", "projectId": "inbox", "title": "第 7 天", "dueDate": "2026-10-05T00:00:00+0800"],
                 ["id": "day-after", "projectId": "inbox", "title": "后天", "startDate": "2026-10-01T00:00:00+0800"],
                 ["id": "tomorrow", "projectId": "inbox", "title": "明天", "dueDate": "2026-09-30T15:00:00+0800"],
                 ["id": "today", "projectId": "inbox", "title": "今天", "dueDate": "2026-09-29T17:00:00+0800"],
@@ -106,10 +109,22 @@ enum DidaOpenAPITaskGatewayTests {
         let snapshot = try await gateway.fetchSnapshot(now: now, calendar: calendar)
         let states: [TickTickLoadState] = [.loaded(snapshot, warning: nil), .loading(snapshot)]
         for state in states {
-            let previous = TickTickNotchPresentation.visibleTasks(for: state, range: .todayAndOverdue, now: now, calendar: calendar)
-            let upcoming = TickTickNotchPresentation.visibleTasks(for: state, range: .nextThreeDays, now: now, calendar: calendar)
-            TestCase.expectEqual(previous.map(\.id), ["overdue", "today"])
-            TestCase.expectEqual(upcoming.map(\.id), ["today", "tomorrow", "day-after"])
+            let expectedRanges: [(TickTickTaskRange, [String])] = [
+                (.today, ["today"]),
+                (.nextThreeDays, ["today", "tomorrow", "day-after"]),
+                (.nextSevenDays, ["today", "tomorrow", "day-after", "seventh-day"]),
+                (.nextFourteenDays, ["today", "tomorrow", "day-after", "seventh-day", "fourteenth-day"]),
+            ]
+            for (range, expectedTasks) in expectedRanges {
+                let upcoming = TickTickNotchPresentation.visibleTasks(
+                    for: state, range: range, includesOverdue: false, now: now, calendar: calendar
+                )
+                let withOverdue = TickTickNotchPresentation.visibleTasks(
+                    for: state, range: range, includesOverdue: true, now: now, calendar: calendar
+                )
+                TestCase.expectEqual(upcoming.map(\.id), expectedTasks)
+                TestCase.expectEqual(withOverdue.map(\.id), ["overdue"] + expectedTasks)
+            }
         }
         TestCase.expectEqual(await transport.requests.count, 2)
     }
@@ -175,7 +190,9 @@ enum DidaOpenAPITaskGatewayTests {
         let added = await store.add(title: "新任务", now: now, calendar: calendar)
         await transport.resumeRequest()
 
-        let visibleTasks = TickTickNotchPresentation.visibleTasks(for: added, range: .todayAndOverdue, now: now, calendar: calendar)
+        let visibleTasks = TickTickNotchPresentation.visibleTasks(
+            for: added, range: .today, includesOverdue: true, now: now, calendar: calendar
+        )
         TestCase.expectEqual(visibleTasks.map(\.id), ["created"])
         TestCase.expectEqual((await refresh.value).snapshot?.tasks.map(\.id), ["created"])
         TestCase.expectEqual((await store.snapshot())?.tasks.map(\.id), ["created"])

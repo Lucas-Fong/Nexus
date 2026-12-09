@@ -128,7 +128,9 @@ enum TickTickModelsTests {
             task(id: "due-after-range", start: date(2026, 9, 29, 8), due: date(2026, 10, 2, 10)),
         ]
 
-        let selected = TickTickTaskSelection.select(tasks, now: now, calendar: calendar, range: .nextThreeDays)
+        let selected = TickTickTaskSelection.select(
+            tasks, now: now, calendar: calendar, range: .nextThreeDays, includesOverdue: false
+        )
 
         TestCase.expectEqual(selected.map(\.id), [
             "today-midnight", "today-late", "tomorrow", "last-in-range", "due-after-range",
@@ -149,9 +151,11 @@ enum TickTickModelsTests {
         )
 
         let todayAndOverdue = TickTickNotchPresentation.visibleTasks(
-            for: state, range: .todayAndOverdue, now: now, calendar: calendar
+            for: state, range: .today, includesOverdue: true, now: now, calendar: calendar
         )
-        let today = TickTickNotchPresentation.visibleTasks(for: state, range: .today, now: now, calendar: calendar)
+        let today = TickTickNotchPresentation.visibleTasks(
+            for: state, range: .today, includesOverdue: false, now: now, calendar: calendar
+        )
         let deadlineLabel = TickTickNotchPresentation.taskDateLabel(for: ongoing, now: now, calendar: calendar)
 
         TestCase.expectEqual(todayAndOverdue.map(\.id), ["past", "ongoing"])

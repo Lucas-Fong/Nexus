@@ -170,7 +170,11 @@ struct UsageCardView: View {
     }
 
     private var visibleTickTickTasks: [TickTickTask] {
-        TickTickNotchPresentation.visibleTasks(for: tickTickModel.state, range: preferences.tickTickTaskRange)
+        TickTickNotchPresentation.visibleTasks(
+            for: tickTickModel.state,
+            range: preferences.tickTickTaskRange,
+            includesOverdue: preferences.tickTickIncludesOverdue
+        )
     }
 
     private var tickTickMessage: String? {
