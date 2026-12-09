@@ -4,24 +4,20 @@ import NotchUsageCore
 @MainActor
 enum FeishuTests {
     static func run() async {
-        TestCase.run("飞书批量导入 JSON 包含云文档所需的应用与用户权限") {
-            let json = try JSONDecoder().decode([String: [String: [String]]].self, from: Data(FeishuPermissionSetup.importJSON.utf8))
-            TestCase.expectEqual(json, [
-                "scopes": [
-                    "tenant": [
-                        "docx:document:create",
-                        "docx:document:write_only",
-                        "docs:document.media:upload",
-                        "space:document:retrieve"
-                    ],
-                    "user": [
-                        "docx:document:create",
-                        "docx:document:write_only",
-                        "docs:document.media:upload",
-                        "space:document:retrieve"
-                    ]
-                ]
+        TestCase.run("飞书直达链接在应用后台带入四项用户身份权限") {
+            let url = FeishuPermissionSetup.userPermissionURL(appID: " cli_example ")
+            let scopes = [
+                "docx:document:create", "docx:document:write_only",
+                "docs:document.media:upload", "space:document:retrieve"
+            ]
+            TestCase.expectEqual(url.host, "open.feishu.cn")
+            TestCase.expectEqual(url.path, "/app/cli_example/auth")
+            TestCase.expectEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems, [
+                .init(name: "q", value: scopes.joined(separator: ",")),
+                .init(name: "op_from", value: "openapi"),
+                .init(name: "token_type", value: "user")
             ])
+            TestCase.expectEqual(FeishuPermissionSetup.userPermissionURL(appID: ""), FeishuPermissionSetup.appsURL)
         }
 
         await TestCase.run("飞书个人授权列出各层文件夹并只把选中的去向改为个人保存") {

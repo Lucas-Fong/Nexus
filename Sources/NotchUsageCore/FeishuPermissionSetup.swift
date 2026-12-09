@@ -7,26 +7,17 @@ public enum FeishuPermissionSetup {
     static let listFolderScope = "space:document:retrieve"
     static let userScopes = [createDocumentScope, writeDocumentScope, uploadDocumentMediaScope, listFolderScope]
 
-    public static let importJSON = """
-    {
-      "scopes": {
-        "tenant": [
-          "\(createDocumentScope)",
-          "\(writeDocumentScope)",
-          "\(uploadDocumentMediaScope)",
-          "\(listFolderScope)"
-        ],
-        "user": [
-          "\(createDocumentScope)",
-          "\(writeDocumentScope)",
-          "\(uploadDocumentMediaScope)",
-          "\(listFolderScope)"
-        ]
-      }
-    }
-    """
-
     public static let appsURL = URL(string: "https://open.feishu.cn/app")!
+
+    public static func userPermissionURL(appID: String) -> URL {
+        let url = managementURL(appID: appID)
+        guard url != appsURL else { return url }
+        return url.appending(queryItems: [
+            .init(name: "q", value: userScopes.joined(separator: ",")),
+            .init(name: "op_from", value: "openapi"),
+            .init(name: "token_type", value: "user")
+        ])
+    }
 
     public static func managementURL(appID: String, scope: String? = nil) -> URL {
         let identifier = appID.trimmingCharacters(in: .whitespacesAndNewlines)

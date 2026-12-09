@@ -12,7 +12,7 @@ public enum FeishuUserAuthorizationError: LocalizedError, Equatable, Sendable {
         case .required: "请在「工具 → 飞书」授权飞书账号。"
         case .denied: "飞书账号未授权。可以返回 Nexus 重新发起授权。"
         case .expired: "飞书账号授权已过期，请重新授权。"
-        case .missingScopes: "请在飞书应用的权限管理中批量导入新版权限 JSON，发布后重新授权。"
+        case .missingScopes: "请点击「在飞书开通权限」，确认应用权限已生效后重新授权账号。"
         case let .rejected(code): "飞书账号授权失败（\(code)）。请检查应用状态和用户身份权限，再重试。"
         }
     }

@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 import NotchUsageCore
 
@@ -18,7 +17,6 @@ struct FeishuConfigurationView: View {
     @State private var hasError = false
     @State private var feedbackLink: (title: String, url: URL)?
     @State private var confirmsDisconnect = false
-    @State private var permissionCopySucceeded: Bool?
 
     private let client = FeishuClient()
     private let userAuthorization = FeishuUserAuthorization.shared
@@ -131,24 +129,14 @@ struct FeishuConfigurationView: View {
     }
 
     private var permissionSetup: some View {
-        let url = FeishuPermissionSetup.managementURL(appID: appID)
+        let url = FeishuPermissionSetup.userPermissionURL(appID: appID)
         return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Button("复制权限 JSON") {
-                    let pasteboard = NSPasteboard.general
-                    pasteboard.clearContents()
-                    permissionCopySucceeded = pasteboard.setString(FeishuPermissionSetup.importJSON, forType: .string)
-                }
-                Link(url == FeishuPermissionSetup.appsURL ? "创建或选择飞书应用" : "打开权限管理", destination: url)
-                if let permissionCopySucceeded {
-                    Text(permissionCopySucceeded ? "已复制权限 JSON" : "复制失败，请重试")
-                        .font(.caption)
-                        .foregroundStyle(permissionCopySucceeded ? Color.secondary : Color.orange)
-                }
+            Link(url == FeishuPermissionSetup.appsURL ? "创建或选择飞书应用" : "在飞书开通权限", destination: url)
+            if !accountAuthorized {
+                Text("在网页确认开通四项权限。按飞书提示发布应用后，回到 Nexus 授权飞书账号。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            Text("在「权限管理」批量导入权限 JSON，发布应用版本，再回到 Nexus 授权飞书账号。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 
@@ -229,11 +217,10 @@ struct FeishuConfigurationView: View {
             } catch {
                 message = error.localizedDescription
                 hasError = true
-                if case let .missingScopes(_, _, suggested) = error as? FeishuError {
-                    let url = FeishuPermissionSetup.managementURL(appID: draft.appID, scope: suggested)
-                    feedbackLink = ("打开飞书应用权限管理", url)
+                if case .missingScopes = error as? FeishuError {
+                    feedbackLink = ("在飞书开通权限", FeishuPermissionSetup.userPermissionURL(appID: draft.appID))
                 } else if error as? FeishuUserAuthorizationError == .missingScopes {
-                    feedbackLink = ("打开飞书应用权限管理", FeishuPermissionSetup.managementURL(appID: draft.appID))
+                    feedbackLink = ("在飞书开通权限", FeishuPermissionSetup.userPermissionURL(appID: draft.appID))
                 }
             }
         }
