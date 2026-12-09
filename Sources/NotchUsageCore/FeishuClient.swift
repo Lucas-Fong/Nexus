@@ -69,6 +69,21 @@ public struct FeishuDriveChoice: Identifiable, Sendable {
     public let name: String
     public let url: String
     public let isFolder: Bool
+
+    public static func folderOptions(_ listed: [Self], including known: [(name: String, url: String)]) -> [Self] {
+        var knownURLs: [String: String] = [:]
+        let knownFolders: [Self] = known.compactMap { entry in
+            guard let folder = FeishuFolderLink(entry.url), knownURLs[folder.token] == nil else { return nil }
+            knownURLs[folder.token] = entry.url
+            return .init(id: folder.token, name: entry.name, url: entry.url, isFolder: true)
+        }
+        var seen = Set<String>()
+        return (listed + knownFolders).compactMap { entry in
+            guard entry.isFolder, let folder = FeishuFolderLink(entry.url),
+                  seen.insert(folder.token).inserted else { return nil }
+            return .init(id: folder.token, name: entry.name, url: knownURLs[folder.token] ?? entry.url, isFolder: true)
+        }
+    }
 }
 
 public struct FeishuNoteRecord: Equatable, Sendable {
