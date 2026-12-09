@@ -149,6 +149,40 @@ enum FeishuTests {
             TestCase.expectEqual(choices.last?.url, "https://team.feishu.cn/drive/folder/fld1")
         }
 
+        await TestCase.run("飞书返回 99991672 时提示失败步骤和实际缺失权限") {
+            let server = FeishuFixture([
+                #"{"code":0,"tenant_access_token":"test-token"}"#,
+                #"{"code":99991672,"error":{"permission_violations":[{"type":"action_scope_required","subject":"wiki:wiki:readonly"},{"type":"action_scope_required","subject":"wiki:node:read"},{"type":"action_scope_required","subject":"wiki:node:read"}]}}"#
+            ], statuses: [200, 403])
+            let client = FeishuClient(send: server.send)
+            do {
+                _ = try await client.listTables("https://team.feishu.cn/wiki/wiki123?from=copy", configuration: configuration())
+                TestCase.expectEqual("成功", "权限不足")
+            } catch let error as FeishuError {
+                let message = error.localizedDescription
+                TestCase.expectEqual(message.contains("读取知识库节点"), true)
+                TestCase.expectEqual(message.contains("wiki:node:read"), true)
+                TestCase.expectEqual(message.contains("wiki:wiki:readonly"), true)
+                TestCase.expectEqual(message.contains("发布"), true)
+            }
+        }
+
+        await TestCase.run("飞书云空间权限错误没有明细时提示文件清单权限") {
+            let server = FeishuFixture([
+                #"{"code":0,"tenant_access_token":"test-token"}"#,
+                #"{"code":99991672}"#
+            ])
+            let client = FeishuClient(send: server.send)
+            do {
+                _ = try await client.listDrive(configuration(), in: "https://team.feishu.cn/drive/folder/fld123")
+                TestCase.expectEqual("成功", "权限不足")
+            } catch let error as FeishuError {
+                let message = error.localizedDescription
+                TestCase.expectEqual(message.contains("读取文件夹"), true)
+                TestCase.expectEqual(message.contains("space:document:retrieve"), true)
+            }
+        }
+
         await TestCase.run("飞书不把 HTTP 200 的业务错误当作收藏成功") {
             let server = FeishuFixture([
                 #"{"code":0,"tenant_access_token":"test-token"}"#,
@@ -207,15 +241,19 @@ enum FeishuTests {
 
 private actor FeishuFixture {
     private var responses: [String]
+    private let statuses: [Int]
     private(set) var requests: [URLRequest] = []
 
-    init(_ responses: [String]) {
+    init(_ responses: [String], statuses: [Int] = []) {
         self.responses = responses
+        self.statuses = statuses
     }
 
     func send(_ request: URLRequest) async throws -> (Data, Int) {
         requests.append(request)
         guard !responses.isEmpty else { throw URLError(.badServerResponse) }
-        return (Data(responses.removeFirst().utf8), 200)
+        let index = requests.count - 1
+        let status = statuses.indices.contains(index) ? statuses[index] : 200
+        return (Data(responses.removeFirst().utf8), status)
     }
 }
