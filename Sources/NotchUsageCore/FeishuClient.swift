@@ -6,6 +6,7 @@ public enum FeishuError: LocalizedError, Equatable, Sendable {
     case folderLink
     case tableFields
     case api(Int)
+    case missingScopes(operation: String, scopes: [String], suggested: String?)
     case http(Int)
     case invalidResponse
 
@@ -15,10 +16,22 @@ public enum FeishuError: LocalizedError, Equatable, Sendable {
         case .tableLink: "请使用飞书多维表格链接，并选择其中的数据表。知识库页面需指向多维表格。"
         case .folderLink: "请粘贴飞书云空间文件夹的链接。"
         case .tableFields: "请重新读取数据表并映射标题与原文链接。每个项目需选择类型匹配且不同的列。"
+        case let .missingScopes(operation, scopes, suggested):
+            Self.permissionMessage(operation: operation, scopes: scopes, suggested: suggested)
         case .api(let code): "飞书接口返回错误 \(code)。请检查应用权限和目标资源的协作权限。"
         case .http(let status): "飞书连接失败（HTTP \(status)）。"
         case .invalidResponse: "飞书返回了无法确认的响应。"
         }
+    }
+
+    private static func permissionMessage(operation: String, scopes: [String], suggested: String?) -> String {
+        var message = "「\(operation)」缺少飞书 API 权限（99991672）。"
+        if let suggested { message += "\n建议开通：\(suggested)。" }
+        if scopes.count > 1 {
+            message += "\n飞书返回的可用权限：\(scopes.joined(separator: "、"))。"
+        }
+        message += "\n在应用权限管理中开通后，创建并发布新版本，再重试。"
+        return message
     }
 }
 
@@ -191,7 +204,10 @@ public struct FeishuClient: Sendable {
             body: ["app_id": configuration.appID, "app_secret": configuration.appSecret]
         )
         let result = try decode(TokenResult.self, from: data)
-        guard result.code == 0 else { throw FeishuError.api(result.code) }
+        if result.code != 0 {
+            let status = try decode(APIStatus.self, from: data)
+            throw Self.apiError(status, path: "/auth/v3/tenant_access_token/internal")
+        }
         guard let token = result.tenant_access_token, !token.isEmpty else { throw FeishuError.invalidResponse }
         return token
     }
@@ -301,7 +317,9 @@ public struct FeishuClient: Sendable {
         }
         let (data, status) = try await send(request)
         if !(200..<300).contains(status) {
-            if let error = try? decode(APIStatus.self, from: data), error.code != 0 { throw FeishuError.api(error.code) }
+            if let error = try? decode(APIStatus.self, from: data), error.code != 0 {
+                throw Self.apiError(error, path: path)
+            }
             throw FeishuError.http(status)
         }
         return data
@@ -313,7 +331,7 @@ public struct FeishuClient: Sendable {
         let data = try await responseData(path, token: token, body: body, query: query)
         // Some API errors include a differently shaped "data" field. Check code first.
         let status = try decode(APIStatus.self, from: data)
-        guard status.code == 0 else { throw FeishuError.api(status.code) }
+        guard status.code == 0 else { throw Self.apiError(status, path: path) }
         return try decode(APIResult<T>.self, from: data).data
     }
 
@@ -376,7 +394,51 @@ public struct FeishuClient: Sendable {
         return ["block_type": type, key: ["elements": elements]]
     }
 
-    private struct APIStatus: Decodable { let code: Int }
+    private static func apiError(_ status: APIStatus, path: String) -> FeishuError {
+        guard status.code == 99991672 else { return .api(status.code) }
+        let (operation, recommended) = permissionContext(for: path)
+        var seen = Set<String>()
+        let scopes = (status.error?.permission_violations ?? []).compactMap { violation -> String? in
+            guard violation.type == "action_scope_required", let name = violation.subject,
+                  name.range(of: #"^[a-zA-Z0-9_.-]+(?::[a-zA-Z0-9_.-]+)+$"#, options: .regularExpression) != nil,
+                  name.count <= 128, seen.insert(name).inserted else { return nil }
+            return name
+        }
+        let suggested = if let recommended, scopes.isEmpty || scopes.contains(recommended) {
+            recommended
+        } else {
+            scopes.first
+        }
+        return .missingScopes(operation: operation, scopes: scopes, suggested: suggested)
+    }
+
+    private static func permissionContext(for path: String) -> (operation: String, recommended: String?) {
+        switch path {
+        case "/wiki/v2/spaces/get_node": return ("读取知识库节点", "wiki:node:read")
+        case "/drive/v1/files": return ("读取文件夹或云空间", "space:document:retrieve")
+        case "/docx/v1/documents": return ("创建飞书文档", "docx:document:create")
+        case "/auth/v3/tenant_access_token/internal": return ("获取应用访问凭证", nil)
+        default: break
+        }
+        if path.hasSuffix("/tables") { return ("列出多维表格中的数据表", "base:table:read") }
+        if path.hasSuffix("/fields") { return ("读取收藏字段", "base:field:read") }
+        if path.hasSuffix("/records") { return ("写入收藏记录", "base:record:create") }
+        if path.hasSuffix("/children") { return ("写入飞书文档正文", "docx:document:write_only") }
+        return ("调用飞书接口", nil)
+    }
+
+    private struct APIStatus: Decodable {
+        struct Detail: Decodable {
+            struct PermissionViolation: Decodable {
+                let type: String?
+                let subject: String?
+            }
+            let permission_violations: [PermissionViolation]?
+        }
+
+        let code: Int
+        let error: Detail?
+    }
     private struct APIResult<T: Decodable>: Decodable { let data: T }
     private struct TokenResult: Decodable {
         let code: Int

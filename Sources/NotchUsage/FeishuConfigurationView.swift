@@ -18,6 +18,7 @@ struct FeishuConfigurationView: View {
     @State private var busy = false
     @State private var message = ""
     @State private var hasError = false
+    @State private var permissionURL: URL?
     @State private var confirmsDisconnect = false
 
     private let client = FeishuClient()
@@ -159,6 +160,10 @@ struct FeishuConfigurationView: View {
                 .font(.caption)
                 .foregroundStyle(hasError ? Color.orange : Color.secondary)
                 .textSelection(.enabled)
+            if let permissionURL {
+                Link("打开飞书应用权限管理", destination: permissionURL)
+                    .font(.caption)
+            }
         }
     }
 
@@ -225,6 +230,8 @@ struct FeishuConfigurationView: View {
         guard !busy else { return }
         busy = true
         message = ""
+        permissionURL = nil
+        let identifier = draft.appID
         Task { @MainActor in
             defer { busy = false }
             do {
@@ -233,6 +240,14 @@ struct FeishuConfigurationView: View {
             } catch {
                 message = error.localizedDescription
                 hasError = true
+                if case let .missingScopes(_, _, suggested) = error as? FeishuError {
+                    var components = URLComponents()
+                    components.scheme = "https"
+                    components.host = "open.feishu.cn"
+                    components.path = "/app/\(identifier)/auth"
+                    components.queryItems = suggested.map { [.init(name: "q", value: $0)] }
+                    permissionURL = components.url
+                }
             }
         }
     }
@@ -310,6 +325,7 @@ struct FeishuConfigurationView: View {
             fields = []
             mapping = .init()
             message = "已断开飞书连接。"
+            permissionURL = nil
             hasError = false
             onConfigurationChanged()
         } catch {
