@@ -53,6 +53,12 @@ public struct FeishuDriveChoice: Identifiable, Sendable {
     public let isFolder: Bool
 }
 
+public struct FeishuArticleTemplateResult: Sendable {
+    public let fields: [FeishuTableField]
+    public let mapping: FeishuFieldMapping
+    public let addedCount: Int
+}
+
 public struct FeishuClient: Sendable {
     public typealias Transport = @Sendable (URLRequest) async throws -> (Data, Int)
 
@@ -101,6 +107,31 @@ public struct FeishuClient: Sendable {
         guard let table = FeishuTableLink(configuration.tableURL) else { throw FeishuError.tableLink }
         let token = try await accessToken(configuration)
         return try await collectionFields(for: table, token: token).fields
+    }
+
+    public func applyArticleTemplate(_ configuration: FeishuConfiguration) async throws -> FeishuArticleTemplateResult {
+        guard let table = FeishuTableLink(configuration.tableURL) else { throw FeishuError.tableLink }
+        let token = try await accessToken(configuration)
+        var schema = try await collectionFields(for: table, token: token)
+        var mapping = FeishuFieldMapping(suggesting: schema.fields, preserving: configuration.fieldMapping)
+        var occupiedNames = Set(schema.fields.map(\.name))
+        var addedCount = 0
+
+        for field in FeishuArticleField.allCases where mapping[field] == nil {
+            let name = field.templateName(avoiding: occupiedNames)
+            let result: FieldCreationResult = try await request(
+                schema.path + "/fields", token: token,
+                body: ["field_name": name, "type": field.templateType]
+            )
+            guard field.accepts(result.field), occupiedNames.insert(result.field.name).inserted,
+                  !schema.fields.contains(where: { $0.id == result.field.id }) else {
+                throw FeishuError.invalidResponse
+            }
+            schema.fields.append(result.field)
+            mapping[field] = result.field.id
+            addedCount += 1
+        }
+        return .init(fields: schema.fields, mapping: mapping, addedCount: addedCount)
     }
 
     /// Checks credentials and reads configured destinations without creating any content.
@@ -318,7 +349,7 @@ public struct FeishuClient: Sendable {
         let (data, status) = try await send(request)
         if !(200..<300).contains(status) {
             if let error = try? decode(APIStatus.self, from: data), error.code != 0 {
-                throw Self.apiError(error, path: path)
+                throw Self.apiError(error, path: path, writes: body != nil)
             }
             throw FeishuError.http(status)
         }
@@ -331,7 +362,7 @@ public struct FeishuClient: Sendable {
         let data = try await responseData(path, token: token, body: body, query: query)
         // Some API errors include a differently shaped "data" field. Check code first.
         let status = try decode(APIStatus.self, from: data)
-        guard status.code == 0 else { throw Self.apiError(status, path: path) }
+        guard status.code == 0 else { throw Self.apiError(status, path: path, writes: body != nil) }
         return try decode(APIResult<T>.self, from: data).data
     }
 
@@ -394,9 +425,9 @@ public struct FeishuClient: Sendable {
         return ["block_type": type, key: ["elements": elements]]
     }
 
-    private static func apiError(_ status: APIStatus, path: String) -> FeishuError {
+    private static func apiError(_ status: APIStatus, path: String, writes: Bool = false) -> FeishuError {
         guard status.code == 99991672 else { return .api(status.code) }
-        let (operation, recommended) = permissionContext(for: path)
+        let (operation, recommended) = permissionContext(for: path, writes: writes)
         var seen = Set<String>()
         let scopes = (status.error?.permission_violations ?? []).compactMap { violation -> String? in
             guard violation.type == "action_scope_required", let name = violation.subject,
@@ -412,7 +443,7 @@ public struct FeishuClient: Sendable {
         return .missingScopes(operation: operation, scopes: scopes, suggested: suggested)
     }
 
-    private static func permissionContext(for path: String) -> (operation: String, recommended: String?) {
+    private static func permissionContext(for path: String, writes: Bool) -> (operation: String, recommended: String?) {
         switch path {
         case "/wiki/v2/spaces/get_node": return ("读取知识库节点", "wiki:node:read")
         case "/drive/v1/files": return ("读取文件夹或云空间", "space:document:retrieve")
@@ -421,7 +452,9 @@ public struct FeishuClient: Sendable {
         default: break
         }
         if path.hasSuffix("/tables") { return ("列出多维表格中的数据表", "base:table:read") }
-        if path.hasSuffix("/fields") { return ("读取收藏字段", "base:field:read") }
+        if path.hasSuffix("/fields") {
+            return writes ? ("新增收藏字段", "base:field:create") : ("读取收藏字段", "base:field:read")
+        }
         if path.hasSuffix("/records") { return ("写入收藏记录", "base:record:create") }
         if path.hasSuffix("/children") { return ("写入飞书文档正文", "docx:document:write_only") }
         return ("调用飞书接口", nil)
@@ -462,6 +495,9 @@ public struct FeishuClient: Sendable {
     }
     private struct FolderContents: Decodable {
         let has_more: Bool
+    }
+    private struct FieldCreationResult: Decodable {
+        let field: FeishuTableField
     }
     private struct RecordResult: Decodable {
         struct Record: Decodable { let record_id: String }
