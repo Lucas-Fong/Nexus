@@ -4,6 +4,34 @@ import NotchUsageCore
 @MainActor
 enum NotionCollectionCoordinatorTests {
     static func run() async {
+        await TestCase.run("Notion 收藏协调器：关闭 PicGo 时保留正文图片与封面的原始链接") {
+            let coverURL = URL(string: "https://cdn.example.com/cover.jpg")!
+            let original = article(coverURL: coverURL)
+            let writer = RecordingNotionWriter(fullResult: .success(.fullSaved))
+            let coordinator = NotionCollectionCoordinator(writer: writer)
+
+            TestCase.expectEqual(await coordinator.save(original), .savedToNotion)
+            TestCase.expectEqual(await writer.fullArticles.first?.nodes, original.nodes)
+            TestCase.expectEqual(await writer.fullArticles.first?.metadata.coverURL, coverURL)
+            TestCase.expectEqual(await writer.minimumWriteCount, 0)
+        }
+
+        await TestCase.run("Notion 收藏协调器：关闭 PicGo 时 Canvas 仅保存链接并清理截图") {
+            let root = try CanvasCaptureAsset.makeBatchDirectory()
+            let screenshot = root.appendingPathComponent("page-001.png")
+            try Data("screenshot".utf8).write(to: screenshot)
+            guard let asset = CanvasCaptureAsset(fileURL: screenshot, pageNumber: 1, allowedRoot: root) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            let writer = RecordingNotionWriter(fullResult: .success(.fullSaved))
+            let coordinator = NotionCollectionCoordinator(writer: writer)
+
+            TestCase.expectEqual(await coordinator.save(canvasArticle([asset])), .savedLinkOnly)
+            TestCase.expectEqual(await writer.fullWriteCount, 0)
+            TestCase.expectEqual(await writer.minimumWriteCount, 1)
+            TestCase.expectEqual(FileManager.default.fileExists(atPath: root.path), false)
+        }
+
         await TestCase.run("Notion 收藏协调器：Canvas 报告页全部转存后才写入，完成后清理截图") {
             let root = try CanvasCaptureAsset.makeBatchDirectory()
             let first = root.appendingPathComponent("page-001.png")
@@ -149,7 +177,7 @@ enum NotionCollectionCoordinatorTests {
         }
     }
 
-    private static func article(withSecondImage: Bool = false) -> WebArticle {
+    private static func article(withSecondImage: Bool = false, coverURL: URL? = nil) -> WebArticle {
         let first = URL(string: "https://cdn.example.com/one.jpg")!
         let nodes: [WebArticleNode] = [
             .paragraph("第一段"),
@@ -160,7 +188,7 @@ enum NotionCollectionCoordinatorTests {
             .paragraph("第二段")
         ]
         return WebArticle.validated(
-            metadata: .init(title: "文章标题", sourceURL: URL(string: "https://example.com/article")!),
+            metadata: .init(title: "文章标题", sourceURL: URL(string: "https://example.com/article")!, coverURL: coverURL),
             nodes: nodes
         )!
     }

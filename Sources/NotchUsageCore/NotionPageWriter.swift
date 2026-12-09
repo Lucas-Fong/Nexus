@@ -139,7 +139,7 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
         let pageID = try await createPage(
             article: article,
             schema: schema,
-            initialChildren: [minimumLinkBlock()]
+            initialChildren: [minimumLinkBlock(for: article)]
         )
         try await verify(pageID: pageID, article: article, schema: schema)
         return .minimumLinkSaved
@@ -353,11 +353,18 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
         return .code(language: Self.notionCodeLanguage(language), text: text)
     }
 
-    private func minimumLinkBlock() -> [String: Any] {
-        [
+    private func minimumLinkBlock(for article: WebArticle) -> [String: Any] {
+        let hasCanvasPages = article.nodes.contains { node in
+            if case .canvasPage = node { return true }
+            return false
+        }
+        let note = hasCanvasPages
+            ? "PicGo 转存已关闭，已保存原始链接。"
+            : "正文未能解析，已保存原始链接。"
+        return [
             "object": "block",
             "type": "paragraph",
-            "paragraph": ["rich_text": Self.richText("正文未能解析，已保存原始链接。")]
+            "paragraph": ["rich_text": Self.richText(note)]
         ]
     }
 

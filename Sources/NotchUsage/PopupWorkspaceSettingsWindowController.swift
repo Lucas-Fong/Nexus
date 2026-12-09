@@ -163,6 +163,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
         collectionDestinationStore: any CollectionDestinationStoring,
         collectionConfigurationStore: any CollectionConfigurationStoring,
         notionCollectionConfigurationStore: any NotionCollectionConfigurationStoring,
+        picGoCollectionConfigurationStore: FilePicGoCollectionConfigurationStore,
         feishuConfigurationStore: FileFeishuConfigurationStore,
         onFeishuConfigurationChanged: @escaping () -> Void,
         notionMeetingNotesConfigurationStore: any NotionMeetingNotesConfigurationStoring,
@@ -196,6 +197,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
             collectionDestinationStore: collectionDestinationStore,
             collectionConfigurationStore: collectionConfigurationStore,
             notionCollectionConfigurationStore: notionCollectionConfigurationStore,
+            picGoCollectionConfigurationStore: picGoCollectionConfigurationStore,
             feishuConfigurationStore: feishuConfigurationStore,
             onFeishuConfigurationChanged: onFeishuConfigurationChanged,
             notionMeetingNotesConfigurationStore: notionMeetingNotesConfigurationStore,
@@ -264,6 +266,7 @@ private struct PopupWorkspaceSettingsView: View {
     let collectionDestinationStore: any CollectionDestinationStoring
     let collectionConfigurationStore: any CollectionConfigurationStoring
     let notionCollectionConfigurationStore: any NotionCollectionConfigurationStoring
+    let picGoCollectionConfigurationStore: FilePicGoCollectionConfigurationStore
     let feishuConfigurationStore: FileFeishuConfigurationStore
     let onFeishuConfigurationChanged: () -> Void
     let notionMeetingNotesConfigurationStore: any NotionMeetingNotesConfigurationStoring
@@ -587,11 +590,13 @@ private struct PopupWorkspaceSettingsView: View {
         }
     }
 
+    @ViewBuilder
     private var collectionSettingsSection: some View {
         WebCollectionSettingsView(
             isEnabled: preferenceBinding(\.webCollectionEnabled),
             destinationStore: collectionDestinationStore
         )
+        PicGoCollectionSettingsView(store: picGoCollectionConfigurationStore)
     }
 
     private var tickTickConnection: some View {

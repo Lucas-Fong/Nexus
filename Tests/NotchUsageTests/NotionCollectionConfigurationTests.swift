@@ -17,7 +17,7 @@ enum NotionCollectionConfigurationTests {
             TestCase.expectNil(NotionCollectionConfiguration.dataSourceID(from: "not-a-data-source"))
         }
 
-        TestCase.run("Notion 收藏配置：旧 PicGo 路径仍保留 Notion 收藏位置但不会启用投放") {
+        TestCase.run("Notion 收藏配置：旧 PicGo 路径无需补配图床即可使用 Notion") {
             let legacy: [String: Any] = [
                 "token": "legacy-token-not-printed",
                 "dataSourceID": "3d21ae8d-910d-425e-a983-d8ee152c283a",
@@ -30,7 +30,7 @@ enum NotionCollectionConfigurationTests {
             let configuration = try JSONDecoder().decode(NotionCollectionConfiguration.self, from: data)
             TestCase.expectEqual(configuration.dataSourceID, "3d21ae8d-910d-425e-a983-d8ee152c283a")
             TestCase.expectEqual(configuration.titleProperty, "title")
-            TestCase.expectEqual(configuration.isReady, false)
+            TestCase.expectEqual(configuration.isReady, true)
         }
 
         TestCase.run("Notion 收藏配置：保存后不回填 Token") {
@@ -40,20 +40,12 @@ enum NotionCollectionConfigurationTests {
             let configuration = fixture.configuration(token: token)
             try fixture.store.save(configuration)
 
-            var presentation = NotionCollectionConfigurationPresentation(store: fixture.store)
+            let presentation = NotionCollectionConfigurationPresentation(store: fixture.store)
             TestCase.expectEqual(presentation.token, "")
             TestCase.expectEqual(presentation.isConfigured, true)
             TestCase.expectEqual(presentation.tokenStatus, "Notion 已授权")
             TestCase.expectEqual(presentation.dataSourceID, configuration.dataSourceID)
 
-            presentation.token = token
-            presentation.picGo = .init(
-                token: "github-token",
-                repository: "owner/repository",
-                branch: "main",
-                directory: "images",
-                customURL: ""
-            )
             TestCase.expectEqual(presentation.isReady, true)
         }
 
@@ -67,18 +59,40 @@ enum NotionCollectionConfigurationTests {
             try fixture.store.save(fixture.configuration())
             let stored = NotionCollectionConfigurationPresentation(store: fixture.store)
             TestCase.expectEqual(stored.saveReadinessMessage, "配置已完整，可以保存。")
+        }
 
-            try fixture.store.save(.init(
-                token: "legacy-token-not-printed",
-                dataSourceID: "3d21ae8d-910d-425e-a983-d8ee152c283a",
-                titleProperty: "Name",
-                linkProperty: "Link",
-                originalLinkProperty: "原链接",
-                picGo: .empty
-            ))
-            let legacy = NotionCollectionConfigurationPresentation(store: fixture.store)
-            TestCase.expectEqual(legacy.tokenStatus, "Notion 已授权")
-            TestCase.expectEqual(legacy.saveReadinessMessage, "请补充 PicGo 图床信息。")
+        TestCase.run("网页收藏配置：旧图床迁移为独立设置，保留 Notion 授权与字段") {
+            let fixture = try NotionCollectionConfigurationFixture()
+            defer { fixture.cleanup() }
+            let notion = fixture.configuration()
+            let github = PicGoGitHubConfigurationTests.validConfiguration()
+            try fixture.writeLegacyConfiguration(notion: notion, github: github)
+            let picGoStore = FilePicGoCollectionConfigurationStore(applicationSupportRoot: fixture.root)
+
+            TestCase.expectEqual(try picGoStore.load(), .init(isEnabled: true, github: github))
+            TestCase.expectEqual(try fixture.store.load(), notion)
+            TestCase.expectEqual(try fixture.permissions(of: fixture.directory.appendingPathComponent("picgo-collection.json")), 0o600)
+            let migrated = try JSONSerialization.jsonObject(with: Data(contentsOf: fixture.file)) as? [String: Any]
+            TestCase.expectNil(migrated?["picGo"])
+
+            try picGoStore.save(.init(isEnabled: false, github: github))
+            TestCase.expectEqual(try picGoStore.load(), .init(isEnabled: false, github: github))
+            TestCase.expectEqual(try fixture.store.load(), notion)
+            try picGoStore.clear()
+            TestCase.expectEqual(try picGoStore.load(), .disabled)
+            TestCase.expectEqual(try fixture.store.load(), notion)
+        }
+
+        TestCase.run("网页收藏配置：先清除 Notion 也能保留已有 PicGo") {
+            let fixture = try NotionCollectionConfigurationFixture()
+            defer { fixture.cleanup() }
+            let github = PicGoGitHubConfigurationTests.validConfiguration()
+            try fixture.writeLegacyConfiguration(notion: fixture.configuration(), github: github)
+            try fixture.store.clear()
+
+            let picGoStore = FilePicGoCollectionConfigurationStore(applicationSupportRoot: fixture.root)
+            TestCase.expectNil(try fixture.store.load())
+            TestCase.expectEqual(try picGoStore.load(), .init(isEnabled: true, github: github))
         }
 
         TestCase.run("Notion 收藏配置：目录与文件限制为私有权限") {
@@ -147,15 +161,15 @@ private struct NotionCollectionConfigurationFixture {
             dataSourceID: "3d21ae8d-910d-425e-a983-d8ee152c283a",
             titleProperty: "Name",
             linkProperty: "Link",
-            originalLinkProperty: "原链接",
-            picGo: .init(
-                token: "github-token",
-                repository: "owner/repository",
-                branch: "main",
-                directory: "images",
-                customURL: ""
-            )
+            originalLinkProperty: "原链接"
         )
+    }
+
+    func writeLegacyConfiguration(notion: NotionCollectionConfiguration, github: PicGoGitHubConfiguration) throws {
+        try store.save(notion)
+        var legacy = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
+        legacy["picGo"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(github))
+        try JSONSerialization.data(withJSONObject: legacy).write(to: file)
     }
 
     func permissions(of url: URL) throws -> Int {

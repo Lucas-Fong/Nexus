@@ -11,11 +11,6 @@ struct NotionCollectionConfigurationView: View {
     @State private var isAuthorizing = false
     @State private var isLoadingDataSources = false
     @State private var dataSources: [NotionDataSourceChoice] = []
-    @State private var picGoToken = ""
-    @State private var picGoRepository = ""
-    @State private var picGoBranch = "main"
-    @State private var picGoDirectory = "images"
-    @State private var picGoCustomURL = ""
 
     init(
         store: any NotionCollectionConfigurationStoring,
@@ -29,24 +24,18 @@ struct NotionCollectionConfigurationView: View {
         self.onConfigurationChanged = onConfigurationChanged
         let initial = NotionCollectionConfigurationPresentation(store: store)
         _presentation = State(initialValue: initial)
-        _picGoToken = State(initialValue: initial.picGo.token)
-        _picGoRepository = State(initialValue: initial.picGo.repository)
-        _picGoBranch = State(initialValue: initial.picGo.branch.isEmpty ? "main" : initial.picGo.branch)
-        _picGoDirectory = State(initialValue: initial.picGo.directory.isEmpty ? "images" : initial.picGo.directory)
-        _picGoCustomURL = State(initialValue: initial.picGo.customURL)
     }
 
     var body: some View {
         GroupBox("网页收藏") {
             VStack(alignment: .leading, spacing: 13) {
-                Text("Nexus 会提取网页正文，将图片按原顺序转存到 PicGo，再将内容写入所选 Notion 数据源。")
+                Text("Nexus 会提取网页正文并写入所选 Notion 数据源。")
                     .font(.callout)
                     .foregroundStyle(.secondary)
 
                 notionAuthorizationSection
                 notionTargetSection
                 advancedNotionTargetSection
-                picGoSection
 
                 HStack(spacing: 12) {
                     Text(statusMessage.isEmpty ? presentation.saveReadinessMessage : statusMessage)
@@ -57,11 +46,6 @@ struct NotionCollectionConfigurationView: View {
                         do {
                             try store.clear()
                             presentation = NotionCollectionConfigurationPresentation(store: store)
-                            picGoToken = ""
-                            picGoRepository = ""
-                            picGoBranch = "main"
-                            picGoDirectory = "images"
-                            picGoCustomURL = ""
                             statusMessage = "已清除 Nexus 中的 Notion 配置。"
                             onConfigurationChanged()
                         } catch {
@@ -69,7 +53,7 @@ struct NotionCollectionConfigurationView: View {
                         }
                     }
                     .disabled(!presentation.isConfigured)
-                    Button("保存配置") { save() }
+                    Button("保存 Notion 配置") { save() }
                         .buttonStyle(.borderedProminent)
                 }
             }
@@ -149,31 +133,10 @@ struct NotionCollectionConfigurationView: View {
         }
     }
 
-    private var picGoSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("PicGo 图床").font(.subheadline.weight(.medium))
-            Text("直接填写 GitHub 图床信息；信息保存在 Nexus 本机私有配置，上传期间会额外生成临时 PicGo 配置并在完成后清理。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            field("GitHub Token", placeholder: "GitHub fine-grained Token", secure: true, text: $picGoToken)
-            field("GitHub 仓库", placeholder: "owner/repository", text: $picGoRepository)
-            HStack(spacing: 12) {
-                field("GitHub 分支", placeholder: "main", text: $picGoBranch)
-                field("图片目录", placeholder: "images", text: $picGoDirectory)
-            }
-            field("自定义图片地址（可选）", placeholder: "https://cdn.example.com", text: $picGoCustomURL)
-        }
-    }
-
-    @ViewBuilder
-    private func field(_ label: String, placeholder: String, secure: Bool = false, text: Binding<String>) -> some View {
+    private func field(_ label: String, placeholder: String, text: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.subheadline.weight(.medium))
-            if secure {
-                TokenSecureField(text: text, placeholder: placeholder).frame(height: 26)
-            } else {
-                TextField(placeholder, text: text)
-            }
+            TextField(placeholder, text: text)
         }
     }
 
@@ -189,7 +152,7 @@ struct NotionCollectionConfigurationView: View {
             presentation = NotionCollectionConfigurationPresentation(store: store)
             statusMessage = configuration.isReady
                 ? "已保存到 Nexus 本机配置。"
-                : "已保存；\(readinessMessage(for: configuration))"
+                : "已保存。\(presentation.saveReadinessMessage)"
             onConfigurationChanged()
         } catch {
             statusMessage = "无法保存本机配置，请检查输入和应用权限。"
@@ -278,21 +241,7 @@ struct NotionCollectionConfigurationView: View {
             dataSourceID: presentation.dataSourceID,
             titleProperty: presentation.titleProperty,
             linkProperty: presentation.linkProperty,
-            originalLinkProperty: presentation.originalLinkProperty,
-            picGo: .init(
-                token: picGoToken,
-                repository: picGoRepository,
-                branch: picGoBranch,
-                directory: picGoDirectory,
-                customURL: picGoCustomURL
-            )
+            originalLinkProperty: presentation.originalLinkProperty
         )
-    }
-
-    private func readinessMessage(for configuration: NotionCollectionConfiguration) -> String {
-        guard !configuration.token.isEmpty else { return "请先授权 Notion。" }
-        guard configuration.hasNotionTarget else { return "请补充 Notion 收藏位置。" }
-        guard configuration.picGo.isValid else { return "请补充 PicGo 图床信息。" }
-        return "配置已完整，可以保存。"
     }
 }

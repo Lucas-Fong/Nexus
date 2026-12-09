@@ -380,14 +380,7 @@ enum NotionPageWriterTests {
             dataSourceID: "3d21ae8d-910d-425e-a983-d8ee152c283a",
             titleProperty: "Name",
             linkProperty: linkProperty,
-            originalLinkProperty: originalLinkProperty,
-            picGo: .init(
-                token: "github-token",
-                repository: "owner/repository",
-                branch: "main",
-                directory: "images",
-                customURL: ""
-            )
+            originalLinkProperty: originalLinkProperty
         )
     }
 

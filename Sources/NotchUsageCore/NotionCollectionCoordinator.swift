@@ -1,9 +1,9 @@
 import Foundation
 
-/// Coordinates an already captured article. A complete article is written only after every image
-/// has been hosted; an incomplete image batch falls back to a verified source-link collection.
+/// Saves a captured article with its original image URLs or with the configured image uploader.
+/// Local Canvas screenshots require hosting to become Notion image blocks.
 public struct NotionCollectionCoordinator: Sendable {
-    private let imageUploader: any ArticleImageUploading
+    private let imageUploader: (any ArticleImageUploading)?
     private let canvasAssetUploader: (any CanvasCaptureAssetUploading)?
     private let writer: any NotionPageWriting
     private let onImageUploadStarted: @Sendable (Int) -> Void
@@ -12,7 +12,7 @@ public struct NotionCollectionCoordinator: Sendable {
     private let onFullWriteFailure: @Sendable (NotionPageWriterError) -> Void
 
     public init(
-        imageUploader: any ArticleImageUploading,
+        imageUploader: (any ArticleImageUploading)? = nil,
         canvasAssetUploader: (any CanvasCaptureAssetUploading)? = nil,
         writer: any NotionPageWriting,
         onImageUploadStarted: @escaping @Sendable (Int) -> Void = { _ in },
@@ -38,7 +38,7 @@ public struct NotionCollectionCoordinator: Sendable {
             return await saveCanvasReport(article, assets: canvasAssets)
         }
         let originalImages = article.imageURLsForHosting
-        if !originalImages.isEmpty {
+        if let imageUploader, !originalImages.isEmpty {
             do {
                 onImageUploadStarted(originalImages.count)
                 let mapping = try await imageUploader.upload(images: originalImages, referrer: article.metadata.sourceURL)
@@ -62,6 +62,9 @@ public struct NotionCollectionCoordinator: Sendable {
         assets: [CanvasCaptureAsset]
     ) async -> CollectionSubmissionResult {
         defer { CanvasCaptureAsset.removeBatch(containing: assets) }
+        guard imageUploader != nil || canvasAssetUploader != nil else {
+            return await saveMinimumLink(article)
+        }
         guard let canvasAssetUploader else {
             onImageUploadFailure(assets.count)
             return .failed

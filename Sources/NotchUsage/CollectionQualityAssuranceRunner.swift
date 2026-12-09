@@ -16,6 +16,7 @@ final class CollectionQualityAssuranceRunner {
     }
 
     private let configurationStore = FileNotionCollectionConfigurationStore()
+    private let picGoConfigurationStore = FilePicGoCollectionConfigurationStore()
     private let runtimeConfigurationStore = PicGoRuntimeConfigurationStore()
     private let webCaptureSession = WebCaptureSession()
     private let maximumAttemptsPerCandidate = 2
@@ -57,7 +58,7 @@ final class CollectionQualityAssuranceRunner {
 
         for candidate in candidates.dropFirst(candidateStartIndex) where passedCandidates.count < targetSuccessCount {
             attemptedCandidates.append(candidate.name)
-            let result = await verify(candidate, configuration: configuration, writer: writer)
+            let result = await verify(candidate, writer: writer)
             if result == .passed {
                 passedCandidates.append(candidate.name)
                 report("passed \(passedCandidates.count)/\(targetSuccessCount) \(candidate.name)")
@@ -74,7 +75,6 @@ final class CollectionQualityAssuranceRunner {
 
     private func verify(
         _ candidate: Candidate,
-        configuration: NotionCollectionConfiguration,
         writer: NotionPageWriter
     ) async -> AttemptResult {
         for attempt in 1...maximumAttemptsPerCandidate {
@@ -83,11 +83,8 @@ final class CollectionQualityAssuranceRunner {
             do {
                 let capturedArticle = try await webCaptureSession.capture(url: candidate.url)
                 report("captured \(candidate.name) attempt=\(attempt)")
-                let articleForWrite = try await articleWithHostedImages(
-                    from: capturedArticle,
-                    configuration: configuration
-                )
-                report("images_hosted \(candidate.name) attempt=\(attempt)")
+                let articleForWrite = try await prepareImages(in: capturedArticle)
+                report("images_prepared \(candidate.name) attempt=\(attempt)")
                 let receipt = try await writer.writeFullWithReceipt(articleForWrite)
                 report("page_written \(candidate.name) attempt=\(attempt)")
                 if try await writer.matchesSavedContent(pageID: receipt.pageID, article: articleForWrite) {
@@ -115,24 +112,31 @@ final class CollectionQualityAssuranceRunner {
         return "unknown"
     }
 
-    private func articleWithHostedImages(
-        from article: WebArticle,
-        configuration: NotionCollectionConfiguration
-    ) async throws -> WebArticle {
-        let sourceImages = article.nodes.compactMap { node -> URL? in
-            guard case let .image(sourceURL, _) = node else { return nil }
-            return sourceURL
+    private func prepareImages(in article: WebArticle) async throws -> WebArticle {
+        let canvasAssets = article.nodes.compactMap { node -> CanvasCaptureAsset? in
+            guard case let .canvasPage(asset) = node else { return nil }
+            return asset
         }
-        guard !sourceImages.isEmpty else { return article }
+        defer { CanvasCaptureAsset.removeBatch(containing: canvasAssets) }
+        let sourceImages = article.imageURLsForHosting
+        guard !sourceImages.isEmpty || !canvasAssets.isEmpty else { return article }
 
-        let runtimeConfigurationURL = try runtimeConfigurationStore.write(configuration.picGo)
+        let picGo = try picGoConfigurationStore.load()
+        guard picGo.isEnabled else {
+            guard canvasAssets.isEmpty else { throw PicGoImageUploaderError.invalidConfiguration }
+            return article
+        }
+        let runtimeConfigurationURL = try runtimeConfigurationStore.write(picGo.github)
         defer { try? runtimeConfigurationStore.clear() }
-        let uploaded = try await PicGoImageUploader(picGoConfigPath: runtimeConfigurationURL.path).upload(
-            images: sourceImages,
-            referrer: article.metadata.sourceURL
-        )
-        guard sourceImages.allSatisfy({ uploaded[$0] != nil }),
-              let rewritten = article.replacingImageURLs(uploaded, omittingUnmappedImages: false) else {
+        let uploader = PicGoImageUploader(picGoConfigPath: runtimeConfigurationURL.path)
+        let uploaded = if canvasAssets.isEmpty {
+            try await uploader.upload(images: sourceImages, referrer: article.metadata.sourceURL)
+        } else {
+            try await uploader.upload(canvasAssets: canvasAssets)
+        }
+        let expectedURLs = canvasAssets.isEmpty ? sourceImages : canvasAssets.map(\.fileURL)
+        guard expectedURLs.allSatisfy({ uploaded[$0] != nil }),
+              let rewritten = article.replacingImageURLs(uploaded) else {
             throw PicGoImageUploaderError.invalidResponse
         }
         return rewritten

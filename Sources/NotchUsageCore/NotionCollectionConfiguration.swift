@@ -7,42 +7,19 @@ public struct NotionCollectionConfiguration: Codable, Equatable, Sendable {
     public let titleProperty: String
     public let linkProperty: String
     public let originalLinkProperty: String
-    public let picGo: PicGoGitHubConfiguration
 
     public init(
         token: String,
         dataSourceID: String,
         titleProperty: String,
         linkProperty: String,
-        originalLinkProperty: String,
-        picGo: PicGoGitHubConfiguration
+        originalLinkProperty: String
     ) {
         self.token = token.trimmingCharacters(in: .whitespacesAndNewlines)
         self.dataSourceID = Self.dataSourceID(from: dataSourceID) ?? dataSourceID.trimmingCharacters(in: .whitespacesAndNewlines)
         self.titleProperty = titleProperty.trimmingCharacters(in: .whitespacesAndNewlines)
         self.linkProperty = linkProperty.trimmingCharacters(in: .whitespacesAndNewlines)
         self.originalLinkProperty = originalLinkProperty.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.picGo = picGo
-    }
-
-    /// Compatibility initializer for the retired manual PicGo configuration path. It preserves
-    /// the Notion target when reading/updating an old configuration but cannot enable a drop.
-    public init(
-        token: String,
-        dataSourceID: String,
-        titleProperty: String,
-        linkProperty: String,
-        originalLinkProperty: String,
-        picGoConfigPath: String
-    ) {
-        self.init(
-            token: token,
-            dataSourceID: dataSourceID,
-            titleProperty: titleProperty,
-            linkProperty: linkProperty,
-            originalLinkProperty: originalLinkProperty,
-            picGo: .empty
-        )
     }
 
     public var hasNotionTarget: Bool {
@@ -50,22 +27,17 @@ public struct NotionCollectionConfiguration: Codable, Equatable, Sendable {
     }
 
     public var isReady: Bool {
-        !token.isEmpty &&
-            hasNotionTarget &&
-            picGo.isValid
+        !token.isEmpty && hasNotionTarget
     }
 
     public var isValid: Bool { isReady }
 
     public var isPersistable: Bool {
-        !token.isEmpty || hasNotionTarget || picGo.hasInput
+        !token.isEmpty || hasNotionTarget
     }
 
-    /// Retained only so a staged UI migration can compile; it intentionally has no usable path.
-    public var picGoConfigPath: String { "" }
-
     private enum CodingKeys: String, CodingKey {
-        case token, dataSourceID, titleProperty, linkProperty, originalLinkProperty, picGo
+        case token, dataSourceID, titleProperty, linkProperty, originalLinkProperty
     }
 
     public init(from decoder: Decoder) throws {
@@ -75,8 +47,7 @@ public struct NotionCollectionConfiguration: Codable, Equatable, Sendable {
             dataSourceID: try container.decodeIfPresent(String.self, forKey: .dataSourceID) ?? "",
             titleProperty: try container.decodeIfPresent(String.self, forKey: .titleProperty) ?? "",
             linkProperty: try container.decodeIfPresent(String.self, forKey: .linkProperty) ?? "",
-            originalLinkProperty: try container.decodeIfPresent(String.self, forKey: .originalLinkProperty) ?? "",
-            picGo: try container.decodeIfPresent(PicGoGitHubConfiguration.self, forKey: .picGo) ?? .empty
+            originalLinkProperty: try container.decodeIfPresent(String.self, forKey: .originalLinkProperty) ?? ""
         )
     }
 
@@ -87,7 +58,6 @@ public struct NotionCollectionConfiguration: Codable, Equatable, Sendable {
         try container.encode(titleProperty, forKey: .titleProperty)
         try container.encode(linkProperty, forKey: .linkProperty)
         try container.encode(originalLinkProperty, forKey: .originalLinkProperty)
-        try container.encode(picGo, forKey: .picGo)
     }
 
     public static func dataSourceID(from input: String) -> String? {
@@ -124,12 +94,14 @@ public enum NotionCollectionConfigurationStoreError: Error, Equatable, Sendable 
 
 public struct FileNotionCollectionConfigurationStore: NotionCollectionConfigurationStoring, Sendable {
     private let file: NexusPrivateJSONFile
+    private let picGoStore: FilePicGoCollectionConfigurationStore
 
     public init(
         applicationSupportRoot: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!,
         expectedUserID: uid_t = getuid()
     ) {
         file = .init(applicationSupportRoot: applicationSupportRoot, fileName: "notion-collection.json", expectedUserID: expectedUserID)
+        picGoStore = .init(applicationSupportRoot: applicationSupportRoot, expectedUserID: expectedUserID)
     }
 
     public func load() throws -> NotionCollectionConfiguration? {
@@ -151,6 +123,7 @@ public struct FileNotionCollectionConfigurationStore: NotionCollectionConfigurat
             throw NotionCollectionConfigurationStoreError.invalidConfiguration
         }
         do {
+            try picGoStore.migrateLegacyConfiguration()
             try file.save(JSONEncoder().encode(configuration))
         } catch {
             throw mapped(error)
@@ -159,6 +132,7 @@ public struct FileNotionCollectionConfigurationStore: NotionCollectionConfigurat
 
     public func clear() throws {
         do {
+            try picGoStore.migrateLegacyConfiguration()
             try file.clear()
         } catch {
             throw mapped(error)
@@ -180,8 +154,6 @@ public struct NotionCollectionConfigurationPresentation: Sendable {
     public var titleProperty = "Name"
     public var linkProperty = "Link"
     public var originalLinkProperty = "原链接"
-    public var picGoConfigPath = ""
-    public var picGo = PicGoGitHubConfiguration.empty
 
     private let wasConfigured: Bool
     private let hasStoredAuthorization: Bool
@@ -198,7 +170,6 @@ public struct NotionCollectionConfigurationPresentation: Sendable {
         titleProperty = configuration.titleProperty
         linkProperty = configuration.linkProperty
         originalLinkProperty = configuration.originalLinkProperty
-        picGo = configuration.picGo
     }
 
     public var isConfigured: Bool { wasConfigured }
@@ -217,8 +188,7 @@ public struct NotionCollectionConfigurationPresentation: Sendable {
             dataSourceID: dataSourceID,
             titleProperty: titleProperty,
             linkProperty: linkProperty,
-            originalLinkProperty: originalLinkProperty,
-            picGo: picGo
+            originalLinkProperty: originalLinkProperty
         ).isReady
     }
 
@@ -226,16 +196,7 @@ public struct NotionCollectionConfigurationPresentation: Sendable {
     /// instead of disabling that action and stranding an in-progress configuration.
     public var saveReadinessMessage: String {
         guard hasAuthorization else { return "请先授权 Notion。" }
-        let target = NotionCollectionConfiguration(
-            token: "authorization-status-only",
-            dataSourceID: dataSourceID,
-            titleProperty: titleProperty,
-            linkProperty: linkProperty,
-            originalLinkProperty: originalLinkProperty,
-            picGo: .empty
-        )
-        guard target.hasNotionTarget else { return "请补充 Notion 收藏位置。" }
-        guard picGo.isValid else { return "请补充 PicGo 图床信息。" }
+        guard isReady else { return "请补充 Notion 收藏位置。" }
         return "配置已完整，可以保存。"
     }
 }

@@ -141,6 +141,7 @@ public enum NexusErrorLogEvent: Equatable, Sendable {
     case webCaptureFailed
     case webCaptureStaticDocumentUnavailable
     case webCaptureStaticDocumentRejected
+    case picGoCollectionConfigurationFailed
     case picGoRuntimeConfigurationStarted
     case picGoRuntimeConfigurationFailed
     case picGoImageUploadStarted
@@ -167,7 +168,7 @@ public enum NexusErrorLogEvent: Equatable, Sendable {
         case .webCaptureStarted, .webCaptureSucceeded, .webCaptureFailed,
              .webCaptureStaticDocumentUnavailable, .webCaptureStaticDocumentRejected:
             "网页收藏"
-        case .picGoRuntimeConfigurationStarted, .picGoRuntimeConfigurationFailed,
+        case .picGoCollectionConfigurationFailed, .picGoRuntimeConfigurationStarted, .picGoRuntimeConfigurationFailed,
              .picGoImageUploadStarted, .picGoImageUploadSucceeded, .picGoImageUploadFailed:
             "PicGo"
         case .notionSchemaCheckStarted, .notionSchemaCheckFailed,
@@ -186,7 +187,8 @@ public enum NexusErrorLogEvent: Equatable, Sendable {
     public var level: NexusLogLevel {
         switch self {
         case .webCaptureFailed, .webCaptureStaticDocumentUnavailable, .webCaptureStaticDocumentRejected,
-             .picGoRuntimeConfigurationFailed, .picGoImageUploadFailed, .notionSchemaCheckFailed,
+             .picGoCollectionConfigurationFailed, .picGoRuntimeConfigurationFailed, .picGoImageUploadFailed,
+             .notionSchemaCheckFailed,
              .notionCollectionWriteFailed,
              .notionFallbackWriteFailed, .cuboxSubmissionFailed, .codexDispatchFailed,
              .errorLogExportFailed:
@@ -215,6 +217,8 @@ public enum NexusErrorLogEvent: Equatable, Sendable {
             "公众号公开正文未返回"
         case .webCaptureStaticDocumentRejected:
             "公众号静态正文未通过结构校验"
+        case .picGoCollectionConfigurationFailed:
+            "PicGo 图床配置读取失败"
         case .picGoRuntimeConfigurationStarted:
             "开始生成 PicGo 临时配置"
         case .picGoRuntimeConfigurationFailed:

@@ -124,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let feishuClient = FeishuClient()
     private var isCreatingFeishuDocument = false
     private let notionMeetingNotesConfigurationStore = FileNotionMeetingNotesConfigurationStore()
+    private let picGoCollectionConfigurationStore = FilePicGoCollectionConfigurationStore()
     private let picGoRuntimeConfigurationStore = PicGoRuntimeConfigurationStore()
     private let picGoCoreWorker = PicGoCoreWorker()
     private let notionMeetingNotesGlobalHotKey = NotionMeetingNotesGlobalHotKey()
@@ -610,6 +611,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             collectionDestinationStore: collectionDestinationStore,
             collectionConfigurationStore: collectionConfigurationStore,
             notionCollectionConfigurationStore: notionCollectionConfigurationStore,
+            picGoCollectionConfigurationStore: picGoCollectionConfigurationStore,
             feishuConfigurationStore: feishuConfigurationStore,
             onFeishuConfigurationChanged: { [weak self] in self?.refreshFeishuConnectionStatus() },
             notionMeetingNotesConfigurationStore: notionMeetingNotesConfigurationStore,
@@ -1124,26 +1126,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             blockCount: notionBatches.reduce(0) { $0 + $1.count },
             batchCount: notionBatches.count
         )
-        errorLog.record(.notionCollectionWriteStarted, task: task, detail: notionWriteDetail)
-
-        if articleRequiresPicGoHosting(article) {
-            do {
-                try await picGoCoreWorker.ensureReady()
-            } catch {
-                errorLog.record(.picGoImageUploadFailed, task: task)
-                return .failed
-            }
+        let canvasAssets = article.nodes.compactMap { node -> CanvasCaptureAsset? in
+            guard case let .canvasPage(asset) = node else { return nil }
+            return asset
         }
-        let runtimeConfigURL: URL
+        let requiresImageHandling = !canvasAssets.isEmpty || !article.imageURLsForHosting.isEmpty
+        let uploader: PicGoImageUploader?
         do {
-            errorLog.record(.picGoRuntimeConfigurationStarted, task: task)
-            runtimeConfigURL = try picGoRuntimeConfigurationStore.write(configuration.picGo)
+            uploader = requiresImageHandling ? try await makePicGoUploaderIfEnabled(task: task) : nil
         } catch {
-            errorLog.record(.picGoRuntimeConfigurationFailed, task: task)
+            CanvasCaptureAsset.removeBatch(containing: canvasAssets)
             return .failed
         }
-        defer { try? picGoRuntimeConfigurationStore.clear() }
-        let uploader = PicGoImageUploader(picGoConfigPath: runtimeConfigURL.path, imageHost: picGoCoreWorker)
+        defer {
+            if uploader != nil { try? picGoRuntimeConfigurationStore.clear() }
+        }
+
+        let savesLinkOnly = uploader == nil && !canvasAssets.isEmpty
+        if savesLinkOnly {
+            errorLog.record(.notionFallbackWriteStarted, task: task)
+        } else {
+            errorLog.record(.notionCollectionWriteStarted, task: task, detail: notionWriteDetail)
+        }
         let result = await NotionCollectionCoordinator(
             imageUploader: uploader,
             canvasAssetUploader: uploader,
@@ -1177,20 +1181,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 )
             }
         ).save(article)
-        if result == .savedToNotion {
+        if savesLinkOnly {
+            errorLog.record(result == .savedLinkOnly ? .notionFallbackWriteSucceeded : .notionFallbackWriteFailed, task: task)
+        } else if result == .savedToNotion {
             errorLog.record(.notionCollectionWriteSucceeded, task: task, detail: notionWriteDetail)
         }
         return result
     }
 
-    private func articleRequiresPicGoHosting(_ article: WebArticle) -> Bool {
-        article.metadata.coverURL != nil || article.nodes.contains { node in
-            switch node {
-            case .image, .canvasPage:
-                true
-            case .paragraph, .richText, .code, .video, .heading, .listItem, .quote:
-                false
-            }
+    private func makePicGoUploaderIfEnabled(task: NexusCollectionLogTask?) async throws -> PicGoImageUploader? {
+        let configuration: PicGoCollectionConfiguration
+        do {
+            configuration = try picGoCollectionConfigurationStore.load()
+        } catch {
+            errorLog.record(.picGoCollectionConfigurationFailed, task: task)
+            throw error
+        }
+        guard configuration.isEnabled else { return nil }
+        do {
+            try await picGoCoreWorker.ensureReady()
+        } catch {
+            errorLog.record(.picGoImageUploadFailed, task: task)
+            throw error
+        }
+        errorLog.record(.picGoRuntimeConfigurationStarted, task: task)
+        do {
+            let url = try picGoRuntimeConfigurationStore.write(configuration.github)
+            return PicGoImageUploader(picGoConfigPath: url.path, imageHost: picGoCoreWorker)
+        } catch {
+            errorLog.record(.picGoRuntimeConfigurationFailed, task: task)
+            throw error
         }
     }
 
