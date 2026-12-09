@@ -4,29 +4,59 @@ import NotchUsageCore
 @MainActor
 enum FeishuTests {
     static func run() async {
-        TestCase.run("飞书直达链接列出四项功能权限和持续访问权限") {
-            let url = FeishuPermissionSetup.userPermissionURL(appID: " cli_example ")
+        await TestCase.run("飞书账号一次授权请求包含四项功能权限和持续访问权限") {
+            let directory = FileManager.default.temporaryDirectory
+            let server = FeishuFixture([
+                #"{"device_code":"test-device","verification_uri_complete":"https://accounts.feishu.cn/oauth/v1/device/verify","expires_in":240,"interval":5}"#
+            ])
+            let config = configuration()
+            let authorization = FeishuUserAuthorization(applicationSupportRoot: directory, send: server.send)
+            _ = try await authorization.begin(for: config)
+            let requests = await server.requests
+            TestCase.expectEqual(requests.count, 1)
+            guard let request = requests.first, let body = request.httpBody else { throw FeishuError.invalidResponse }
             let scopes = [
                 "docx:document:create", "docx:document:write_only",
                 "docs:document.media:upload", "space:document:retrieve", "offline_access"
             ]
-            TestCase.expectEqual(url.host, "open.feishu.cn")
-            TestCase.expectEqual(url.path, "/app/cli_example/auth")
-            TestCase.expectEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems, [
-                .init(name: "q", value: scopes.joined(separator: ",")),
-                .init(name: "op_from", value: "openapi"),
-                .init(name: "token_type", value: "user")
+            var form = URLComponents()
+            form.percentEncodedQuery = String(decoding: body, as: UTF8.self)
+            TestCase.expectEqual(request.url?.host, "accounts.feishu.cn")
+            TestCase.expectEqual(form.queryItems, [
+                .init(name: "client_id", value: config.appID),
+                .init(name: "scope", value: scopes.joined(separator: " "))
             ])
-            TestCase.expectEqual(FeishuPermissionSetup.userPermissionURL(appID: ""), FeishuPermissionSetup.appsURL)
         }
 
-        await TestCase.run("飞书授权带有额外权限时先换取限定权限凭证再读取文件夹") {
+        await TestCase.run("飞书网页完成授权但没有授予所需权限时提示确认账号权限") {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: directory) }
             let server = FeishuFixture([
                 #"{"device_code":"test-device","verification_uri_complete":"https://accounts.feishu.cn/oauth/v1/device/verify","expires_in":240,"interval":5}"#,
-                #"{"code":0,"access_token":"broad-token","refresh_token":"initial-refresh","expires_in":7200,"scope":"offline_access auth:user.id:read docx:document:create docx:document:write_only docs:document.media:upload space:document:retrieve base:record:update"}"#,
+                #"{"code":0,"access_token":"partial-token","refresh_token":"partial-refresh","expires_in":7200,"scope":"offline_access auth:user.id:read"}"#,
+                #"{"code":20068,"error":"invalid_scope"}"#
+            ], statuses: [200, 200, 400])
+            let authorization = FeishuUserAuthorization(applicationSupportRoot: directory, send: server.send, pause: { _ in })
+            let config = configuration()
+            let flow = try await authorization.begin(for: config)
+            do {
+                try await authorization.complete(flow, for: config)
+                TestCase.expectEqual("accepted", "incomplete consent")
+            } catch let error as FeishuUserAuthorizationError {
+                TestCase.expectEqual(error, .incompleteConsent)
+            }
+            TestCase.expectEqual(await authorization.hasSession(for: config.appID), false)
+            TestCase.expectEqual(await server.requests.count, 3)
+        }
+
+        await TestCase.run("飞书回传的权限范围不一致时在同一次授权换取限定凭证") {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let server = FeishuFixture([
+                #"{"device_code":"test-device","verification_uri_complete":"https://accounts.feishu.cn/oauth/v1/device/verify","expires_in":240,"interval":5}"#,
+                #"{"code":0,"access_token":"broad-token","refresh_token":"initial-refresh","expires_in":7200,"scope":"offline_access auth:user.id:read docx:document:create docx:document:write_only docs:document.media:upload base:record:update"}"#,
                 #"{"code":0,"access_token":"limited-token","refresh_token":"limited-refresh","expires_in":7200,"refresh_token_expires_in":604800,"scope":"offline_access docx:document:create docx:document:write_only docs:document.media:upload space:document:retrieve"}"#,
                 #"{"code":0,"data":{"files":[],"has_more":false}}"#
             ])
@@ -119,20 +149,6 @@ enum FeishuTests {
             TestCase.expectEqual(requests.dropFirst(4).allSatisfy {
                 $0.value(forHTTPHeaderField: "Authorization") == "Bearer test-user"
             }, true)
-        }
-
-        TestCase.run("飞书权限链接跟随输入的 App ID，空值和无效 ID 打开应用列表") {
-            TestCase.expectEqual(
-                FeishuPermissionSetup.managementURL(appID: " cli_example\n").absoluteString,
-                "https://open.feishu.cn/app/cli_example/auth"
-            )
-            let url = FeishuPermissionSetup.managementURL(appID: "cli_example", scope: "docx:document:create")
-            TestCase.expectEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
-                                 [URLQueryItem(name: "q", value: "docx:document:create")])
-            for appID in ["", "cli_", "cli_example/other", "https://example.com"] {
-                TestCase.expectEqual(FeishuPermissionSetup.managementURL(appID: appID).absoluteString,
-                                     "https://open.feishu.cn/app")
-            }
         }
 
         TestCase.run("飞书链接只接受飞书的多维表格、知识库表格和文件夹") {

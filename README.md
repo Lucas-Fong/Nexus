@@ -56,11 +56,11 @@ Lucas 确认验收并同意推送到 `main` 后，才在发布提交的 `Resourc
 
 ### 接入飞书
 
-1. 在飞书开放平台创建企业自建应用，在应用的「凭证与基础信息」获取 App ID 和 App Secret，填入 Nexus「工具 → 飞书」。点击「授权飞书账号」，如飞书提示应用权限不足，点「在飞书开通权限」。网页会列出四项功能权限和持续访问权限，在「用户身份权限」页全选并确认开通，按飞书提示发布后再授权账号。[飞书开放平台](https://open.feishu.cn/app)
-2. 在飞书授权页只确认 Nexus 所需权限。如果页面显示「一并开通并授权」，请取消勾选。成功后 Nexus 会读取个人云空间和子文件夹，分别点选网页收藏和笔记的去向即可保存。新选中的去向会以该账号创建文档，请选择自己有编辑权限的文件夹。[飞书云文档授权说明](https://open.feishu.cn/document/server-docs/docs/docs-overview)
+1. 在飞书开放平台创建企业自建应用，在应用的「凭证与基础信息」获取 App ID 和 App Secret，填入 Nexus「工具 → 飞书」。点击「授权飞书账号」，Nexus 会一次申请四项功能权限和持续访问权限。飞书提示权限需审批时，由应用管理员处理。[飞书开放平台](https://open.feishu.cn/app)
+2. 在飞书网页保留「新增需授予的权限」的勾选。「一并开通并授权」是额外选项，可以取消。授权成功后 Nexus 会读取个人云空间和子文件夹。分别点选有编辑权限的文件夹即可保存网页收藏和笔记的去向。[飞书云文档授权说明](https://open.feishu.cn/document/server-docs/docs/docs-overview)
 3. 在「功能入口 → 网页收藏」及「功能入口 → 笔记与会议纪要」选择飞书。收藏文章会在网页收藏文件夹创建文档。新建笔记和会议纪要会在笔记文件夹创建文档。
 
-如果出现 `99991672`，Nexus 会显示失败的步骤和飞书返回的 API 权限。点击「在飞书开通权限」，确认相关权限已生效，再重试。[飞书权限排查](https://open.feishu.cn/document/faq/trouble-shooting/how-to-fix-the-99991672-error?lang=zh-CN)
+如果出现 `99991672`，Nexus 会显示失败的步骤和飞书返回的 API 权限。请应用管理员确认相关权限已生效后重试。[飞书权限排查](https://open.feishu.cn/document/faq/trouble-shooting/how-to-fix-the-99991672-error?lang=zh-CN)
 
 如果出现 `91403` 或 `1061004`，请按 Nexus 提示，由资源所有者在对应的文档或文件夹里给应用授予阅读或编辑权限。[飞书资源授权说明](https://open.feishu.cn/document/server-docs/docs/docs-overview?lang=zh-CN)
 

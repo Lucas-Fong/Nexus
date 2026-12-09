@@ -5,6 +5,7 @@ public enum FeishuUserAuthorizationError: LocalizedError, Equatable, Sendable {
     case denied
     case expired
     case missingScopes
+    case incompleteConsent
     case extraScopes
     case rejected(Int)
 
@@ -13,7 +14,8 @@ public enum FeishuUserAuthorizationError: LocalizedError, Equatable, Sendable {
         case .required: "请在「工具 → 飞书」授权飞书账号。"
         case .denied: "飞书账号未授权。可以返回 Nexus 重新发起授权。"
         case .expired: "飞书账号授权已过期，请重新授权。"
-        case .missingScopes: "请点击「在飞书开通权限」，确认应用权限已生效后重新授权账号。"
+        case .missingScopes: "飞书应用的所需权限还未生效。请联系应用管理员确认。"
+        case .incompleteConsent: "飞书账号已确认，所需权限还未授齐。请重新授权，并在网页保留「新增需授予的权限」的勾选。"
         case .extraScopes: "飞书未能换发仅含所需权限的凭证。请在飞书应用授权管理中撤销此应用的授权，再重新授权所需权限。"
         case let .rejected(code): "飞书账号授权失败（\(code)）。请检查应用状态和用户身份权限，再重试。"
         }
@@ -116,9 +118,9 @@ public actor FeishuUserAuthorization {
             let session: Session
             do {
                 session = try Self.session(reply, status: status, appID: configuration.appID)
-            } catch FeishuUserAuthorizationError.extraScopes {
+            } catch let error as FeishuUserAuthorizationError where error == .extraScopes || error == .incompleteConsent {
                 guard let token = reply.refresh_token, !token.isEmpty else {
-                    throw FeishuUserAuthorizationError.extraScopes
+                    throw error
                 }
                 session = try await limitedSession(for: configuration, refreshToken: token)
             }
@@ -171,6 +173,9 @@ public actor FeishuUserAuthorization {
         ])
         let (data, status) = try await send(request)
         let reply = try Self.decode(TokenReply.self, from: data)
+        if reply.code == 20068 || reply.error == "invalid_scope" {
+            throw FeishuUserAuthorizationError.incompleteConsent
+        }
         return try Self.session(reply, status: status, appID: configuration.appID)
     }
 
@@ -219,7 +224,7 @@ public actor FeishuUserAuthorization {
               reply.token_type?.lowercased() ?? "bearer" == "bearer" else { throw FeishuError.invalidResponse }
         let scopes = Set((reply.scope ?? "").split(whereSeparator: \.isWhitespace).map(String.init))
         guard scopes.isSuperset(of: FeishuPermissionSetup.userScopes) else {
-            throw FeishuUserAuthorizationError.missingScopes
+            throw FeishuUserAuthorizationError.incompleteConsent
         }
         let permittedScopes = FeishuPermissionSetup.authorizationScopes + ["auth:user.id:read", "user_profile"]
         guard scopes.isSubset(of: Set(permittedScopes)) else { throw FeishuUserAuthorizationError.extraScopes }

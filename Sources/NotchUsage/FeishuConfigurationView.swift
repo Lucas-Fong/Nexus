@@ -15,7 +15,6 @@ struct FeishuConfigurationView: View {
     @State private var deviceAuthorization: FeishuDeviceAuthorization?
     @State private var message = ""
     @State private var hasError = false
-    @State private var feedbackLink: (title: String, url: URL)?
     @State private var confirmsDisconnect = false
 
     private let client = FeishuClient()
@@ -35,8 +34,10 @@ struct FeishuConfigurationView: View {
                 HStack {
                     Text(saved == nil ? "尚未保存连接" : "已保存连接")
                         .font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Link("飞书开放平台", destination: FeishuPermissionSetup.appsURL)
+                    if !draft.hasCredentials {
+                        Spacer()
+                        Link("飞书开放平台", destination: FeishuPermissionSetup.appsURL)
+                    }
                 }
 
                 if saved == nil || draft.appID.isEmpty {
@@ -56,8 +57,6 @@ struct FeishuConfigurationView: View {
                 }
                 accountActions
                 feedback
-                Divider()
-                permissionSetup
             }
             .textFieldStyle(.roundedBorder)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -101,11 +100,16 @@ struct FeishuConfigurationView: View {
     private var accountActions: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Button(accountAuthorized ? "重新授权飞书账号" : "授权飞书账号", action: authorizeAccount)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!draft.hasCredentials || operation != nil)
                 if accountAuthorized {
                     Button("刷新文件夹", action: refreshFolders)
+                        .disabled(!draft.hasCredentials || operation != nil)
+                    if hasError || !appSecret.isEmpty {
+                        Button("重新授权飞书账号", action: authorizeAccount)
+                            .disabled(!draft.hasCredentials || operation != nil)
+                    }
+                } else {
+                    Button("授权飞书账号", action: authorizeAccount)
+                        .buttonStyle(.borderedProminent)
                         .disabled(!draft.hasCredentials || operation != nil)
                 }
                 if operation != nil {
@@ -126,19 +130,7 @@ struct FeishuConfigurationView: View {
                     .foregroundStyle(.secondary)
             }
             if !accountAuthorized || deviceAuthorization != nil {
-                Text("飞书授权页若显示「一并开通并授权」，请取消勾选，只确认 Nexus 所需的权限。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private var permissionSetup: some View {
-        let url = FeishuPermissionSetup.userPermissionURL(appID: appID)
-        return VStack(alignment: .leading, spacing: 8) {
-            Link(url == FeishuPermissionSetup.appsURL ? "创建或选择飞书应用" : "在飞书开通权限", destination: url)
-            if !accountAuthorized {
-                Text("飞书提示应用权限不足时，打开此链接，在「用户身份权限」页全选并确认开通。按飞书提示发布后，再授权账号。")
+                Text("飞书网页若显示「新增需授予的权限」，请保留勾选。「一并开通并授权」是额外选项，可取消。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -152,10 +144,6 @@ struct FeishuConfigurationView: View {
                     .font(.caption)
                     .foregroundStyle(hasError ? Color.orange : Color.secondary)
                     .textSelection(.enabled)
-            }
-            if let feedbackLink {
-                Link(feedbackLink.title, destination: feedbackLink.url)
-                    .font(.caption)
             }
         }
     }
@@ -209,7 +197,6 @@ struct FeishuConfigurationView: View {
         guard operation == nil else { return }
         message = ""
         hasError = false
-        feedbackLink = nil
         operation = Task { @MainActor in
             defer {
                 deviceAuthorization = nil
@@ -222,10 +209,10 @@ struct FeishuConfigurationView: View {
             } catch {
                 message = error.localizedDescription
                 hasError = true
-                if case .missingScopes = error as? FeishuError {
-                    feedbackLink = ("在飞书开通权限", FeishuPermissionSetup.userPermissionURL(appID: draft.appID))
-                } else if error as? FeishuUserAuthorizationError == .missingScopes {
-                    feedbackLink = ("在飞书开通权限", FeishuPermissionSetup.userPermissionURL(appID: draft.appID))
+                let authorizationError = error as? FeishuUserAuthorizationError
+                if authorizationError == .expired || authorizationError == .required {
+                    accountAuthorized = false
+                    listing = nil
                 }
             }
         }
@@ -282,7 +269,6 @@ struct FeishuConfigurationView: View {
             appSecret = ""
             message = "已保存\(title)「\(folder.path)」。"
             hasError = false
-            feedbackLink = nil
         } catch {
             message = "保存飞书文件夹失败，请重试。"
             hasError = true
