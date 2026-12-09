@@ -1447,7 +1447,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showsTickTickContent: showsTickTickContent,
             hasCollectionStatus: collectionStatusModel.state.showsBottomStatus,
             calendarEventCount: WorkspaceCalendarEvent.upcoming(in: events).count,
-            hasCalendarSyncTime: weComCLICalendarModel.lastSyncedAt != nil,
             showsCodexAttachmentRow: activeChat == .codex && codexDispatchModel.showsAttachmentRow
         )
     }

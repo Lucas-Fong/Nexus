@@ -278,7 +278,6 @@ struct UsageCardView: View {
             showsTickTickContent: showsTickTickContent,
             hasCollectionStatus: collectionStatusModel.state.showsBottomStatus,
             calendarEventCount: calendarAgenda.count,
-            hasCalendarSyncTime: weComCLICalendarModel.lastSyncedAt != nil,
             showsCodexAttachmentRow: selectedConversation == .codex && codexDispatchModel.showsAttachmentRow
         )
     }
@@ -362,19 +361,7 @@ struct UsageCardView: View {
         let sections = cardLayout.contentSections
         return VStack(alignment: .leading, spacing: NotchCardLayout.cardSectionSpacing) {
             if let first = preferences.workspaceCardSections.first {
-                VStack(alignment: .leading, spacing: NotchCardLayout.cardSectionSpacing) {
-                    workspaceHeader(first)
-                    if first == .calendar, preferences.calendarProvider == .weComCLI,
-                       let updated = weComCLICalendarModel.lastSyncedAt {
-                        Text("同步 \(updated.formatted(date: .omitted, time: .shortened))")
-                            .font(.system(size: calendarFontSize.points(10)))
-                            .foregroundStyle(weComCLICalendarModel.message == nil ? Color.secondary : Color.orange)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                            .frame(height: NotchCardLayout.calendarSyncTimeHeight)
-                            .help(cliCalendarStatus.detail)
-                    }
-                }
+                workspaceHeader(first)
             }
             ForEach(sections, id: \.self) { section in
                 if section != sections.first {
@@ -413,6 +400,7 @@ struct UsageCardView: View {
         case .notion: notionFontSize
         case .calendar: calendarFontSize
         }
+        let reservesCalendarSyncTime = preferences.calendarProvider == .weComCLI
         return HStack {
             HStack(spacing: 4) {
                 Text(section == .notion ? preferences.notesProvider.title : section.title)
@@ -429,10 +417,29 @@ struct UsageCardView: View {
                     Text(calendarAgenda.count.formatted())
                         .font(.system(size: fontSize.points(11)))
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: true, vertical: false)
                         .accessibilityLabel("共有 \(calendarAgenda.count) 条日程")
                 }
+                if section == .calendar, reservesCalendarSyncTime,
+                   let updated = weComCLICalendarModel.lastSyncedAt {
+                    let time = updated.formatted(date: .omitted, time: .shortened)
+                    ViewThatFits(in: .horizontal) {
+                        Text("同步 \(time)")
+                            .fixedSize(horizontal: true, vertical: false)
+                        Text(time)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .font(.system(size: fontSize.points(9)))
+                    .foregroundStyle(weComCLICalendarModel.message == nil ? Color.secondary : Color.orange)
+                    .lineLimit(1)
+                    .accessibilityLabel("上次同步 \(time)")
+                    .help(cliCalendarStatus.detail)
+                }
             }
-            .frame(width: NotchCardLayout.titleWidth(for: section), alignment: .leading)
+            .frame(
+                width: NotchCardLayout.titleWidth(for: section, reservesCalendarSyncTime: reservesCalendarSyncTime),
+                alignment: .leading
+            )
             Spacer(minLength: 0)
             HStack(spacing: NotchCardLayout.headerActionSpacing) {
                 if section == .calendar || preferences.tickTickTasksEnabled {

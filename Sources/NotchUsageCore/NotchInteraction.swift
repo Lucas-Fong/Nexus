@@ -235,13 +235,14 @@ public enum NotchLayout {
         auxiliaryTopLeftArea: CGRect?,
         auxiliaryTopRightArea: CGRect?,
         leadingSection: WorkspaceCardSection?,
-        showsTaskRefresh: Bool
+        showsTaskRefresh: Bool,
+        reservesCalendarSyncTime: Bool = false
     ) -> CGFloat {
         guard let auxiliaryTopLeftArea, let auxiliaryTopRightArea, let leadingSection else {
             return safeTopInset
         }
 
-        let titleWidth = NotchCardLayout.titleWidth(for: leadingSection)
+        let titleWidth = NotchCardLayout.titleWidth(for: leadingSection, reservesCalendarSyncTime: reservesCalendarSyncTime)
         let showsRefresh = leadingSection == .calendar || showsTaskRefresh
         let actionsWidth = NotchCardLayout.headerActionsWidth(showsTaskRefresh: showsRefresh)
         let headerHeightWithSpacing = NotchCardLayout.headerHeight + NotchCardLayout.cardSectionSpacing

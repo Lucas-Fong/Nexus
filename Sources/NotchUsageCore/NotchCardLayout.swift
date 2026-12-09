@@ -14,10 +14,10 @@ public struct NotchCardLayout: Equatable, Sendable {
     public static let headerHeight: CGFloat = 20
     public static let headerWideTitleWidth: CGFloat = 84
     public static let headerTitleWidth: CGFloat = 64
+    public static let headerCalendarTitleWidth: CGFloat = 88
     public static let headerActionWidth: CGFloat = 20
     public static let headerStatusSize: CGFloat = 8
     public static let headerActionSpacing: CGFloat = 8
-    public static let calendarSyncTimeHeight: CGFloat = 16
     public static let calendarRowHeight: CGFloat = 36
     public static let maximumVisibleCalendarRows = 3
     public static let transcriptHeight: CGFloat = 280
@@ -42,8 +42,12 @@ public struct NotchCardLayout: Equatable, Sendable {
     public let showsCard: Bool
     public let contentSections: [WorkspaceCardSection]
 
-    public static func titleWidth(for section: WorkspaceCardSection) -> CGFloat {
-        section == .tickTick ? headerWideTitleWidth : headerTitleWidth
+    public static func titleWidth(for section: WorkspaceCardSection, reservesCalendarSyncTime: Bool = false) -> CGFloat {
+        switch section {
+        case .tickTick: headerWideTitleWidth
+        case .calendar where reservesCalendarSyncTime: headerCalendarTitleWidth
+        default: headerTitleWidth
+        }
     }
 
     public static func headerActionsWidth(showsTaskRefresh: Bool) -> CGFloat {
@@ -70,7 +74,6 @@ public struct NotchCardLayout: Equatable, Sendable {
         showsTickTickContent: Bool = true,
         hasCollectionStatus: Bool = false,
         calendarEventCount: Int = 0,
-        hasCalendarSyncTime: Bool = false,
         showsCodexAttachmentRow: Bool = false
     ) -> NotchCardLayout {
         let preferences = preferences.normalized
@@ -90,9 +93,7 @@ public struct NotchCardLayout: Equatable, Sendable {
         let contentSections = sections.filter { $0 != .tickTick || taskHeight > 0 }
         let dividersHeight = CGFloat(max(0, contentSections.count - 1)) * Self.sectionDividerHeight
         let headerGap = contentSections.isEmpty ? 0 : Self.cardSectionSpacing
-        let showsCalendarSyncTime = sections.first == .calendar && preferences.calendarProvider == .weComCLI && hasCalendarSyncTime
-        let calendarSyncHeight = showsCalendarSyncTime ? Self.calendarSyncTimeHeight + Self.cardSectionSpacing : 0
-        let baseHeight = Self.verticalPadding + Self.headerHeight + calendarSyncHeight + headerGap + dividersHeight
+        let baseHeight = Self.verticalPadding + Self.headerHeight + headerGap + dividersHeight
         let cardHeight = contentSections.reduce(baseHeight) { height, section in
             switch section {
             case .aiChat:
