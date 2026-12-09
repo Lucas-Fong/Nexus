@@ -390,6 +390,14 @@ private struct PopupWorkspaceSettingsView: View {
             )
         case .collection:
             collectionSettingsSection
+        case .notes:
+            WorkspaceNotesSettingsView(
+                notesProvider: preferenceBinding(\.notesProvider),
+                shortcuts: .init(meetingRecord: model.preferences.notionMeetingNotesShortcut, note: model.preferences.notionNoteShortcut),
+                hasFeishuFolder: (try? feishuConfigurationStore.load())?.notesEnabled ?? false,
+                onMeetingShortcutChanged: onMeetingNotesShortcutChanged,
+                onNoteShortcutChanged: onNoteShortcutChanged
+            )
         case .notion:
             NotionMeetingNotesConfigurationView(
                 store: notionMeetingNotesConfigurationStore,
@@ -406,10 +414,6 @@ private struct PopupWorkspaceSettingsView: View {
         case .feishu:
             FeishuConfigurationView(
                 store: feishuConfigurationStore,
-                notesProvider: preferenceBinding(\.notesProvider),
-                shortcuts: .init(meetingRecord: model.preferences.notionMeetingNotesShortcut, note: model.preferences.notionNoteShortcut),
-                onMeetingShortcutChanged: onMeetingNotesShortcutChanged,
-                onNoteShortcutChanged: onNoteShortcutChanged,
                 onConfigurationChanged: onFeishuConfigurationChanged
             )
         case .cubox:

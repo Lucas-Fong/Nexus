@@ -67,6 +67,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
     case feishu = "飞书"
     case cubox = "Cubox"
     case collection = "网页收藏"
+    case notes = "笔记与会议纪要"
 
     public var id: Self { self }
 
@@ -78,7 +79,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
             .aiPlatforms
         case .tickTick, .calendar, .notion, .feishu, .cubox:
             .tools
-        case .collection:
+        case .collection, .notes:
             .featureEntries
         }
     }
@@ -99,6 +100,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .tickTick: .application(.tickTick)
         case .calendar: .system("calendar")
         case .collection: .system("bookmark")
+        case .notes: .system("note.text")
         case .notion: .application(.notion)
         case .feishu: .system("doc.on.doc")
         case .cubox: .application(.cubox)
@@ -121,6 +123,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .tickTick: "管理 Open API 连接、默认清单和工作台任务。"
         case .calendar: "选择 macOS 本地日历或企业微信，在工作台查看下一场日程。"
         case .collection: "开启网页收藏并选择保存去向。"
+        case .notes: "选择快捷笔记和会议纪要的保存去向。"
         case .notion: "管理会议纪要、笔记快捷键和网页收藏接入。"
         case .feishu: "连接飞书多维表格和云文档。"
         case .cubox: "设置 Cubox 收藏 API 和默认收藏夹。"
