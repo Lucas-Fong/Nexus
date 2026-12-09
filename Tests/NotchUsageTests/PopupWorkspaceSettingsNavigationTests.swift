@@ -63,6 +63,12 @@ enum PopupWorkspaceSettingsNavigationTests {
             nil
         }
         TestCase.expectEqual(cuboxIconResource, "cubox")
+        let feishuIconResource: String? = if case let .application(application) = PopupWorkspaceSettingsSection.feishu.sidebarIcon {
+            application.bundledIconResourceName
+        } else {
+            nil
+        }
+        TestCase.expectEqual(feishuIconResource, "feishu")
     }
 
     private static func chatModelIsAnIndependentApplicationSetting() {

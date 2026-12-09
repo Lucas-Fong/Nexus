@@ -15,6 +15,7 @@ public enum PopupWorkspaceSettingsConnectedApplication: String, Equatable, Senda
     case muse
     case tickTick
     case notion
+    case feishu
     case cubox
 
     public var bundledIconResourceName: String {
@@ -24,6 +25,7 @@ public enum PopupWorkspaceSettingsConnectedApplication: String, Equatable, Senda
         case .muse: "muse"
         case .tickTick: "ticktick"
         case .notion: "notion"
+        case .feishu: "feishu"
         case .cubox: "cubox"
         }
     }
@@ -47,6 +49,8 @@ public enum PopupWorkspaceSettingsSidebarIcon: Equatable, Sendable {
             "checklist"
         case .application(.notion):
             "waveform"
+        case .application(.feishu):
+            "doc.on.doc"
         case .application(.cubox):
             "tray.full"
         }
@@ -102,7 +106,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .collection: .system("bookmark")
         case .notes: .system("note.text")
         case .notion: .application(.notion)
-        case .feishu: .system("doc.on.doc")
+        case .feishu: .application(.feishu)
         case .cubox: .application(.cubox)
         }
     }
