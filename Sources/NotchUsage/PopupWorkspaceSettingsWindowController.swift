@@ -146,6 +146,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
         museChatModel: MuseChatModel,
         localCalendarModel: LocalCalendarModel,
         weComCalendarModel: WeComCalendarModel,
+        weComCLICalendarModel: WeComCLICalendarModel,
         codexConnectionState: CodexConnectionState,
         workBuddyConnectionState: WorkBuddyConnectionState,
         tickTickConnectionState: TickTickConnectionState,
@@ -179,6 +180,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
             museChatModel: museChatModel,
             localCalendarModel: localCalendarModel,
             weComCalendarModel: weComCalendarModel,
+            weComCLICalendarModel: weComCLICalendarModel,
             onPreferencesChanged: onPreferencesChanged,
             onSelectCodexDefaultDirectory: onSelectCodexDefaultDirectory,
             onTestCodexConnection: onTestCodexConnection,
@@ -244,6 +246,7 @@ private struct PopupWorkspaceSettingsView: View {
     let museChatModel: MuseChatModel
     let localCalendarModel: LocalCalendarModel
     let weComCalendarModel: WeComCalendarModel
+    let weComCLICalendarModel: WeComCLICalendarModel
     let onPreferencesChanged: (PopupWorkspacePreferences) -> Void
     let onSelectCodexDefaultDirectory: () -> Void
     let onTestCodexConnection: () -> Void
@@ -364,6 +367,7 @@ private struct PopupWorkspaceSettingsView: View {
             WorkspaceCalendarSettingsView(
                 localModel: localCalendarModel,
                 weComModel: weComCalendarModel,
+                weComCLIModel: weComCLICalendarModel,
                 provider: preferenceBinding(\.calendarProvider),
                 enabled: preferenceBinding(\.calendarEnabled),
                 localSourceIDs: Binding(
@@ -375,7 +379,8 @@ private struct PopupWorkspaceSettingsView: View {
                         }
                     }
                 ),
-                weComSourceID: calendarSourceBinding(\.weComCalendarSourceID)
+                weComSourceID: calendarSourceBinding(\.weComCalendarSourceID),
+                weComCLISourceID: calendarSourceBinding(\.weComCLICalendarSourceID)
             )
         case .collection:
             collectionSettingsSection

@@ -107,10 +107,12 @@ struct UsageCardView: View {
     @ObservedObject var notionConnectionModel: NotionConnectionCardModel
     @ObservedObject var localCalendarModel: LocalCalendarModel
     @ObservedObject var weComCalendarModel: WeComCalendarModel
+    @ObservedObject var weComCLICalendarModel: WeComCLICalendarModel
     @Environment(\.colorScheme) private var colorScheme
     var preferences: PopupWorkspacePreferences
     let onOpenConfiguration: () -> Void
     let onOpenCalendarSettings: () -> Void
+    let onRefreshCalendar: () -> Void
     let onOpenCalendarEvent: (WorkspaceCalendarEvent, WorkspaceCalendarProvider) -> Void
     let onComplete: (TickTickTask) -> Void
     let onOpenTickTickTask: (TickTickTask) -> Void
@@ -155,9 +157,11 @@ struct UsageCardView: View {
         notionConnectionModel: NotionConnectionCardModel = NotionConnectionCardModel(),
         localCalendarModel: LocalCalendarModel = LocalCalendarModel(),
         weComCalendarModel: WeComCalendarModel = WeComCalendarModel(),
+        weComCLICalendarModel: WeComCLICalendarModel = WeComCLICalendarModel(),
         preferences: PopupWorkspacePreferences = .default,
         onOpenConfiguration: @escaping () -> Void = {},
         onOpenCalendarSettings: @escaping () -> Void = {},
+        onRefreshCalendar: @escaping () -> Void = {},
         onOpenCalendarEvent: @escaping (WorkspaceCalendarEvent, WorkspaceCalendarProvider) -> Void = { _, _ in },
         onComplete: @escaping (TickTickTask) -> Void = { _ in },
         onOpenTickTickTask: @escaping (TickTickTask) -> Void = { _ in },
@@ -191,9 +195,11 @@ struct UsageCardView: View {
         self.notionConnectionModel = notionConnectionModel
         self.localCalendarModel = localCalendarModel
         self.weComCalendarModel = weComCalendarModel
+        self.weComCLICalendarModel = weComCLICalendarModel
         self.preferences = preferences.normalized
         self.onOpenConfiguration = onOpenConfiguration
         self.onOpenCalendarSettings = onOpenCalendarSettings
+        self.onRefreshCalendar = onRefreshCalendar
         self.onOpenCalendarEvent = onOpenCalendarEvent
         self.onComplete = onComplete
         self.onOpenTickTickTask = onOpenTickTickTask
@@ -247,7 +253,11 @@ struct UsageCardView: View {
     private var calendarFontSize: WorkspaceFontSize { preferences.fontSize(for: .calendar) }
 
     private var calendarEvents: [WorkspaceCalendarEvent] {
-        usesLocalCalendar ? localCalendarModel.events : weComCalendarModel.events
+        switch preferences.calendarProvider {
+        case .local: localCalendarModel.events
+        case .weCom: weComCalendarModel.events
+        case .weComCLI: weComCLICalendarModel.events
+        }
     }
 
     private var calendarAgenda: WorkspaceCalendarAgenda {
@@ -405,9 +415,19 @@ struct UsageCardView: View {
             }
             .frame(width: NotchCardLayout.titleWidth(for: section), alignment: .leading)
             Spacer(minLength: 0)
+            if section == .calendar, preferences.calendarProvider == .weComCLI,
+               let updated = weComCLICalendarModel.lastSyncedAt {
+                Text("同步 \(updated.formatted(date: .omitted, time: .shortened))")
+                    .font(.system(size: fontSize.points(10)))
+                    .foregroundStyle(weComCLICalendarModel.message == nil ? Color.secondary : Color.orange)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .help(cliCalendarStatus.detail)
+            }
             HStack(spacing: NotchCardLayout.headerActionSpacing) {
-                if preferences.tickTickTasksEnabled {
-                    Button(action: onRefreshTickTick) {
+                if section == .calendar || preferences.tickTickTasksEnabled {
+                    let refreshLabel = section == .calendar ? "刷新日历" : "刷新滴答清单任务"
+                    Button(action: section == .calendar ? onRefreshCalendar : onRefreshTickTick) {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(cardForeground.opacity(0.78))
@@ -415,8 +435,8 @@ struct UsageCardView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("刷新滴答清单任务")
-                    .accessibilityLabel("刷新滴答清单任务")
+                    .help(refreshLabel)
+                    .accessibilityLabel(refreshLabel)
                 }
                 workspaceStatusIndicator
                 configurationButton
@@ -501,7 +521,11 @@ struct UsageCardView: View {
             let status = usesLocalCalendar ? localCalendarModel.calendarMessage
                 : weComCalendarModel.calendarMessage ?? (weComCalendarModel.isRefreshing ? weComLoadingMessage : nil)
             let emptyMessage = usesLocalCalendar ? "所选日历未来 7 天暂无日程" : "企微接口未返回后续日程"
-            let display = status ?? emptyMessage
+            let display = if preferences.calendarProvider == .weComCLI {
+                weComCLICalendarModel.message ?? (weComCLICalendarModel.isRefreshing ? "正在同步企微日程…" : "所选日历暂无后续日程")
+            } else {
+                status ?? emptyMessage
+            }
             Text(display).font(.system(size: calendarFontSize.points(11))).foregroundStyle(.secondary)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -512,6 +536,9 @@ struct UsageCardView: View {
         if usesLocalCalendar {
             if !localCalendarModel.canRead { return "授权读取本地日历" }
             return preferences.localCalendarSourceIDs.isEmpty ? "选择本地日历" : nil
+        }
+        if preferences.calendarProvider == .weComCLI {
+            return preferences.weComCLICalendarSourceID == nil ? "选择企微 CLI 日历" : nil
         }
         if weComCalendarModel.needsCredentials { return "填写企微日历同步凭证" }
         return preferences.weComCalendarSourceID == nil ? "连接企业微信日历" : nil
@@ -1384,6 +1411,9 @@ struct UsageCardView: View {
     }
 
     private var calendarStatus: WorkspaceStatusDetail {
+        if preferences.calendarProvider == .weComCLI {
+            return cliCalendarStatus
+        }
         if usesLocalCalendar {
             if localCalendarModel.isRequestingAccess { return .init(state: .busy, detail: "正在请求日历授权…") }
             guard localCalendarModel.canRead else {
@@ -1416,6 +1446,22 @@ struct UsageCardView: View {
             }
         }
         return .init(state: .ready, detail: "日程可用")
+    }
+
+    private var cliCalendarStatus: WorkspaceStatusDetail {
+        guard preferences.weComCLICalendarSourceID != nil else {
+            return .init(state: .unconfigured, detail: "尚未选择企微 CLI 日历")
+        }
+        let savedTime = weComCLICalendarModel.lastSyncedAt.map {
+            "上次同步 \($0.formatted(date: .omitted, time: .shortened))"
+        }
+        if let message = weComCLICalendarModel.message {
+            return .init(state: savedTime == nil ? .error : .warning, detail: [message, savedTime].compactMap { $0 }.joined(separator: " · "))
+        }
+        if weComCLICalendarModel.isRefreshing {
+            return .init(state: .busy, detail: "正在同步日程…")
+        }
+        return .init(state: .ready, detail: savedTime ?? "等待首次同步")
     }
 
     private var workBuddyStatus: WorkspaceStatus {

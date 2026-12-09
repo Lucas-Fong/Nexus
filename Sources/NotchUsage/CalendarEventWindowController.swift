@@ -227,7 +227,7 @@ private struct CalendarEventDetails: View {
     private var calendarActions: some View {
         if nativeMeetingURL != nil || details.meetingURL != nil {
             Button(action: openMeeting) {
-                Label(nativeMeetingURL == nil && provider == .weCom ? "打开入会页" : "加入会议", systemImage: "video")
+                Label(nativeMeetingURL == nil && provider != .local ? "打开入会页" : "加入会议", systemImage: "video")
             }
             .buttonStyle(.borderedProminent)
             .contextMenu {

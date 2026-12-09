@@ -3,6 +3,7 @@ import Foundation
 public enum WorkspaceCalendarProvider: String, CaseIterable, Identifiable, Codable, Sendable {
     case local
     case weCom
+    case weComCLI
 
     public var id: Self { self }
 
@@ -10,6 +11,7 @@ public enum WorkspaceCalendarProvider: String, CaseIterable, Identifiable, Codab
         switch self {
         case .local: "macOS 本地日历"
         case .weCom: "企业微信"
+        case .weComCLI: "企微 CLI"
         }
     }
 }

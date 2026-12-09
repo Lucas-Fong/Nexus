@@ -56,6 +56,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
     public var calendarProvider: WorkspaceCalendarProvider
     public var localCalendarSourceIDs: Set<String>
     public var weComCalendarSourceID: String?
+    public var weComCLICalendarSourceID: String?
     public private(set) var sectionOrder: [WorkspaceCardSection]
     public private(set) var conversationOrder: [WorkspaceTranscriptSource]
 
@@ -88,6 +89,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         calendarProvider: WorkspaceCalendarProvider = .local,
         localCalendarSourceIDs: Set<String> = [],
         weComCalendarSourceID: String? = nil,
+        weComCLICalendarSourceID: String? = nil,
         workspaceEntryMode: WorkspaceEntryMode? = nil,
         floatingBallPosition: FloatingBallPosition = FloatingBallAnchor.bottomRight.position,
         floatingBallDisplayID: String? = nil
@@ -115,6 +117,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         self.calendarProvider = calendarProvider
         self.localCalendarSourceIDs = localCalendarSourceIDs
         self.weComCalendarSourceID = weComCalendarSourceID
+        self.weComCLICalendarSourceID = weComCLICalendarSourceID
         sectionOrder = WorkspaceCardSection.allCases
         conversationOrder = WorkspaceTranscriptSource.allCases
     }
@@ -148,6 +151,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         case localCalendarSourceIDs
         case legacyLocalCalendarSourceID = "localCalendarSourceID"
         case weComCalendarSourceID
+        case weComCLICalendarSourceID
         case sectionOrder
         case conversationOrder
         case applicationOrder
@@ -191,6 +195,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         localCalendarSourceIDs = Set(savedLocalSources ?? [previousLocalSource].compactMap { $0 })
         weComCalendarSourceID = savedCalendarProvider == nil ? nil
             : try container.decodeIfPresent(String.self, forKey: .weComCalendarSourceID)
+        weComCLICalendarSourceID = try container.decodeIfPresent(String.self, forKey: .weComCLICalendarSourceID)
         let legacyOrder = ((try? container.decode([String].self, forKey: .applicationOrder)) ?? [])
             .map { $0 == "dsh" ? "chatModel" : $0 }
             .completingOrder(with: ["codex", "chatModel", "workBuddy", "tickTick", "notion", "muse"])
@@ -234,6 +239,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         try container.encode(calendarProvider, forKey: .calendarProvider)
         try container.encode(localCalendarSourceIDs.sorted(), forKey: .localCalendarSourceIDs)
         try container.encodeIfPresent(weComCalendarSourceID, forKey: .weComCalendarSourceID)
+        try container.encodeIfPresent(weComCLICalendarSourceID, forKey: .weComCLICalendarSourceID)
         try container.encode(sectionOrder.map(\.rawValue), forKey: .sectionOrder)
         try container.encode(conversationOrder.map(\.rawValue), forKey: .conversationOrder)
     }

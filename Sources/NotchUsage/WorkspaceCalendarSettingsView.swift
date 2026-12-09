@@ -5,16 +5,20 @@ import NotchUsageCore
 struct WorkspaceCalendarSettingsView: View {
     @ObservedObject var localModel: LocalCalendarModel
     @ObservedObject var weComModel: WeComCalendarModel
+    @ObservedObject var weComCLIModel: WeComCLICalendarModel
     @Binding var provider: WorkspaceCalendarProvider
     @Binding var enabled: Bool
     @Binding var localSourceIDs: Set<String>
     @Binding var weComSourceID: String?
+    @Binding var weComCLISourceID: String?
 
     var body: some View {
         GroupBox("日历来源") {
             VStack(alignment: .leading, spacing: 12) {
                 Picker("日历来源", selection: $provider) {
-                    ForEach(WorkspaceCalendarProvider.allCases) { Text($0.title).tag($0) }
+                    ForEach(WorkspaceCalendarProvider.allCases) { source in
+                        Text(source == .weCom ? "企微 CalDAV" : source.title).tag(source)
+                    }
                 }
                 .pickerStyle(.segmented)
                 Toggle("在工作台显示日历", isOn: $enabled)
@@ -26,6 +30,47 @@ struct WorkspaceCalendarSettingsView: View {
         switch provider {
         case .local: localSettings
         case .weCom: WeComCalendarSettingsView(model: weComModel, sourceID: $weComSourceID)
+        case .weComCLI: cliSettings
+        }
+    }
+
+    private var cliSettings: some View {
+        GroupBox("企微 CLI 日历") {
+            VStack(alignment: .leading, spacing: 12) {
+                Picker("工作台显示的日历", selection: $weComCLISourceID) {
+                    Text("请选择日历").tag(nil as String?)
+                    if let weComCLISourceID, !weComCLIModel.sources.contains(where: { $0.id == weComCLISourceID }) {
+                        Text("已选企微日历").tag(Optional(weComCLISourceID))
+                    }
+                    ForEach(weComCLIModel.sources) { source in
+                        Text(source.title).tag(Optional(source.id))
+                    }
+                }
+                Button("刷新日历列表") {
+                    weComCLIModel.refresh(sourceID: weComCLISourceID, force: true, discover: true)
+                }
+                .disabled(weComCLIModel.isRefreshing)
+                if weComCLIModel.isRefreshing {
+                    ProgressView("正在同步企业微信日程…").controlSize(.small)
+                }
+                if let updated = weComCLIModel.lastSyncedAt {
+                    Text("上次同步 \(updated.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let message = weComCLIModel.message {
+                    Text(message).font(.caption).foregroundStyle(.secondary)
+                } else if weComCLIModel.sources.isEmpty && !weComCLIModel.isRefreshing {
+                    Text("列表来自未来 7 天有日程的日历。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Text("工作台运行时每分钟刷新，只查询今天起的日程。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
+        }
+        .onAppear {
+            weComCLIModel.refresh(sourceID: weComCLISourceID, discover: true)
         }
     }
 

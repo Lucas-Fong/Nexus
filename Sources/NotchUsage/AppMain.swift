@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 import NotchUsageCore
@@ -88,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let workBuddyCardModel = WorkBuddyCardModel()
     private let localCalendarModel = LocalCalendarModel()
     private let weComCalendarModel = WeComCalendarModel()
+    private let weComCLICalendarModel = WeComCLICalendarModel()
     private let calendarEventWindow = CalendarEventWindowController()
     private let codexDispatchModel = CodexDispatchModel()
     private let transcriptModel = ConversationTranscriptModel()
@@ -150,6 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     )
     private lazy var overlay = NotchOverlayController(
         onExpanded: { [weak self] in
+            self?.refreshCLICalendar(force: true)
             self?.refresh(force: false)
         },
         onDropSourceText: { [weak self] sourceText in
@@ -180,6 +183,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private weak var notionMeetingNotesMenuItem: NSMenuItem?
     private weak var notionNoteMenuItem: NSMenuItem?
     private var refreshTimer: Timer?
+    private var cliCalendarTimer: Timer?
+    private var calendarWakeObserver: AnyCancellable?
     private var workBuddyConnectionCheckID = 0
     private var tickTickSettingsWindow: TickTickSettingsWindowController?
     private var popupWorkspaceSettingsWindow: PopupWorkspaceSettingsWindowController?
@@ -237,6 +242,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh(force: false) }
         }
+        cliCalendarTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshCLICalendar() }
+        }
+        calendarWakeObserver = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.refreshCLICalendar(force: true) }
+            }
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
@@ -251,7 +263,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         refreshTimer?.invalidate()
+        cliCalendarTimer?.invalidate()
+        calendarWakeObserver?.cancel()
         weComCalendarModel.cancelRefresh()
+        weComCLICalendarModel.cancelRefresh()
         stopChatModelReply()
         museChatModel.shutdown()
         cancelTaskRecognition()
@@ -491,6 +506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             museChatModel: museChatModel,
             localCalendarModel: localCalendarModel,
             weComCalendarModel: weComCalendarModel,
+            weComCLICalendarModel: weComCLICalendarModel,
             codexConnectionState: codexConnectionState,
             workBuddyConnectionState: workBuddyConnectionState,
             tickTickConnectionState: tickTickConnectionState,
@@ -1160,6 +1176,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let readsWeCom = preferences.calendarEnabled && preferences.calendarProvider == .weCom
         localCalendarModel.refresh(sourceIDs: readsLocal ? preferences.localCalendarSourceIDs : [])
         weComCalendarModel.refresh(sourceID: readsWeCom ? preferences.weComCalendarSourceID : nil, force: force)
+        refreshCLICalendar(force: force)
+    }
+
+    private func refreshCLICalendar(force: Bool = false) {
+        let preferences = workspacePreferences
+        let readsCLI = preferences.calendarEnabled && preferences.calendarProvider == .weComCLI
+        weComCLICalendarModel.refresh(sourceID: readsCLI ? preferences.weComCLICalendarSourceID : nil, force: force)
     }
 
     private func refreshWorkBuddyConnection(force: Bool = false) {
@@ -1262,7 +1285,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for: tickTickCardModel.state,
             range: workspacePreferences.tickTickTaskRange
         )
-        let events = workspacePreferences.calendarProvider == .local ? localCalendarModel.events : weComCalendarModel.events
+        let events = switch workspacePreferences.calendarProvider {
+        case .local: localCalendarModel.events
+        case .weCom: weComCalendarModel.events
+        case .weComCLI: weComCLICalendarModel.events
+        }
         let activeChat = workspacePreferences.activeConversation(preferred: transcriptModel.selectedChat)
         return NotchCardLayout.resolve(
             preferences: workspacePreferences,
@@ -1408,6 +1435,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             || workspacePreferences.calendarEnabled != preferences.calendarEnabled
             || workspacePreferences.localCalendarSourceIDs != preferences.localCalendarSourceIDs
             || workspacePreferences.weComCalendarSourceID != preferences.weComCalendarSourceID
+            || workspacePreferences.weComCLICalendarSourceID != preferences.weComCLICalendarSourceID
         workspacePreferences = preferences
         if calendarSourceChanged { refreshWorkspaceCalendar() }
         if let selected = transcriptModel.selectedChat {
@@ -1462,12 +1490,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 notionConnectionModel: notionConnectionCardModel,
                 localCalendarModel: localCalendarModel,
                 weComCalendarModel: weComCalendarModel,
+                weComCLICalendarModel: weComCLICalendarModel,
                 preferences: workspacePreferences,
                 onOpenConfiguration: { [weak self] in self?.openPopupWorkspaceSettings() },
                 onOpenCalendarSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .calendar) },
+                onRefreshCalendar: { [weak self] in self?.refreshWorkspaceCalendar(force: true) },
                 onOpenCalendarEvent: { [weak self] event, provider in
                     guard let self else { return }
-                    let localCalendarItemID = provider == .weCom ? self.localCalendarModel.matchingCalendarItemID(
+                    let localCalendarItemID = provider != .local ? self.localCalendarModel.matchingCalendarItemID(
                         for: event, sourceIDs: self.workspacePreferences.localCalendarSourceIDs
                     ) : nil
                     self.calendarEventWindow.show(

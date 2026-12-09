@@ -25,6 +25,8 @@ public struct WeComCalendarAgendaSnapshot: Codable, Sendable {
 }
 
 public struct FileWeComCalendarCredentialStore: Sendable {
+    public enum Connection: Sendable { case calDAV, cli }
+
     private struct SavedSources: Codable {
         let account: String
         let snapshot: WeComCalendarSourceSnapshot
@@ -42,11 +44,13 @@ public struct FileWeComCalendarCredentialStore: Sendable {
 
     public init(
         applicationSupportRoot: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!,
-        expectedUserID: uid_t = getuid()
+        expectedUserID: uid_t = getuid(),
+        connection: Connection = .calDAV
     ) {
-        file = .init(applicationSupportRoot: applicationSupportRoot, fileName: "wecom-calendar.json", expectedUserID: expectedUserID)
-        sourcesFile = .init(applicationSupportRoot: applicationSupportRoot, fileName: "wecom-calendar-sources.json", expectedUserID: expectedUserID)
-        agendaFile = .init(applicationSupportRoot: applicationSupportRoot, fileName: "wecom-calendar-agenda.json", expectedUserID: expectedUserID)
+        let prefix = connection == .calDAV ? "wecom-calendar" : "wecom-cli-calendar"
+        file = .init(applicationSupportRoot: applicationSupportRoot, fileName: "\(prefix).json", expectedUserID: expectedUserID)
+        sourcesFile = .init(applicationSupportRoot: applicationSupportRoot, fileName: "\(prefix)-sources.json", expectedUserID: expectedUserID)
+        agendaFile = .init(applicationSupportRoot: applicationSupportRoot, fileName: "\(prefix)-agenda.json", expectedUserID: expectedUserID)
     }
 
     public func load() throws -> WeComCalendarCredential? {

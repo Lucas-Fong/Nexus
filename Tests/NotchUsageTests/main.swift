@@ -210,6 +210,7 @@ Task { @MainActor in
     }
     NotchCardLayoutTests.run()
     WeComCalendarTests.run()
+    WeComCLICalendarTests.run()
     DidaMCPCredentialsTests.run()
         await MCPStreamableHTTPClientTests.run()
         DidaMCPManifestTests.run()
