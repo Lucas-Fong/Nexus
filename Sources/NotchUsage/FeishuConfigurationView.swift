@@ -10,22 +10,35 @@ struct FeishuConfigurationView: View {
     @State private var appSecret = ""
     @State private var tableURL: String
     @State private var folderURL: String
+    @State private var tableID: String
+    @State private var mapping: FeishuFieldMapping
+    @State private var driveChoices: [FeishuDriveChoice] = []
+    @State private var tables: [FeishuTableChoice] = []
+    @State private var fields: [FeishuTableField] = []
     @State private var busy = false
     @State private var message = ""
     @State private var hasError = false
     @State private var confirmsDisconnect = false
 
-    init(
-        store: FileFeishuConfigurationStore,
-        onConfigurationChanged: @escaping () -> Void
-    ) {
+    private let client = FeishuClient()
+
+    private enum SettingsError: LocalizedError {
+        case saveFailed
+
+        var errorDescription: String? { "飞书连接已验证，写入本机设置失败。" }
+    }
+
+    init(store: FileFeishuConfigurationStore, onConfigurationChanged: @escaping () -> Void) {
         self.store = store
         self.onConfigurationChanged = onConfigurationChanged
         let configuration = try? store.load()
+        let target = configuration?.tableURL ?? ""
         _saved = State(initialValue: configuration)
         _appID = State(initialValue: configuration?.appID ?? "")
-        _tableURL = State(initialValue: configuration?.tableURL ?? "")
+        _tableURL = State(initialValue: target)
         _folderURL = State(initialValue: configuration?.folderURL ?? "")
+        _tableID = State(initialValue: FeishuTableLink(target)?.tableID ?? "")
+        _mapping = State(initialValue: configuration?.fieldMapping ?? .init())
     }
 
     var body: some View {
@@ -38,96 +51,248 @@ struct FeishuConfigurationView: View {
                     Link("飞书开放平台", destination: URL(string: "https://open.feishu.cn/app")!)
                 }
 
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
-                    GridRow {
-                        Text("App ID")
-                        TextField("cli_…", text: $appID)
-                            .accessibilityLabel("飞书 App ID")
-                    }
-                    GridRow {
-                        Text("App Secret")
-                        SecureField(saved == nil ? "输入应用密钥" : "留空沿用已保存的密钥", text: $appSecret)
-                            .accessibilityLabel("飞书 App Secret")
-                    }
-                    GridRow {
-                        Text("收藏数据表")
-                        TextField("目标多维表格或知识库数据表链接", text: $tableURL)
-                            .accessibilityLabel("收藏数据表链接")
-                    }
-                    GridRow {
-                        Text("笔记文件夹")
-                        TextField("飞书云空间文件夹链接", text: $folderURL)
-                            .accessibilityLabel("笔记文件夹链接")
-                    }
+                LabeledContent("App ID") {
+                    TextField("cli_…", text: $appID)
+                        .accessibilityLabel("飞书 App ID")
                 }
-                .textFieldStyle(.roundedBorder)
-                .disabled(busy)
-
-                Text("按需填写两个目标。收藏表使用文本索引列和「来源链接」列。添加文本列「正文」即可保存网页正文。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
+                LabeledContent("App Secret") {
+                    SecureField(saved == nil ? "输入应用密钥" : "留空沿用已保存的密钥", text: $appSecret)
+                        .accessibilityLabel("飞书 App Secret")
+                }
                 HStack(spacing: 10) {
-                    Button(busy ? "正在验证…" : "验证并保存", action: connect)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(busy || !draft.hasCredentials)
-                    Button("断开连接", role: .destructive) { confirmsDisconnect = true }
-                        .disabled(busy || saved == nil)
-                    if busy { ProgressView().controlSize(.small) }
-                }
-
-                if !message.isEmpty {
-                    Text(message)
+                    Button("读取云空间") { browseDrive() }
+                        .disabled(!draft.hasCredentials)
+                    Text("读取应用云空间中的多维表格和文件夹。")
                         .font(.caption)
-                        .foregroundStyle(hasError ? Color.orange : Color.secondary)
-                        .textSelection(.enabled)
+                        .foregroundStyle(.secondary)
                 }
-                Text("在开放平台创建企业自建应用，开通所需 API 权限，再把应用添加为目标数据表或文件夹的协作者。")
+                Text("请为企业自建应用开通所需 API 权限，并授予目标数据表或文件夹的协作权限。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Link("查看飞书云文档授权说明", destination: URL(string: "https://open.feishu.cn/document/server-docs/docs/docs-overview")!)
                     .font(.caption)
             }
+            .textFieldStyle(.roundedBorder)
+            .disabled(busy)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 4)
+        }
+
+        GroupBox("网页收藏") {
+            VStack(alignment: .leading, spacing: 10) {
+                if driveChoices.contains(where: { !$0.isFolder }) {
+                    drivePicker("选择多维表格", choices: driveChoices.filter { !$0.isFolder }, selection: $tableURL)
+                }
+                LabeledContent("多维表格链接") {
+                    TextField("粘贴多维表格或知识库中的多维表格链接", text: $tableURL)
+                        .accessibilityLabel("多维表格链接")
+                }
+                HStack {
+                    Button("读取数据表") { readTables() }
+                        .disabled(!draft.hasCredentials || tableURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if !tables.isEmpty {
+                        Picker("收藏数据表", selection: Binding(get: { tableID }, set: { selectTable($0) })) {
+                            Text("请选择数据表").tag("")
+                            ForEach(tables) { table in Text(table.name).tag(table.id) }
+                        }
+                        .pickerStyle(.menu)
+                    }
+                }
+                if !fields.isEmpty {
+                    fieldMapping
+                }
+                Text("可先从云空间选择多维表格，也可粘贴链接。读取后选择一张数据表并映射字段。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .textFieldStyle(.roundedBorder)
+            .disabled(busy)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
+        }
+        .onChange(of: tableURL) { newURL in
+            tables = []
+            tableID = FeishuTableLink(newURL)?.tableID ?? ""
+            fields = []
+            mapping = savedMapping(for: resolvedTableURL) ?? .init()
+        }
+
+        GroupBox("笔记文件夹") {
+            VStack(alignment: .leading, spacing: 10) {
+                if driveChoices.contains(where: \.isFolder) {
+                    drivePicker("选择文件夹", choices: driveChoices.filter(\.isFolder), selection: $folderURL)
+                }
+                LabeledContent("文件夹链接") {
+                    TextField("粘贴飞书云空间文件夹链接", text: $folderURL)
+                        .accessibilityLabel("笔记文件夹链接")
+                }
+                HStack {
+                    Button("读取子文件夹") { browseDrive(in: folderURL) }
+                        .disabled(!draft.hasCredentials || FeishuFolderLink(folderURL) == nil)
+                    Text("从应用云空间选择，或粘贴已授权的文件夹链接。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .textFieldStyle(.roundedBorder)
+            .disabled(busy)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
+        }
+
+        HStack(spacing: 10) {
+            Button(busy ? "正在读取…" : "验证并保存", action: connect)
+                .buttonStyle(.borderedProminent)
+                .disabled(busy || !draft.hasCredentials)
+            Button("断开连接", role: .destructive) { confirmsDisconnect = true }
+                .disabled(busy || saved == nil)
+            if busy { ProgressView().controlSize(.small) }
         }
         .confirmationDialog("断开飞书连接？", isPresented: $confirmsDisconnect) {
             Button("断开连接", role: .destructive, action: disconnect)
         } message: {
             Text("从本机清除飞书应用凭证与保存位置。")
         }
+
+        if !message.isEmpty {
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(hasError ? Color.orange : Color.secondary)
+                .textSelection(.enabled)
+        }
+    }
+
+    private var fieldMapping: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("收藏字段映射").font(.subheadline.weight(.semibold))
+            ForEach(FeishuArticleField.allCases) { field in
+                let selected = mapping[field] ?? ""
+                let choices = fields.filter { field.accepts($0) }
+                let unavailable = !selected.isEmpty && !choices.contains(where: { $0.id == selected })
+                Picker(field.label, selection: Binding(
+                    get: { mapping[field] ?? "" },
+                    set: { mapping[field] = $0.isEmpty ? nil : $0 }
+                )) {
+                    Text(field.required ? "请选择必填列" : "不保存此项").tag("")
+                    if unavailable { Text("原字段不可用").tag(selected) }
+                    ForEach(choices) { column in
+                        Text(column.name).tag(column.id)
+                            .disabled(FeishuArticleField.allCases.contains { $0 != field && mapping[$0] == column.id })
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+        }
+    }
+
+    private func drivePicker(
+        _ label: String, choices: [FeishuDriveChoice], selection: Binding<String>
+    ) -> some View {
+        Picker(label, selection: Binding(
+            get: { choices.first(where: { $0.url == selection.wrappedValue })?.id ?? "" },
+            set: { id in
+                if let choice = choices.first(where: { $0.id == id }) { selection.wrappedValue = choice.url }
+            }
+        )) {
+            Text("请选择").tag("")
+            ForEach(choices) { Text($0.name).tag($0.id) }
+        }
+        .pickerStyle(.menu)
+    }
+
+    private var resolvedTableURL: String {
+        FeishuBaseLink(tableURL)?.url(selecting: tableID) ?? ""
     }
 
     private var draft: FeishuConfiguration {
         let entered = appSecret.trimmingCharacters(in: .whitespacesAndNewlines)
-        let previousSecret = appID.trimmingCharacters(in: .whitespacesAndNewlines) == saved?.appID ? saved?.appSecret : nil
-        return .init(appID: appID, appSecret: entered.isEmpty ? previousSecret ?? "" : entered, tableURL: tableURL, folderURL: folderURL)
+        let identifier = appID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let previousSecret = identifier == saved?.appID ? saved?.appSecret : nil
+        return .init(
+            appID: identifier, appSecret: entered.isEmpty ? previousSecret ?? "" : entered,
+            tableURL: resolvedTableURL, folderURL: folderURL,
+            fieldMapping: fields.isEmpty ? savedMapping(for: resolvedTableURL) : mapping
+        )
     }
 
-    private func connect() {
-        let configuration = draft
+    private func savedMapping(for table: String) -> FeishuFieldMapping? {
+        guard let saved, let previousID = FeishuTableLink(saved.tableURL)?.tableID,
+              FeishuBaseLink(saved.tableURL)?.url(selecting: previousID) == table else { return nil }
+        return saved.fieldMapping
+    }
+
+    private func perform(_ operation: @escaping @MainActor () async throws -> String) {
+        guard !busy else { return }
         busy = true
         message = ""
         Task { @MainActor in
             defer { busy = false }
             do {
-                try await FeishuClient().validate(configuration)
+                message = try await operation()
+                hasError = false
             } catch {
                 message = error.localizedDescription
                 hasError = true
-                return
             }
+        }
+    }
+
+    private func browseDrive(in parent: String? = nil) {
+        let configuration = draft
+        perform {
+            driveChoices = try await client.listDrive(configuration, in: parent)
+            return driveChoices.isEmpty ? "这里没有应用可见的多维表格或子文件夹。也可以粘贴目标链接。" : "已读取云空间，请在对应下拉框选择。"
+        }
+    }
+
+    private func readTables() {
+        let location = tableURL
+        let configuration = draft
+        perform {
+            tables = try await client.listTables(location, configuration: configuration)
+            if !tables.contains(where: { $0.id == tableID }) {
+                tableID = tables.count == 1 ? tables[0].id : ""
+                fields = []
+            }
+            if !tableID.isEmpty { return try await loadFields() }
+            return tables.isEmpty ? "这个多维表格没有可读取的数据表。" : "请选择要保存收藏的数据表。"
+        }
+    }
+
+    private func selectTable(_ id: String) {
+        guard id != tableID else { return }
+        tableID = id
+        fields = []
+        mapping = .init()
+        if !id.isEmpty { perform { try await loadFields() } }
+    }
+
+    private func loadFields() async throws -> String {
+        let configuration = draft
+        let columns = try await client.readFields(configuration)
+        mapping = configuration.fieldMapping ?? .init(suggesting: columns)
+        fields = columns
+        return columns.isEmpty ? "未读取到可映射的字段。" : "已读取字段，请核对映射后保存。"
+    }
+
+    private func connect() {
+        let configuration = draft
+        perform {
+            if !tableURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                guard !configuration.tableURL.isEmpty else { throw FeishuError.tableLink }
+                if fields.isEmpty && configuration.fieldMapping == nil { return try await loadFields() }
+                if !fields.isEmpty && !mapping.isValid(for: fields) { throw FeishuError.tableFields }
+            }
+            try await client.validate(configuration)
             do {
                 try store.save(configuration)
-                saved = configuration
-                appSecret = ""
-                message = "凭证已验证，已检查填写的目标并保存设置。"
-                hasError = false
-                onConfigurationChanged()
             } catch {
-                message = "飞书连接已验证，写入本机设置失败。"
-                hasError = true
+                throw SettingsError.saveFailed
             }
+            saved = configuration
+            appSecret = ""
+            onConfigurationChanged()
+            return "已验证填写的目标并保存设置。"
         }
     }
 
@@ -139,6 +304,11 @@ struct FeishuConfigurationView: View {
             appSecret = ""
             tableURL = ""
             folderURL = ""
+            tableID = ""
+            driveChoices = []
+            tables = []
+            fields = []
+            mapping = .init()
             message = "已断开飞书连接。"
             hasError = false
             onConfigurationChanged()

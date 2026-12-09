@@ -98,6 +98,57 @@ enum FeishuTests {
             TestCase.expectEqual(fields?["正文"] as? String, "作者甲\n\n文章正文")
         }
 
+        await TestCase.run("从无 table 参数的知识库链接读取数据表并按字段 ID 写入用户选择的列") {
+            let server = FeishuFixture([
+                #"{"code":0,"tenant_access_token":"test-token"}"#,
+                #"{"code":0,"data":{"node":{"obj_type":"bitable","obj_token":"base123"}}}"#,
+                #"{"code":0,"data":{"items":[{"table_id":"tbl1","name":"阅读清单"}],"has_more":false}}"#,
+                #"{"code":0,"tenant_access_token":"test-token"}"#,
+                #"{"code":0,"data":{"node":{"obj_type":"bitable","obj_token":"base123"}}}"#,
+                #"{"code":0,"data":{"items":[{"field_id":"fld1","field_name":"主题","type":1},{"field_id":"fld2","field_name":"原文地址","type":15},{"field_id":"fld3","field_name":"全文","type":1},{"field_id":"fld4","field_name":"撰稿人","type":1}],"has_more":false}}"#,
+                #"{"code":0,"data":{"record":{"record_id":"rec1"}}}"#
+            ])
+            let client = FeishuClient(send: server.send)
+            let baseURL = "https://team.feishu.cn/wiki/wiki123?from=copy"
+            let tables = try await client.listTables(baseURL, configuration: configuration())
+            TestCase.expectEqual(tables.map(\.name), ["阅读清单"])
+            let tableURL = FeishuBaseLink(baseURL)?.url(selecting: tables.first?.id ?? "") ?? ""
+            var mapping = FeishuFieldMapping()
+            mapping[.title] = "fld1"
+            mapping[.link] = "fld2"
+            mapping[.body] = "fld3"
+            mapping[.author] = "fld4"
+            let config = FeishuConfiguration(
+                appID: "cli_example", appSecret: "test-secret", tableURL: tableURL,
+                folderURL: "", fieldMapping: mapping
+            )
+            let url = URL(string: "https://example.com/essay")!
+            let article = WebArticle.validated(
+                metadata: .init(title: "一篇文章", sourceURL: url, author: "测试作者"),
+                nodes: [.paragraph("文章具体内容")]
+            )
+            TestCase.expectEqual(try await client.saveCollection(source: url, article: article, configuration: config), .savedToFeishu(linkOnly: false))
+            let requests = await server.requests
+            TestCase.expectEqual(requests.dropFirst(2).first?.url?.path, "/open-apis/bitable/v1/apps/base123/tables")
+            let payload = try JSONSerialization.jsonObject(with: requests.last?.httpBody ?? Data()) as? [String: Any]
+            let fields = payload?["fields"] as? [String: Any]
+            TestCase.expectEqual(fields?["主题"] as? String, "一篇文章")
+            TestCase.expectEqual(fields?["撰稿人"] as? String, "测试作者")
+            TestCase.expectEqual(fields?["全文"] as? String, "文章具体内容")
+            TestCase.expectEqual((fields?["原文地址"] as? [String: String])?["link"], url.absoluteString)
+        }
+
+        await TestCase.run("读取云空间时只列出多维表格与文件夹并保留所属域名") {
+            let server = FeishuFixture([
+                #"{"code":0,"tenant_access_token":"test-token"}"#,
+                #"{"code":0,"data":{"files":[{"token":"base1","name":"资料库","type":"bitable","url":"https://team.feishu.cn/base/base1"},{"token":"fld1","name":"会议","type":"folder","url":"https://team.feishu.cn/drive/folder/fld1"},{"token":"doc1","name":"已有笔记","type":"docx"}],"has_more":false}}"#
+            ])
+            let client = FeishuClient(send: server.send)
+            let choices = try await client.listDrive(configuration())
+            TestCase.expectEqual(choices.map(\.name), ["资料库", "会议"])
+            TestCase.expectEqual(choices.last?.url, "https://team.feishu.cn/drive/folder/fld1")
+        }
+
         await TestCase.run("飞书不把 HTTP 200 的业务错误当作收藏成功") {
             let server = FeishuFixture([
                 #"{"code":0,"tenant_access_token":"test-token"}"#,

@@ -7,22 +7,49 @@ public enum WorkspaceNotesProvider: String, Codable, CaseIterable, Sendable {
     public var title: String { self == .notion ? "Notion" : "飞书" }
 }
 
-public struct FeishuTableLink: Sendable {
+public struct FeishuBaseLink: Sendable {
+    private let location: FeishuResourceLink
     let token: String
-    public let tableID: String
-    public let isWiki: Bool
+    let isWiki: Bool
+    let tableID: String?
 
     public init?(_ text: String) {
-        guard let url = FeishuResourceLink(text) else { return nil }
-        let parts = url.path
-        let tableIDs = url.components.queryItems?.filter { $0.name == "table" } ?? []
+        guard let location = FeishuResourceLink(text) else { return nil }
+        let parts = location.path
+        let tables = location.components.queryItems?.filter { $0.name == "table" } ?? []
         guard parts.count == 2, ["base", "wiki"].contains(parts[0]),
-              FeishuResourceLink.isToken(parts[1]), tableIDs.count == 1,
-              let tableID = tableIDs.first?.value, FeishuResourceLink.isToken(tableID),
-              tableID.hasPrefix("tbl"), tableID.count > 3 else { return nil }
+              FeishuResourceLink.isToken(parts[1]), tables.count <= 1 else { return nil }
+        if let table = tables.first {
+            guard let id = table.value, Self.isTableID(id) else { return nil }
+        }
+        self.location = location
         token = parts[1]
-        self.tableID = tableID
         isWiki = parts[0] == "wiki"
+        tableID = tables.first?.value
+    }
+
+    public func url(selecting tableID: String) -> String? {
+        guard Self.isTableID(tableID) else { return nil }
+        var components = location.components
+        components.queryItems = [.init(name: "table", value: tableID)]
+        components.fragment = nil
+        return components.url?.absoluteString
+    }
+
+    static func isTableID(_ id: String) -> Bool {
+        FeishuResourceLink.isToken(id) && id.hasPrefix("tbl") && id.count > 3
+    }
+}
+
+public struct FeishuTableLink: Sendable {
+    let base: FeishuBaseLink
+    public let tableID: String
+    public var isWiki: Bool { base.isWiki }
+
+    public init?(_ text: String) {
+        guard let base = FeishuBaseLink(text), let id = base.tableID else { return nil }
+        self.base = base
+        tableID = id
     }
 }
 
@@ -67,12 +94,16 @@ public struct FeishuConfiguration: Codable, Equatable, Sendable {
     public let appSecret: String
     public let tableURL: String
     public let folderURL: String
+    public let fieldMapping: FeishuFieldMapping?
 
-    public init(appID: String, appSecret: String, tableURL: String, folderURL: String) {
+    public init(
+        appID: String, appSecret: String, tableURL: String, folderURL: String, fieldMapping: FeishuFieldMapping? = nil
+    ) {
         self.appID = appID.trimmingCharacters(in: .whitespacesAndNewlines)
         self.appSecret = appSecret.trimmingCharacters(in: .whitespacesAndNewlines)
         self.tableURL = tableURL.trimmingCharacters(in: .whitespacesAndNewlines)
         self.folderURL = folderURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.fieldMapping = fieldMapping
     }
 
     public var hasCredentials: Bool {

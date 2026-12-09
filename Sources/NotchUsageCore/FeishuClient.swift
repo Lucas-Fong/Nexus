@@ -12,9 +12,9 @@ public enum FeishuError: LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .credentials: "请检查企业自建应用的 App ID 和 App Secret。"
-        case .tableLink: "请从目标数据表复制包含 table 参数的飞书多维表格链接。"
+        case .tableLink: "请使用飞书多维表格链接，并选择其中的数据表。知识库页面需指向多维表格。"
         case .folderLink: "请粘贴飞书云空间文件夹的链接。"
-        case .tableFields: "请准备文本类型的索引列，以及名为「来源链接」的文本或超链接列。"
+        case .tableFields: "请重新读取数据表并映射标题与原文链接。每个项目需选择类型匹配且不同的列。"
         case .api(let code): "飞书接口返回错误 \(code)。请检查应用权限和目标资源的协作权限。"
         case .http(let status): "飞书连接失败（HTTP \(status)）。"
         case .invalidResponse: "飞书返回了无法确认的响应。"
@@ -25,6 +25,19 @@ public enum FeishuError: LocalizedError, Equatable, Sendable {
 public struct FeishuDocument: Equatable, Sendable {
     public let url: URL
     public let contentAdded: Bool
+}
+
+public struct FeishuTableChoice: Decodable, Identifiable, Sendable {
+    private let table_id: String
+    public let name: String
+    public var id: String { table_id }
+}
+
+public struct FeishuDriveChoice: Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let url: String
+    public let isFolder: Bool
 }
 
 public struct FeishuClient: Sendable {
@@ -40,6 +53,43 @@ public struct FeishuClient: Sendable {
         self.send = send
     }
 
+    public func listDrive(
+        _ configuration: FeishuConfiguration, in folderURL: String? = nil
+    ) async throws -> [FeishuDriveChoice] {
+        let folder = folderURL.flatMap(FeishuFolderLink.init)
+        if folderURL != nil && folder == nil { throw FeishuError.folderLink }
+        let token = try await accessToken(configuration)
+        let query = folder.map { [URLQueryItem(name: "folder_token", value: $0.token)] } ?? []
+        let entries: [DriveEntry] = try await listItems("/drive/v1/files", token: token, parameters: query)
+        let folderHost = folder?.host ?? "feishu.cn"
+        return entries.compactMap { item in
+            guard FeishuResourceLink.isToken(item.token) else { return nil }
+            let folder = item.type == "folder"
+            guard folder || item.type == "bitable" else { return nil }
+            let suffix = folder ? "drive/folder" : "base"
+            let fallback = "https://\(folderHost)/\(suffix)/\(item.token)"
+            let link = item.url ?? fallback
+            let valid = folder ? FeishuFolderLink(link) != nil : FeishuBaseLink(link) != nil
+            return .init(id: item.token, name: item.name, url: valid ? link : fallback, isFolder: folder)
+        }
+    }
+
+    public func listTables(
+        _ baseURL: String, configuration: FeishuConfiguration
+    ) async throws -> [FeishuTableChoice] {
+        guard let base = FeishuBaseLink(baseURL) else { throw FeishuError.tableLink }
+        let token = try await accessToken(configuration)
+        let appToken = try await resolveBase(base, token: token)
+        let result: [FeishuTableChoice] = try await listItems("/bitable/v1/apps/\(appToken)/tables", token: token)
+        return result.filter { FeishuBaseLink.isTableID($0.id) }
+    }
+
+    public func readFields(_ configuration: FeishuConfiguration) async throws -> [FeishuTableField] {
+        guard let table = FeishuTableLink(configuration.tableURL) else { throw FeishuError.tableLink }
+        let token = try await accessToken(configuration)
+        return try await collectionFields(for: table, token: token).fields
+    }
+
     /// Checks credentials and reads configured destinations without creating any content.
     public func validate(_ configuration: FeishuConfiguration) async throws {
         let table = FeishuTableLink(configuration.tableURL)
@@ -48,7 +98,10 @@ public struct FeishuClient: Sendable {
         if !configuration.folderURL.isEmpty && folder == nil { throw FeishuError.folderLink }
 
         let token = try await accessToken(configuration)
-        if let table { _ = try await collectionFields(for: table, token: token) }
+        if let table {
+            let fields = try await collectionFields(for: table, token: token).fields
+            _ = try Self.resolvedMapping(configuration.fieldMapping, fields: fields)
+        }
         if let folder {
             let _: FolderContents = try await request(
                 "/drive/v1/files", token: token,
@@ -62,22 +115,23 @@ public struct FeishuClient: Sendable {
     ) async throws -> CollectionSubmissionResult {
         guard let table = FeishuTableLink(configuration.tableURL) else { throw FeishuError.tableLink }
         let token = try await accessToken(configuration)
-        let fields = try await collectionFields(for: table, token: token)
-        let sourceURL = source.absoluteString
-        let title = article?.metadata.title ?? source.host ?? sourceURL
-        var values: [String: Any] = [fields.title.name: title]
-        values[fields.link.name] = fields.link.type == 15 ? ["text": "查看原文", "link": sourceURL] : sourceURL
-
+        let schema = try await collectionFields(for: table, token: token)
+        let mapping = try Self.resolvedMapping(configuration.fieldMapping, fields: schema.fields)
+        var values: [String: Any] = [:]
         var savedBody = false
-        if let bodyField = fields.body, let article, let text = Self.articleText(article) {
-            values[bodyField.name] = text
-            savedBody = true
+        for field in FeishuArticleField.allCases {
+            guard let column = schema.fields.first(where: { $0.id == mapping[field] }) else { continue }
+            if let value = Self.value(for: field, column: column, source: source, article: article,
+                                      legacy: configuration.fieldMapping == nil) {
+                values[column.name] = value
+                if field == .body { savedBody = true }
+            }
         }
 
         let record: RecordResult
         do {
             record = try await request(
-                fields.path + "/records", token: token, body: ["fields": values],
+                schema.path + "/records", token: token, body: ["fields": values],
                 query: [.init(name: "client_token", value: UUID().uuidString.lowercased())]
             )
         } catch is URLError {
@@ -142,27 +196,36 @@ public struct FeishuClient: Sendable {
         return token
     }
 
-    private func collectionFields(for table: FeishuTableLink, token: String) async throws -> TableFields {
-        var appToken = table.token
-        if table.isWiki {
-            let response: WikiNodeResult = try await request(
-                "/wiki/v2/spaces/get_node", token: token, query: [.init(name: "token", value: table.token)]
-            )
-            guard response.node.obj_type == "bitable", FeishuResourceLink.isToken(response.node.obj_token) else {
-                throw FeishuError.tableLink
-            }
-            appToken = response.node.obj_token
+    private func resolveBase(_ base: FeishuBaseLink, token: String) async throws -> String {
+        guard base.isWiki else { return base.token }
+        let response: WikiNodeResult = try await request(
+            "/wiki/v2/spaces/get_node", token: token, query: [.init(name: "token", value: base.token)]
+        )
+        guard response.node.obj_type == "bitable", FeishuResourceLink.isToken(response.node.obj_token) else {
+            throw FeishuError.tableLink
         }
+        return response.node.obj_token
+    }
 
+    private func collectionFields(
+        for table: FeishuTableLink, token: String
+    ) async throws -> (path: String, fields: [FeishuTableField]) {
+        let appToken = try await resolveBase(table.base, token: token)
         let path = "/bitable/v1/apps/\(appToken)/tables/\(table.tableID)"
-        var fields: [TableField] = []
+        return (path, try await listItems(path + "/fields", token: token))
+    }
+
+    private func listItems<T: Decodable>(
+        _ path: String, token: String, parameters: [URLQueryItem] = []
+    ) async throws -> [T] {
+        var items: [T] = []
         var pageToken: String?
         var visited = Set<String>()
         repeat {
-            var query = [URLQueryItem(name: "page_size", value: "100")]
+            var query = parameters + [URLQueryItem(name: "page_size", value: "100")]
             if let pageToken { query.append(.init(name: "page_token", value: pageToken)) }
-            let page: FieldList = try await request(path + "/fields", token: token, query: query)
-            fields.append(contentsOf: page.items)
+            let page: Page<T> = try await request(path, token: token, query: query)
+            items.append(contentsOf: page.items ?? page.files ?? [])
             pageToken = nil
             if page.has_more {
                 guard let next = page.page_token, !next.isEmpty, visited.insert(next).inserted else {
@@ -171,13 +234,52 @@ public struct FeishuClient: Sendable {
                 pageToken = next
             }
         } while pageToken != nil
+        return items
+    }
 
-        guard let title = fields.first(where: { $0.is_primary == true && $0.type == 1 }),
-              let link = fields.first(where: { $0.name == "来源链接" && [1, 15].contains($0.type) && $0.name != title.name }) else {
-            throw FeishuError.tableFields
+    private static func resolvedMapping(
+        _ configured: FeishuFieldMapping?, fields: [FeishuTableField]
+    ) throws -> FeishuFieldMapping {
+        if let configured {
+            guard configured.isValid(for: fields) else { throw FeishuError.tableFields }
+            return configured
         }
-        let body = fields.first { $0.name == "正文" && $0.type == 1 && $0.name != title.name }
-        return .init(path: path, title: title, link: link, body: body)
+        // Keep the destinations of configurations saved before field mapping was added.
+        var legacy = FeishuFieldMapping()
+        legacy[.title] = fields.first { $0.isPrimary && $0.type == 1 }?.id
+        legacy[.link] = fields.first { $0.name == "来源链接" && FeishuArticleField.link.accepts($0) }?.id
+        legacy[.body] = fields.first { $0.name == "正文" && $0.type == 1 && $0.id != legacy[.title] }?.id
+        guard legacy.isValid(for: fields) else { throw FeishuError.tableFields }
+        return legacy
+    }
+
+    private static func value(
+        for field: FeishuArticleField, column: FeishuTableField, source: URL, article: WebArticle?, legacy: Bool
+    ) -> Any? {
+        switch field {
+        case .title:
+            return article?.metadata.title ?? source.host ?? source.absoluteString
+        case .link:
+            if column.type == 15 { return ["text": "查看原文", "link": source.absoluteString] }
+            return source.absoluteString
+        case .body:
+            return article.flatMap { articleText($0, includesMetadata: legacy) }
+        case .author:
+            return article?.metadata.author
+        case .site:
+            return article?.metadata.siteName ?? source.host
+        case .summary:
+            return article?.metadata.summary
+        case .publishedAt:
+            guard let published = article?.metadata.publishedAt else { return nil }
+            if column.type == 1 { return published }
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+            formatter.dateFormat = "yyyy-MM-dd"
+            let date = ISO8601DateFormatter().date(from: published) ?? formatter.date(from: published)
+            return date.map { Int64($0.timeIntervalSince1970 * 1_000) }
+        }
     }
 
     private func responseData(
@@ -220,7 +322,7 @@ public struct FeishuClient: Sendable {
         return value
     }
 
-    private static func articleText(_ article: WebArticle) -> String? {
+    private static func articleText(_ article: WebArticle, includesMetadata: Bool) -> String? {
         let paragraphs: [String] = article.nodes.compactMap { node in
             switch node {
             case let .heading(_, text), let .paragraph(text), let .quote(text), let .code(_, text): text
@@ -230,7 +332,7 @@ public struct FeishuClient: Sendable {
             }
         }
         guard !paragraphs.isEmpty else { return nil }
-        let metadata = [article.metadata.author, article.metadata.publishedAt, article.metadata.summary].compactMap { $0 }
+        let metadata = includesMetadata ? [article.metadata.author, article.metadata.publishedAt, article.metadata.summary].compactMap { $0 } : []
         let content = (metadata + paragraphs).joined(separator: "\n\n")
         guard content.utf8.count > 98_000 else { return content }
         let prefix = String(decoding: content.utf8.prefix(98_000), as: UTF8.self)
@@ -284,22 +386,17 @@ public struct FeishuClient: Sendable {
         struct Node: Decodable { let obj_type: String; let obj_token: String }
         let node: Node
     }
-    private struct TableField: Decodable {
-        let field_name: String
-        let type: Int
-        let is_primary: Bool?
-        var name: String { field_name }
-    }
-    private struct FieldList: Decodable {
-        let items: [TableField]
+    private struct Page<T: Decodable>: Decodable {
+        let items: [T]?
+        let files: [T]?
         let has_more: Bool
         let page_token: String?
     }
-    private struct TableFields {
-        let path: String
-        let title: TableField
-        let link: TableField
-        let body: TableField?
+    private struct DriveEntry: Decodable {
+        let token: String
+        let name: String
+        let type: String
+        let url: String?
     }
     private struct FolderContents: Decodable {
         let has_more: Bool
