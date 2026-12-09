@@ -290,6 +290,27 @@ enum FeishuTests {
             TestCase.expectEqual(choices.last?.url, "https://team.feishu.cn/drive/folder/fld1")
         }
 
+        await TestCase.run("飞书文件夹下拉保留已保存的共享文件夹，按文件夹 token 去重") {
+            let server = FeishuFixture([
+                #"{"code":0,"tenant_access_token":"test-token"}"#,
+                #"{"code":0,"data":{"files":[{"token":"folder1","name":"网页资料","type":"folder"},{"token":"base1","name":"数据表","type":"bitable"}],"has_more":false}}"#
+            ])
+            let listed = try await FeishuClient(send: server.send).listDrive(configuration())
+            let known = [
+                (name: "笔记文件夹（已保存）", url: "https://team.feishu.cn/drive/folder/shared1"),
+                (name: "笔记文件夹", url: "https://other.feishu.cn/drive/folder/shared1"),
+                (name: "网页收藏文件夹（已保存）", url: "https://team.feishu.cn/drive/folder/folder1"),
+                (name: "未完成的链接", url: "https://example.com/drive/folder/folder2")
+            ]
+            let options = FeishuDriveChoice.folderOptions(listed + listed, including: known)
+            TestCase.expectEqual(options.map(\.id), ["folder1", "shared1"])
+            TestCase.expectEqual(options.map(\.name), ["网页资料", "笔记文件夹（已保存）"])
+            TestCase.expectEqual(options.map(\.url), [known[2].url, known[0].url])
+            TestCase.expectEqual(
+                FeishuDriveChoice.folderOptions([], including: known).map(\.id), ["shared1", "folder1"]
+            )
+        }
+
         await TestCase.run("收藏模板复用原列，补齐缺少的链接和日期列，重试不会重复新增") {
             let existing = [
                 #"{"field_id":"fld1","field_name":"名称","type":1,"is_primary":true}"#,

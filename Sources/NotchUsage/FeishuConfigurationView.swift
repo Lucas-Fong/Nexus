@@ -11,8 +11,9 @@ struct FeishuConfigurationView: View {
     @State private var appSecret = ""
     @State private var collectionFolderURL: String
     @State private var noteFolderURL: String
-    @State private var collectionFolderChoices: [FeishuDriveChoice] = []
-    @State private var noteFolderChoices: [FeishuDriveChoice] = []
+    @State private var folderListings: [String: [FeishuDriveChoice]] = [:]
+    @State private var showsCollectionFolderLink = false
+    @State private var showsNoteFolderLink = false
     @State private var busy = false
     @State private var message = ""
     @State private var hasError = false
@@ -21,6 +22,11 @@ struct FeishuConfigurationView: View {
     @State private var permissionCopySucceeded: Bool?
 
     private let client = FeishuClient()
+
+    private enum FolderDestination: String {
+        case collection = "网页收藏文件夹"
+        case note = "笔记文件夹"
+    }
 
     private enum SettingsError: LocalizedError {
         case saveFailed
@@ -76,9 +82,16 @@ struct FeishuConfigurationView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 4)
         }
+        .task {
+            guard let configuration = saved, configuration.hasCredentials,
+                  let folders = try? await client.listDrive(configuration), !Task.isCancelled,
+                  configuration.appID == draft.appID, folderListings[""] == nil else { return }
+            folderListings[""] = folders.filter(\.isFolder)
+        }
+        .onChange(of: appID) { _ in folderListings.removeAll() }
 
-        folderSettings("网页收藏文件夹", selection: $collectionFolderURL, choices: $collectionFolderChoices)
-        folderSettings("笔记文件夹", selection: $noteFolderURL, choices: $noteFolderChoices, includesMeetingNotes: true)
+        folderSettings(.collection, selection: $collectionFolderURL, showsLink: $showsCollectionFolderLink)
+        folderSettings(.note, selection: $noteFolderURL, showsLink: $showsNoteFolderLink)
 
         HStack(spacing: 10) {
             Button(busy ? "正在读取…" : "验证并保存", action: connect)
@@ -139,32 +152,58 @@ struct FeishuConfigurationView: View {
     }
 
     private func folderSettings(
-        _ title: String, selection: Binding<String>, choices: Binding<[FeishuDriveChoice]>,
-        includesMeetingNotes: Bool = false
+        _ destination: FolderDestination, selection: Binding<String>, showsLink: Binding<Bool>
     ) -> some View {
-        GroupBox(title) {
+        let folder = FeishuFolderLink(selection.wrappedValue)
+        let options = folderOptions(for: destination)
+        let name = options.first(where: { $0.id == folder?.token })?.name ?? "选择文件夹"
+        return GroupBox(destination.rawValue) {
             VStack(alignment: .leading, spacing: 10) {
-                if !choices.wrappedValue.isEmpty {
-                    drivePicker("选择文件夹", choices: choices.wrappedValue, selection: selection)
-                }
-                LabeledContent("文件夹链接") {
-                    TextField("粘贴飞书云空间文件夹链接", text: selection)
-                        .accessibilityLabel(title + "链接")
-                }
                 HStack {
-                    let folder = FeishuFolderLink(selection.wrappedValue)
+                    Menu {
+                        ForEach(options) { option in
+                            Button {
+                                selection.wrappedValue = option.url
+                                showsLink.wrappedValue = false
+                            } label: {
+                                if option.id == folder?.token { Label(option.name, systemImage: "checkmark") }
+                                else { Text(option.name) }
+                            }
+                        }
+                        if !options.isEmpty { Divider() }
+                        Button(showsLink.wrappedValue ? "隐藏链接输入" : "粘贴文件夹链接…") {
+                            showsLink.wrappedValue.toggle()
+                        }
+                        if !selection.wrappedValue.isEmpty {
+                            Button("清除选择") {
+                                selection.wrappedValue = ""
+                                showsLink.wrappedValue = false
+                            }
+                        }
+                    } label: {
+                        Text(name)
+                    }
+                    .accessibilityLabel("\(destination.rawValue)选择")
+                    .accessibilityValue(name)
+
                     Button("读取子文件夹") {
-                        browseDrive(in: selection.wrappedValue, updating: choices)
+                        browseDrive(in: selection.wrappedValue)
                     }
                     .disabled(!draft.hasCredentials || folder == nil)
-                    if let url = URL(string: selection.wrappedValue), folder != nil {
+                    if folder != nil, let url = URL(string: selection.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)) {
                         Link("打开文件夹", destination: url)
                     }
-                    if includesMeetingNotes {
-                        Text("新建笔记和会议纪要都保存到这个文件夹。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                }
+                if showsLink.wrappedValue {
+                    LabeledContent("文件夹链接") {
+                        TextField("粘贴飞书云空间文件夹链接", text: selection)
+                            .accessibilityLabel(destination.rawValue + "链接")
                     }
+                }
+                if destination == .note {
+                    Text("新建笔记和会议纪要都保存到这个文件夹。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
             .textFieldStyle(.roundedBorder)
@@ -174,19 +213,18 @@ struct FeishuConfigurationView: View {
         }
     }
 
-    private func drivePicker(
-        _ label: String, choices: [FeishuDriveChoice], selection: Binding<String>
-    ) -> some View {
-        Picker(label, selection: Binding(
-            get: { choices.first(where: { $0.url == selection.wrappedValue })?.id ?? "" },
-            set: { id in
-                if let choice = choices.first(where: { $0.id == id }) { selection.wrappedValue = choice.url }
-            }
-        )) {
-            Text("请选择").tag("")
-            ForEach(choices) { Text($0.name).tag($0.id) }
-        }
-        .pickerStyle(.menu)
+    private func folderOptions(for destination: FolderDestination) -> [FeishuDriveChoice] {
+        let collection = [
+            (name: "网页收藏文件夹（已保存）", url: saved?.collectionFolderURL ?? ""),
+            (name: "网页收藏文件夹（链接）", url: collectionFolderURL)
+        ]
+        let notes = [
+            (name: "笔记文件夹（已保存）", url: saved?.folderURL ?? ""),
+            (name: "笔记文件夹（链接）", url: noteFolderURL)
+        ]
+        let known = destination == .collection ? collection + notes : notes + collection
+        let listed = folderListings.keys.sorted().flatMap { folderListings[$0] ?? [] }
+        return FeishuDriveChoice.folderOptions(listed, including: known)
     }
 
     private var draft: FeishuConfiguration {
@@ -226,17 +264,17 @@ struct FeishuConfigurationView: View {
         }
     }
 
-    private func browseDrive(in parent: String? = nil, updating target: Binding<[FeishuDriveChoice]>? = nil) {
+    private func browseDrive(in parent: String? = nil) {
         let configuration = draft
         perform {
             let folders = try await client.listDrive(configuration, in: parent).filter(\.isFolder)
-            if let target {
-                target.wrappedValue = folders
-            } else {
-                collectionFolderChoices = folders
-                noteFolderChoices = folders
+            folderListings[parent.flatMap(FeishuFolderLink.init)?.token ?? ""] = folders
+            if folders.isEmpty {
+                return parent == nil
+                    ? "应用云空间没有列出文件夹。可在下拉菜单中粘贴已授权的文件夹链接。"
+                    : "所选文件夹下没有可见的子文件夹。"
             }
-            return folders.isEmpty ? "这里没有应用可见的文件夹。也可以粘贴已授权的文件夹链接。" : "已读取云空间，请选择文件夹。"
+            return "已读取文件夹，请在下拉菜单中选择。"
         }
     }
 
@@ -251,6 +289,8 @@ struct FeishuConfigurationView: View {
             }
             saved = configuration
             appSecret = ""
+            showsCollectionFolderLink = false
+            showsNoteFolderLink = false
             onConfigurationChanged()
             return "已验证填写的目标并保存设置。"
         }
@@ -264,8 +304,9 @@ struct FeishuConfigurationView: View {
             appSecret = ""
             collectionFolderURL = ""
             noteFolderURL = ""
-            collectionFolderChoices = []
-            noteFolderChoices = []
+            folderListings.removeAll()
+            showsCollectionFolderLink = false
+            showsNoteFolderLink = false
             message = "已断开飞书连接。"
             feedbackLink = nil
             hasError = false
