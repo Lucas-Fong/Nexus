@@ -39,6 +39,7 @@ public actor FeishuUserAuthorization {
     private static let tokenURL = accountsURL.appendingPathComponent("oauth/v3/token")
 
     private let file: NexusPrivateJSONFile
+    private let configurationStore: FileFeishuConfigurationStore
     private let send: FeishuClient.Transport
     private let pause: @Sendable (Int) async throws -> Void
     private var revision = UUID()
@@ -56,6 +57,7 @@ public actor FeishuUserAuthorization {
         }
     ) {
         file = .init(applicationSupportRoot: applicationSupportRoot, fileName: "feishu-user.json", expectedUserID: getuid())
+        configurationStore = .init(applicationSupportRoot: applicationSupportRoot)
         self.send = send
         self.pause = pause
     }
@@ -126,7 +128,7 @@ public actor FeishuUserAuthorization {
             }
             try Task.checkCancellation()
             guard expectedRevision == revision else { throw CancellationError() }
-            try save(session)
+            try saveConnection(session, configuration: configuration)
             invalidateRefresh()
             return
         }
@@ -176,6 +178,9 @@ public actor FeishuUserAuthorization {
         if reply.code == 20068 || reply.error == "invalid_scope" {
             throw FeishuUserAuthorizationError.incompleteConsent
         }
+        if let code = reply.code, [20026, 20037, 20064, 20073].contains(code) {
+            throw FeishuUserAuthorizationError.expired
+        }
         return try Self.session(reply, status: status, appID: configuration.appID)
     }
 
@@ -192,6 +197,21 @@ public actor FeishuUserAuthorization {
 
     private func save(_ session: Session) throws {
         try file.save(JSONEncoder().encode(session))
+    }
+
+    private func saveConnection(_ session: Session, configuration: FeishuConfiguration) throws {
+        let previous = try file.load()
+        try save(session)
+        do {
+            try configurationStore.save(configuration)
+        } catch {
+            if let previous {
+                try file.save(previous)
+            } else {
+                try file.clear()
+            }
+            throw error
+        }
     }
 
     private static func formRequest(_ url: URL, fields: [String: String]) -> URLRequest {
@@ -228,11 +248,15 @@ public actor FeishuUserAuthorization {
         }
         let permittedScopes = FeishuPermissionSetup.authorizationScopes + ["auth:user.id:read", "user_profile"]
         guard scopes.isSubset(of: Set(permittedScopes)) else { throw FeishuUserAuthorizationError.extraScopes }
+        guard let refreshToken = reply.refresh_token, !refreshToken.isEmpty,
+              let refreshLifetime = reply.refresh_token_expires_in, refreshLifetime > 0 else {
+            throw FeishuUserAuthorizationError.incompleteConsent
+        }
         let now = Date.now
         return .init(
-            appID: appID, accessToken: accessToken, refreshToken: reply.refresh_token,
+            appID: appID, accessToken: accessToken, refreshToken: refreshToken,
             expiresAt: now.addingTimeInterval(Double(lifetime)),
-            refreshExpiresAt: now.addingTimeInterval(Double(reply.refresh_token_expires_in ?? 0))
+            refreshExpiresAt: now.addingTimeInterval(Double(refreshLifetime))
         )
     }
 

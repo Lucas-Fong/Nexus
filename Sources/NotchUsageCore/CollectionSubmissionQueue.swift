@@ -13,8 +13,8 @@ public struct CollectionQueueProgress: Equatable, Sendable {
 
 /// An in-memory FIFO queue for collection submissions. It deliberately has no persistence:
 /// after an app restart Nexus must not continue writing a user's destination unattended.
-public struct CollectionSubmissionQueue: Sendable {
-    private var pendingSources: [String] = []
+public struct CollectionSubmissionQueue<Item: Sendable>: Sendable {
+    private var pendingItems: [Item] = []
     private var isProcessingCurrent = false
     private var completedCount = 0
     private var totalCount = 0
@@ -23,23 +23,23 @@ public struct CollectionSubmissionQueue: Sendable {
 
     public var progress: CollectionQueueProgress? {
         guard isProcessingCurrent else { return nil }
-        return .init(current: 1, total: pendingSources.count + 1)
+        return .init(current: 1, total: pendingItems.count + 1)
     }
 
-    public mutating func enqueue(_ source: String) {
+    public mutating func enqueue(_ item: Item) {
         if isDrained {
             completedCount = 0
             totalCount = 0
         }
-        pendingSources.append(source)
+        pendingItems.append(item)
         totalCount += 1
     }
 
     /// Starts one item only. Callers must finish it before another source can be dequeued.
-    public mutating func startNext() -> String? {
-        guard !isProcessingCurrent, !pendingSources.isEmpty else { return nil }
+    public mutating func startNext() -> Item? {
+        guard !isProcessingCurrent, !pendingItems.isEmpty else { return nil }
         isProcessingCurrent = true
-        return pendingSources.removeFirst()
+        return pendingItems.removeFirst()
     }
 
     /// Returns true only when the completed item drained the current batch.
@@ -52,6 +52,6 @@ public struct CollectionSubmissionQueue: Sendable {
     }
 
     private var isDrained: Bool {
-        !isProcessingCurrent && pendingSources.isEmpty && totalCount > 0 && completedCount == totalCount
+        !isProcessingCurrent && pendingItems.isEmpty && totalCount > 0 && completedCount == totalCount
     }
 }

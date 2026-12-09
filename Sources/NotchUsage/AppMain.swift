@@ -98,7 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let collectionStatusModel = CollectionStatusModel()
     private let notionConnectionCardModel = NotionConnectionCardModel()
     private var cardHostingView: FirstMouseHostingView<UsageCardView>?
-    private var collectionSubmissionQueue = CollectionSubmissionQueue()
+    private var collectionSubmissionQueue = CollectionSubmissionQueue<CollectionSubmission>()
     private var collectionSubmissionTask: Task<Void, Never>?
     private var collectionQueueFailureCount = 0
     private var backgroundCollectionStatus: CollectionDropState = .idle
@@ -721,22 +721,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var hasCollectionConfiguration: Bool {
+        collectionTarget != .unconfigured
+    }
+
+    private var collectionTarget: CollectionSubmission.Target {
         switch activeCollectionDestination {
         case .disabled:
-            false
+            return .unconfigured
         case .cubox:
-            (try? collectionConfigurationStore.load()) != nil
+            guard let configuration = try? collectionConfigurationStore.load() else { return .unconfigured }
+            return .cubox(configuration)
         case .notion:
-            (try? notionCollectionConfigurationStore.load())??.isReady ?? false
+            guard let configuration = try? notionCollectionConfigurationStore.load(), configuration.isReady else { return .unconfigured }
+            return .notion(configuration)
         case .feishu:
-            (try? feishuConfigurationStore.load())?.collectionDocumentsEnabled ?? false
+            guard let configuration = try? feishuConfigurationStore.load(), configuration.collectionDocumentsEnabled else { return .unconfigured }
+            return .feishu(configuration)
         }
     }
 
     private func submitCollection(_ sourceText: String) {
         guard workspacePreferences.webCollectionEnabled,
               URL(string: sourceText)?.host != nil else { return }
-        collectionSubmissionQueue.enqueue(sourceText)
+        collectionSubmissionQueue.enqueue(.init(sourceText: sourceText, target: collectionTarget))
         startNextCollectionSubmissionIfNeeded()
         refreshCollectionQueueStatus()
     }
@@ -940,9 +947,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func startNextCollectionSubmissionIfNeeded() {
         guard collectionSubmissionTask == nil,
-              let sourceText = collectionSubmissionQueue.startNext() else {
+              let submission = collectionSubmissionQueue.startNext() else {
             return
         }
+        let sourceText = submission.sourceText
         activeCollectionDomain = URL(string: sourceText)?.host ?? "网页"
         activeCollectionArticleTitle = ""
         let queueProgress = collectionSubmissionQueue.progress
@@ -957,7 +965,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshCollectionQueueStatus()
         collectionSubmissionTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            let result = await self.performCollectionSubmission(sourceText, task: logTask) { [weak self] title in
+            let result = await self.performCollectionSubmission(submission, task: logTask) { [weak self] title in
                 guard let self else { return }
                 self.activeCollectionArticleTitle = title
                 self.refreshCollectionQueueStatus()
@@ -1009,37 +1017,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func performCollectionSubmission(
-        _ sourceText: String,
+        _ submission: CollectionSubmission,
         task: NexusCollectionLogTask?,
         onArticleCaptured: @escaping @MainActor (String) -> Void = { _ in }
     ) async -> CollectionSubmissionResult {
-        switch activeCollectionDestination {
-        case .disabled:
+        guard workspacePreferences.webCollectionEnabled else { return .notConfigured }
+        let sourceText = submission.sourceText
+        switch submission.target {
+        case .unconfigured:
             return .notConfigured
-        case .cubox:
+        case let .cubox(configuration):
+            guard (try? collectionConfigurationStore.load())?.apiURL == configuration.apiURL else { return .notConfigured }
             errorLog.record(.cuboxSubmissionStarted, task: task)
-            let result = await collectionSubmissionService.submit(sourceText: sourceText)
+            let result = await collectionSubmissionService.submit(sourceText: sourceText, configuration: configuration)
             if case .unconfirmed = result {
                 errorLog.record(.cuboxSubmissionFailed, task: task)
             } else if case .failed = result {
                 errorLog.record(.cuboxSubmissionFailed, task: task)
             }
             return result
-        case .notion:
-            return await submitNotionCollection(sourceText, task: task, onArticleCaptured: onArticleCaptured)
-        case .feishu:
-            return await submitFeishuCollection(sourceText, task: task, onArticleCaptured: onArticleCaptured)
+        case let .notion(configuration):
+            guard let current = try? notionCollectionConfigurationStore.load(), current.token == configuration.token else {
+                return .notConfigured
+            }
+            return await submitNotionCollection(sourceText, configuration: configuration, task: task, onArticleCaptured: onArticleCaptured)
+        case let .feishu(configuration):
+            guard let current = try? feishuConfigurationStore.load(),
+                  current.appID == configuration.appID, current.appSecret == configuration.appSecret else { return .notConfigured }
+            return await submitFeishuCollection(sourceText, configuration: configuration, task: task, onArticleCaptured: onArticleCaptured)
         }
     }
 
     private func submitFeishuCollection(
         _ sourceText: String,
+        configuration: FeishuConfiguration,
         task: NexusCollectionLogTask?,
         onArticleCaptured: @escaping @MainActor (String) -> Void
     ) async -> CollectionSubmissionResult {
-        guard let configuration = try? feishuConfigurationStore.load(), configuration.collectionDocumentsEnabled else {
-            return .notConfigured
-        }
         guard CollectionURLValidation.isPublicHTTPSLink(sourceText), let url = URL(string: sourceText) else {
             return .invalidLink
         }
@@ -1087,12 +1101,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func submitNotionCollection(
         _ sourceText: String,
+        configuration: NotionCollectionConfiguration,
         task: NexusCollectionLogTask?,
         onArticleCaptured: @escaping @MainActor (String) -> Void
     ) async -> CollectionSubmissionResult {
-        guard let configuration = try? notionCollectionConfigurationStore.load(),
-              configuration.isReady,
-              let sourceURL = URL(string: sourceText) else {
+        guard let sourceURL = URL(string: sourceText) else {
             return .notConfigured
         }
         let writer = NotionPageWriter(configuration: configuration)

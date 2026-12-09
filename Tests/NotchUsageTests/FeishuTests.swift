@@ -50,6 +50,56 @@ enum FeishuTests {
             TestCase.expectEqual(await server.requests.count, 3)
         }
 
+        await TestCase.run("飞书更换应用授权后，重开设置即加载新连接") {
+            try await verifyApplicationSwitch(blockConfigurationWrite: false)
+        }
+
+        await TestCase.run("飞书新应用配置写入失败时保留原连接的授权") {
+            try await verifyApplicationSwitch(blockConfigurationWrite: true)
+        }
+
+        await TestCase.run("飞书缺少持续访问授权时不保存短期连接") {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let server = FeishuFixture([
+                #"{"device_code":"test-device","verification_uri_complete":"https://accounts.feishu.cn/oauth/v1/device/verify"}"#,
+                #"{"code":0,"access_token":"short-lived","expires_in":7200,"scope":"docx:document:create docx:document:write_only docs:document.media:upload space:document:retrieve"}"#
+            ])
+            let authorization = FeishuUserAuthorization(applicationSupportRoot: directory, send: server.send, pause: { _ in })
+            let config = configuration()
+            let flow = try await authorization.begin(for: config)
+            do {
+                try await authorization.complete(flow, for: config)
+                TestCase.expectEqual("accepted", "incomplete consent")
+            } catch let error as FeishuUserAuthorizationError {
+                TestCase.expectEqual(error, .incompleteConsent)
+            }
+            TestCase.expectEqual(await authorization.hasSession(for: config.appID), false)
+            TestCase.expectNil(try FileFeishuConfigurationStore(applicationSupportRoot: directory).load())
+        }
+
+        await TestCase.run("飞书持续访问已撤销时提示重新授权") {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let server = FeishuFixture([
+                #"{"device_code":"test-device","verification_uri_complete":"https://accounts.feishu.cn/oauth/v1/device/verify"}"#,
+                #"{"code":0,"access_token":"test-user","refresh_token":"test-refresh","expires_in":10,"refresh_token_expires_in":604800,"scope":"docx:document:create docx:document:write_only docs:document.media:upload space:document:retrieve"}"#,
+                #"{"code":20064,"error":"invalid_request"}"#
+            ], statuses: [200, 200, 400])
+            let authorization = FeishuUserAuthorization(applicationSupportRoot: directory, send: server.send, pause: { _ in })
+            let config = configuration()
+            let flow = try await authorization.begin(for: config)
+            try await authorization.complete(flow, for: config)
+            do {
+                _ = try await FeishuClient(userAuthorization: authorization, send: server.send).listPersonalFolders(config)
+                TestCase.expectEqual("accepted", "authorization expired")
+            } catch let error as FeishuUserAuthorizationError {
+                TestCase.expectEqual(error, .expired)
+            }
+        }
+
         await TestCase.run("飞书回传的权限范围不一致时在同一次授权换取限定凭证") {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -626,6 +676,45 @@ enum FeishuTests {
     private static func configuration() -> FeishuConfiguration {
         .init(appID: "cli_example", appSecret: "test-secret", tableURL: "https://team.feishu.cn/wiki/wiki123?table=tbl1",
               folderURL: "https://team.feishu.cn/drive/folder/fld123")
+    }
+
+    private static func verifyApplicationSwitch(blockConfigurationWrite: Bool) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let device = #"{"device_code":"test-device","verification_uri_complete":"https://accounts.feishu.cn/oauth/v1/device/verify"}"#
+        let token = #"{"code":0,"access_token":"test-user","refresh_token":"test-refresh","expires_in":7200,"refresh_token_expires_in":604800,"scope":"docx:document:create docx:document:write_only docs:document.media:upload space:document:retrieve"}"#
+        let server = FeishuFixture([device, token, device, token])
+        let authorizer = FeishuUserAuthorization(applicationSupportRoot: directory, send: server.send, pause: { _ in })
+        let store = FileFeishuConfigurationStore(applicationSupportRoot: directory)
+        let previous = configuration()
+        try store.save(previous)
+        let initial = try await authorizer.begin(for: previous)
+        try await authorizer.complete(initial, for: previous)
+
+        let configURL = directory.appendingPathComponent("Nexus/feishu.json")
+        let originalURL = directory.appendingPathComponent("original.json")
+        if blockConfigurationWrite {
+            try FileManager.default.moveItem(at: configURL, to: originalURL)
+            try FileManager.default.createSymbolicLink(at: configURL, withDestinationURL: originalURL)
+        }
+        let replacement = FeishuConfiguration(appID: "cli_newapp", appSecret: "new-secret", tableURL: "", folderURL: "")
+        let pending = try await authorizer.begin(for: replacement)
+        do {
+            try await authorizer.complete(pending, for: replacement)
+            TestCase.expectEqual(blockConfigurationWrite, false)
+        } catch {
+            guard blockConfigurationWrite else { throw error }
+        }
+        if blockConfigurationWrite {
+            try FileManager.default.removeItem(at: configURL)
+            try FileManager.default.moveItem(at: originalURL, to: configURL)
+        }
+
+        let reopened = FeishuUserAuthorization(applicationSupportRoot: directory)
+        TestCase.expectEqual(try store.load(), blockConfigurationWrite ? previous : replacement)
+        TestCase.expectEqual(await reopened.hasSession(for: previous.appID), blockConfigurationWrite)
+        TestCase.expectEqual(await reopened.hasSession(for: replacement.appID), !blockConfigurationWrite)
     }
 }
 

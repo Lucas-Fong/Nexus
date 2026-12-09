@@ -14,6 +14,23 @@ public enum CollectionSubmissionResult: Equatable, Sendable {
     case failedWithMessage(String)
 }
 
+public struct CollectionSubmission: Sendable {
+    public enum Target: Equatable, Sendable {
+        case unconfigured
+        case cubox(CollectionConfiguration)
+        case notion(NotionCollectionConfiguration)
+        case feishu(FeishuConfiguration)
+    }
+
+    public let sourceText: String
+    public let target: Target
+
+    public init(sourceText: String, target: Target) {
+        self.sourceText = sourceText
+        self.target = target
+    }
+}
+
 public struct CollectionHTTPResponse: Sendable {
     public let statusCode: Int
 
@@ -60,10 +77,14 @@ public actor CollectionSubmissionService {
     }
 
     public func submit(sourceText: String) async -> CollectionSubmissionResult {
+        await submit(sourceText: sourceText, configuration: try? configurationStore.load())
+    }
+
+    public func submit(sourceText: String, configuration: CollectionConfiguration?) async -> CollectionSubmissionResult {
         guard !Task.isCancelled else { return .unconfirmed }
         guard !isSubmitting else { return .inProgress }
         guard let source = CollectionURLValidator.source(from: sourceText) else { return .invalidLink }
-        guard let configuration = try? configurationStore.load(),
+        guard let configuration,
               let endpoint = CollectionURLValidator.endpoint(from: configuration.apiURL) else {
             return .notConfigured
         }

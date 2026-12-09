@@ -231,12 +231,9 @@ struct FeishuConfigurationView: View {
             deviceAuthorization = nil
             accountAuthorized = true
             listing = nil
-            if saved == nil || saved?.appID == configuration.appID {
-                if saved != configuration {
-                    try saveConfiguration(configuration)
-                }
-                appSecret = ""
-            }
+            saved = configuration
+            appSecret = ""
+            onConfigurationChanged()
             try await loadFolders(configuration)
         }
     }

@@ -397,7 +397,7 @@ private struct PopupWorkspaceSettingsView: View {
             WorkspaceNotesSettingsView(
                 notesProvider: preferenceBinding(\.notesProvider),
                 shortcuts: .init(meetingRecord: model.preferences.notionMeetingNotesShortcut, note: model.preferences.notionNoteShortcut),
-                hasFeishuNotesTable: (try? feishuConfigurationStore.load())?.notesEnabled ?? false,
+                hasFeishuNotesFolder: (try? feishuConfigurationStore.load())?.noteDocumentsEnabled ?? false,
                 onMeetingShortcutChanged: onMeetingNotesShortcutChanged,
                 onNoteShortcutChanged: onNoteShortcutChanged
             )
