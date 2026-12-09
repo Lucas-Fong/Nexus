@@ -18,6 +18,7 @@ struct FeishuConfigurationView: View {
     @State private var busy = false
     @State private var message = ""
     @State private var hasError = false
+    @State private var collectionFeedback = false
     @State private var permissionURL: URL?
     @State private var confirmsDisconnect = false
 
@@ -99,12 +100,23 @@ struct FeishuConfigurationView: View {
                         .pickerStyle(.menu)
                     }
                 }
+                if !resolvedTableURL.isEmpty {
+                    HStack {
+                        Button("读取字段") { perform(inCollection: true) { try await loadFields() } }
+                        Button("套用收藏模板", action: applyTemplate)
+                            .help("在当前数据表补齐缺少的收藏列，并填入字段映射")
+                        if busy && collectionFeedback { ProgressView().controlSize(.small) }
+                    }
+                    .disabled(!draft.hasCredentials)
+                }
+                if collectionFeedback { feedback }
                 if !fields.isEmpty {
                     fieldMapping
+                } else if resolvedTableURL.isEmpty && !collectionFeedback {
+                    Text("读取多维表格后，选择要收藏到的数据表。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                Text("可先从云空间选择多维表格，也可粘贴链接。读取后选择一张数据表并映射字段。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
             .textFieldStyle(.roundedBorder)
             .disabled(busy)
@@ -116,6 +128,10 @@ struct FeishuConfigurationView: View {
             tableID = FeishuTableLink(newURL)?.tableID ?? ""
             fields = []
             mapping = savedMapping(for: resolvedTableURL) ?? .init()
+            if collectionFeedback {
+                message = ""
+                permissionURL = nil
+            }
         }
 
         GroupBox("笔记文件夹") {
@@ -155,6 +171,11 @@ struct FeishuConfigurationView: View {
             Text("从本机清除飞书应用凭证与保存位置。")
         }
 
+        if !collectionFeedback { feedback }
+    }
+
+    @ViewBuilder
+    private var feedback: some View {
         if !message.isEmpty {
             Text(message)
                 .font(.caption)
@@ -226,9 +247,10 @@ struct FeishuConfigurationView: View {
         return saved.fieldMapping
     }
 
-    private func perform(_ operation: @escaping @MainActor () async throws -> String) {
+    private func perform(inCollection: Bool = false, _ operation: @escaping @MainActor () async throws -> String) {
         guard !busy else { return }
         busy = true
+        collectionFeedback = inCollection
         message = ""
         permissionURL = nil
         let identifier = draft.appID
@@ -263,7 +285,7 @@ struct FeishuConfigurationView: View {
     private func readTables() {
         let location = tableURL
         let configuration = draft
-        perform {
+        perform(inCollection: true) {
             tables = try await client.listTables(location, configuration: configuration)
             if !tables.contains(where: { $0.id == tableID }) {
                 tableID = tables.count == 1 ? tables[0].id : ""
@@ -279,7 +301,7 @@ struct FeishuConfigurationView: View {
         tableID = id
         fields = []
         mapping = .init()
-        if !id.isEmpty { perform { try await loadFields() } }
+        if !id.isEmpty { perform(inCollection: true) { try await loadFields() } }
     }
 
     private func loadFields() async throws -> String {
@@ -290,13 +312,37 @@ struct FeishuConfigurationView: View {
         return columns.isEmpty ? "未读取到可映射的字段。" : "已读取字段，请核对映射后保存。"
     }
 
+    private func applyTemplate() {
+        let configuration = draft
+        perform(inCollection: true) {
+            do {
+                let result = try await client.applyArticleTemplate(configuration)
+                fields = result.fields
+                mapping = result.mapping
+                return result.addedCount == 0
+                    ? "已使用现有字段填好映射，请核对后保存。"
+                    : "已补齐 \(result.addedCount) 个字段并填好映射，请核对后保存。"
+            } catch {
+                // A request may fail after Feishu has already created some of the fields.
+                _ = try? await loadFields()
+                throw error
+            }
+        }
+    }
+
     private func connect() {
         let configuration = draft
         perform {
             if !tableURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 guard !configuration.tableURL.isEmpty else { throw FeishuError.tableLink }
-                if fields.isEmpty && configuration.fieldMapping == nil { return try await loadFields() }
-                if !fields.isEmpty && !mapping.isValid(for: fields) { throw FeishuError.tableFields }
+                if fields.isEmpty && configuration.fieldMapping == nil {
+                    collectionFeedback = true
+                    return try await loadFields()
+                }
+                if !fields.isEmpty && !mapping.isValid(for: fields) {
+                    collectionFeedback = true
+                    throw FeishuError.tableFields
+                }
             }
             try await client.validate(configuration)
             do {
@@ -324,6 +370,7 @@ struct FeishuConfigurationView: View {
             tables = []
             fields = []
             mapping = .init()
+            collectionFeedback = false
             message = "已断开飞书连接。"
             permissionURL = nil
             hasError = false

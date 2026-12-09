@@ -19,6 +19,31 @@ public enum FeishuArticleField: String, CaseIterable, Codable, Identifiable, Sen
 
     public var required: Bool { self == .title || self == .link }
 
+    var templateType: Int {
+        switch self {
+        case .link: 15
+        case .publishedAt: 5
+        default: 1
+        }
+    }
+
+    func templateName(avoiding names: Set<String>) -> String {
+        if !names.contains(label) { return label }
+        var number = 1
+        while true {
+            let candidate = number == 1 ? "\(label)（收藏）" : "\(label)（收藏 \(number)）"
+            if !names.contains(candidate) { return candidate }
+            number += 1
+        }
+    }
+
+    func matchesTemplateName(_ name: String) -> Bool {
+        let prefix = "\(label)（收藏"
+        guard name.hasPrefix(prefix), name.hasSuffix("）") else { return false }
+        let suffix = name.dropFirst(prefix.count).dropLast()
+        return suffix.isEmpty || (suffix.first == " " && Int(suffix.dropFirst()) != nil)
+    }
+
     public func accepts(_ field: FeishuTableField) -> Bool {
         switch self {
         case .link: [1, 15].contains(field.type)
@@ -61,13 +86,21 @@ public struct FeishuFieldMapping: Codable, Equatable, Sendable {
         set { columnIDs[field] = newValue }
     }
 
-    public init(suggesting fields: [FeishuTableField]) {
+    public init(suggesting fields: [FeishuTableField], preserving current: FeishuFieldMapping? = nil) {
         self.init()
         var selected = Set<String>()
         for field in FeishuArticleField.allCases {
+            if let id = current?[field], fields.contains(where: { $0.id == id && field.accepts($0) }),
+               selected.insert(id).inserted {
+                self[field] = id
+            }
+        }
+        for field in FeishuArticleField.allCases where self[field] == nil {
             let available = fields.filter { field.accepts($0) && !selected.contains($0.id) }
             let byName = field.aliases.lazy.compactMap { alias in available.first { $0.name == alias } }.first
-            if let choice = (field == .title ? available.first(where: \.isPrimary) : nil) ?? byName {
+            let primary = field == .title ? available.first(where: \.isPrimary) : nil
+            let template = available.first { field.matchesTemplateName($0.name) }
+            if let choice = primary ?? byName ?? template {
                 self[field] = choice.id
                 selected.insert(choice.id)
             }

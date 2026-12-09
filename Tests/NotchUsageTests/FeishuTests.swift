@@ -149,6 +149,78 @@ enum FeishuTests {
             TestCase.expectEqual(choices.last?.url, "https://team.feishu.cn/drive/folder/fld1")
         }
 
+        await TestCase.run("收藏模板复用原列，补齐缺少的链接和日期列，重试不会重复新增") {
+            let existing = [
+                #"{"field_id":"fld1","field_name":"名称","type":1,"is_primary":true}"#,
+                #"{"field_id":"fld2","field_name":"原文链接","type":2}"#,
+                #"{"field_id":"fld3","field_name":"正文","type":1}"#,
+                #"{"field_id":"fld4","field_name":"作者","type":1}"#,
+                #"{"field_id":"fld5","field_name":"频道","type":1}"#,
+                #"{"field_id":"fld7","field_name":"摘要","type":1}"#
+            ]
+            let link = #"{"field_id":"fld8","field_name":"原文链接（收藏）","type":15}"#
+            let date = #"{"field_id":"fld9","field_name":"发布时间","type":5}"#
+            func fields(_ values: [String]) -> String {
+                #"{"code":0,"data":{"items":["# + values.joined(separator: ",") + #"],"has_more":false}}"#
+            }
+            let token = #"{"code":0,"tenant_access_token":"test-token"}"#
+            let server = FeishuFixture([
+                token, fields(existing),
+                #"{"code":0,"data":{"field":"# + link + "}}",
+                #"{"code":0,"data":{"field":"# + date + "}}",
+                token, fields(existing + [link, date])
+            ])
+            let client = FeishuClient(send: server.send)
+            var chosen = FeishuFieldMapping()
+            chosen[.site] = "fld5"
+            let config = FeishuConfiguration(
+                appID: "cli_example", appSecret: "test-secret", tableURL: "https://team.feishu.cn/base/base123?table=tbl1",
+                folderURL: "", fieldMapping: chosen
+            )
+            let result = try await client.applyArticleTemplate(config)
+            TestCase.expectEqual(result.addedCount, 2)
+            TestCase.expectEqual(result.mapping[.title], "fld1")
+            TestCase.expectEqual(result.mapping[.site], "fld5")
+            TestCase.expectEqual(result.mapping[.link], "fld8")
+            TestCase.expectEqual(result.mapping[.publishedAt], "fld9")
+            TestCase.expectEqual(result.mapping.isValid(for: result.fields), true)
+
+            let repeated = try await client.applyArticleTemplate(config)
+            TestCase.expectEqual(repeated.addedCount, 0)
+            TestCase.expectEqual(repeated.mapping, result.mapping)
+            let writes = await server.requests.filter { $0.httpMethod == "POST" && $0.url?.path.hasSuffix("/fields") == true }
+            let payloads = try writes.map { try JSONSerialization.jsonObject(with: $0.httpBody ?? Data()) as? [String: Any] }
+            TestCase.expectEqual(payloads.compactMap { $0?["field_name"] as? String }, ["原文链接（收藏）", "发布时间"])
+            TestCase.expectEqual(payloads.compactMap { $0?["type"] as? Int }, [15, 5])
+        }
+
+        await TestCase.run("模板新增失败时提示新增字段权限，并保留之前成功创建的列供重试") {
+            let token = #"{"code":0,"tenant_access_token":"test-token"}"#
+            let title = #"{"field_id":"fld1","field_name":"名称","type":1,"is_primary":true}"#
+            let link = #"{"field_id":"fld2","field_name":"原文链接","type":15}"#
+            let server = FeishuFixture([
+                token,
+                #"{"code":0,"data":{"items":["# + title + #"],"has_more":false}}"#,
+                #"{"code":0,"data":{"field":"# + link + "}}",
+                #"{"code":99991672}"#,
+                token,
+                #"{"code":0,"data":{"items":["# + title + "," + link + #"],"has_more":false}}"#
+            ])
+            let client = FeishuClient(send: server.send)
+            let config = FeishuConfiguration(
+                appID: "cli_example", appSecret: "test-secret", tableURL: "https://team.feishu.cn/base/base123?table=tbl1",
+                folderURL: ""
+            )
+            do {
+                _ = try await client.applyArticleTemplate(config)
+                TestCase.expectEqual("成功", "权限不足")
+            } catch let error as FeishuError {
+                TestCase.expectEqual(error, .missingScopes(operation: "新增收藏字段", scopes: [], suggested: "base:field:create"))
+            }
+            let fields = try await client.readFields(config)
+            TestCase.expectEqual(FeishuFieldMapping(suggesting: fields)[.link], "fld2")
+        }
+
         await TestCase.run("飞书返回 99991672 时提示失败步骤和实际缺失权限") {
             let server = FeishuFixture([
                 #"{"code":0,"tenant_access_token":"test-token"}"#,
