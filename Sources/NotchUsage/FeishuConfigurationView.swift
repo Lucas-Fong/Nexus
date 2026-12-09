@@ -125,6 +125,11 @@ struct FeishuConfigurationView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            if !accountAuthorized || deviceAuthorization != nil {
+                Text("飞书授权页若显示「一并开通并授权」，请取消勾选，只确认 Nexus 所需的权限。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -133,7 +138,7 @@ struct FeishuConfigurationView: View {
         return VStack(alignment: .leading, spacing: 8) {
             Link(url == FeishuPermissionSetup.appsURL ? "创建或选择飞书应用" : "在飞书开通权限", destination: url)
             if !accountAuthorized {
-                Text("在网页确认开通四项权限。按飞书提示发布应用后，回到 Nexus 授权飞书账号。")
+                Text("飞书提示应用权限不足时，打开此链接，在「用户身份权限」页全选并确认开通。按飞书提示发布后，再授权账号。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

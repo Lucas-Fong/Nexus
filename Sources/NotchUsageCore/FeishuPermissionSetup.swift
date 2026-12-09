@@ -6,6 +6,7 @@ public enum FeishuPermissionSetup {
     static let uploadDocumentMediaScope = "docs:document.media:upload"
     static let listFolderScope = "space:document:retrieve"
     static let userScopes = [createDocumentScope, writeDocumentScope, uploadDocumentMediaScope, listFolderScope]
+    static let authorizationScopes = userScopes + ["offline_access"]
 
     public static let appsURL = URL(string: "https://open.feishu.cn/app")!
 
@@ -13,7 +14,7 @@ public enum FeishuPermissionSetup {
         let url = managementURL(appID: appID)
         guard url != appsURL else { return url }
         return url.appending(queryItems: [
-            .init(name: "q", value: userScopes.joined(separator: ",")),
+            .init(name: "q", value: authorizationScopes.joined(separator: ",")),
             .init(name: "op_from", value: "openapi"),
             .init(name: "token_type", value: "user")
         ])

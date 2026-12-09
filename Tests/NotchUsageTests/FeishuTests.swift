@@ -4,11 +4,11 @@ import NotchUsageCore
 @MainActor
 enum FeishuTests {
     static func run() async {
-        TestCase.run("飞书直达链接在应用后台带入四项用户身份权限") {
+        TestCase.run("飞书直达链接列出四项功能权限和持续访问权限") {
             let url = FeishuPermissionSetup.userPermissionURL(appID: " cli_example ")
             let scopes = [
                 "docx:document:create", "docx:document:write_only",
-                "docs:document.media:upload", "space:document:retrieve"
+                "docs:document.media:upload", "space:document:retrieve", "offline_access"
             ]
             TestCase.expectEqual(url.host, "open.feishu.cn")
             TestCase.expectEqual(url.path, "/app/cli_example/auth")
@@ -18,6 +18,27 @@ enum FeishuTests {
                 .init(name: "token_type", value: "user")
             ])
             TestCase.expectEqual(FeishuPermissionSetup.userPermissionURL(appID: ""), FeishuPermissionSetup.appsURL)
+        }
+
+        await TestCase.run("飞书授权页附带的额外权限不会写入本机授权文件") {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let server = FeishuFixture([
+                #"{"device_code":"test-device","verification_uri_complete":"https://accounts.feishu.cn/oauth/v1/device/verify","expires_in":240,"interval":5}"#,
+                #"{"code":0,"access_token":"overbroad-test-token","expires_in":7200,"scope":"offline_access auth:user.id:read docx:document:create docx:document:write_only docs:document.media:upload space:document:retrieve base:record:update"}"#
+            ])
+            let authorization = FeishuUserAuthorization(applicationSupportRoot: directory, send: server.send, pause: { _ in })
+            let config = configuration()
+            let pending = try await authorization.begin(for: config)
+            do {
+                try await authorization.complete(pending, for: config)
+                TestCase.expectEqual("accepted", "rejected")
+            } catch let error as FeishuUserAuthorizationError {
+                TestCase.expectEqual(error, .extraScopes)
+            }
+            TestCase.expectEqual(await authorization.hasSession(for: config.appID), false)
+            TestCase.expectEqual(FileManager.default.fileExists(atPath: directory.appendingPathComponent("Nexus/feishu-user.json").path), false)
         }
 
         await TestCase.run("飞书个人授权列出各层文件夹并只把选中的去向改为个人保存") {
@@ -64,6 +85,7 @@ enum FeishuTests {
             let refresh = try JSONDecoder().decode([String: String].self, from: requests[3].httpBody ?? Data())
             TestCase.expectEqual(refresh["grant_type"], "refresh_token")
             TestCase.expectEqual(refresh["refresh_token"], "first-refresh")
+            TestCase.expectEqual(refresh["scope"], "docx:document:create docx:document:write_only docs:document.media:upload space:document:retrieve offline_access")
             TestCase.expectEqual(URLComponents(url: requests[6].url!, resolvingAgainstBaseURL: false)?.queryItems?
                 .first(where: { $0.name == "page_token" })?.value, "page2")
             TestCase.expectEqual(requests.dropFirst(4).allSatisfy {
