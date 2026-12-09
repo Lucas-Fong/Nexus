@@ -122,7 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let notionCollectionConfigurationStore = FileNotionCollectionConfigurationStore()
     private let feishuConfigurationStore = FileFeishuConfigurationStore()
     private let feishuClient = FeishuClient()
-    private var isCreatingFeishuDocument = false
+    private var isCreatingFeishuEntry = false
     private let notionMeetingNotesConfigurationStore = FileNotionMeetingNotesConfigurationStore()
     private let picGoCollectionConfigurationStore = FilePicGoCollectionConfigurationStore()
     private let picGoRuntimeConfigurationStore = PicGoRuntimeConfigurationStore()
@@ -419,7 +419,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func launchNotionMeetingRecord(calendarContext: NotionCalendarPageContext?) {
         if workspacePreferences.notesProvider == .feishu {
-            launchFeishuDocument(.meetingRecord, calendarContext: calendarContext)
+            launchFeishuNotesAction(.meetingRecord, calendarContext: calendarContext)
             return
         }
         guard !isCreatingNotionMeetingRecord else { return }
@@ -445,7 +445,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func launchNotionNote(calendarContext: NotionCalendarPageContext?) {
         if workspacePreferences.notesProvider == .feishu {
-            launchFeishuDocument(.note, calendarContext: calendarContext)
+            launchFeishuNotesAction(.note, calendarContext: calendarContext)
             return
         }
         guard !isCreatingNotionNote else { return }
@@ -473,44 +473,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func refreshFeishuConnectionStatus() {
-        notionConnectionCardModel.feishuNotesReady = (try? feishuConfigurationStore.load())?.notesEnabled ?? false
+        let configuration = try? feishuConfigurationStore.load()
+        notionConnectionCardModel.feishuNotesReady = configuration?.notesEnabled == true || configuration?.meetingNotesEnabled == true
     }
 
-    private func launchFeishuDocument(
+    private func launchFeishuNotesAction(
         _ kind: NotionQuickActionShortcutTarget, calendarContext: NotionCalendarPageContext?
     ) {
-        guard !isCreatingFeishuDocument else { return }
+        guard !isCreatingFeishuEntry else { return }
         overlay.dismissCardAfterAction()
-        guard let configuration = try? feishuConfigurationStore.load(), configuration.notesEnabled else {
+        let isNote = kind == .note
+        guard let configuration = try? feishuConfigurationStore.load(),
+              isNote ? configuration.notesEnabled : configuration.meetingNotesEnabled else {
             openPopupWorkspaceSettings(section: .feishu)
             return
         }
-        isCreatingFeishuDocument = true
-        notionConnectionCardModel.feishuActionStatus = "正在创建飞书文档…"
+        isCreatingFeishuEntry = true
+        notionConnectionCardModel.feishuActionStatus = isNote ? "正在新建飞书笔记…" : "正在创建飞书会议纪要…"
         Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { isCreatingFeishuDocument = false }
+            defer { isCreatingFeishuEntry = false }
             do {
+                if isNote {
+                    let note = try await feishuClient.createNote(configuration: configuration, calendarContext: calendarContext)
+                    let opened = NSWorkspace.shared.open(note.url)
+                    let message = note.opensRecord ? "已创建飞书笔记" : "已创建飞书笔记，可在目标数据表中打开"
+                    notionConnectionCardModel.feishuActionStatus = opened ? message : "飞书笔记已创建，自动打开失败"
+                    if !opened {
+                        showFeishuNotesAlert("飞书笔记已创建，自动打开失败", detail: note.url.absoluteString)
+                    }
+                    return
+                }
                 let document = try await feishuClient.createDocument(kind, calendarContext: calendarContext, configuration: configuration)
                 let opened = NSWorkspace.shared.open(document.url)
                 let message = document.contentAdded ? "已创建飞书文档" : "飞书文档已创建，部分正文未写入"
                 notionConnectionCardModel.feishuActionStatus = opened ? message : message + "，自动打开失败"
                 if !opened {
-                    showFeishuDocumentAlert(message, detail: document.url.absoluteString)
+                    showFeishuNotesAlert(message, detail: document.url.absoluteString)
                 } else if !document.contentAdded {
-                    showFeishuDocumentAlert(message, detail: "已打开文档，可在飞书中补写。")
+                    showFeishuNotesAlert(message, detail: "已打开文档，可在飞书中补写。")
                 }
             } catch {
+                let destination = isNote ? "笔记数据表" : "会议纪要文件夹"
                 let message = error is URLError || error as? FeishuError == .invalidResponse
-                    ? "创建状态未确认，请先检查飞书文件夹。"
+                    ? "创建状态未确认，请先检查飞书\(destination)。"
                     : error.localizedDescription
                 notionConnectionCardModel.feishuActionStatus = message
-                showFeishuDocumentAlert("无法完成飞书文档创建", detail: message)
+                showFeishuNotesAlert(isNote ? "无法完成飞书笔记创建" : "无法完成飞书会议纪要创建", detail: message)
             }
         }
     }
 
-    private func showFeishuDocumentAlert(_ title: String, detail: String) {
+    private func showFeishuNotesAlert(_ title: String, detail: String) {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = title

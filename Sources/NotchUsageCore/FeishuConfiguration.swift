@@ -89,21 +89,40 @@ struct FeishuResourceLink {
     }
 }
 
+public enum FeishuTablePurpose: Sendable, Equatable {
+    case collection
+    case note
+
+    public var fields: [FeishuArticleField] {
+        self == .note ? [.title, .body] : FeishuArticleField.allCases
+    }
+
+    public func requires(_ field: FeishuArticleField) -> Bool {
+        self == .note ? fields.contains(field) : field.required
+    }
+}
+
 public struct FeishuConfiguration: Codable, Equatable, Sendable {
     public let appID: String
     public let appSecret: String
     public let tableURL: String
     public let folderURL: String
     public let fieldMapping: FeishuFieldMapping?
+    public let noteTableURL: String?
+    public let noteFieldMapping: FeishuFieldMapping?
 
     public init(
-        appID: String, appSecret: String, tableURL: String, folderURL: String, fieldMapping: FeishuFieldMapping? = nil
+        appID: String, appSecret: String, tableURL: String, folderURL: String, fieldMapping: FeishuFieldMapping? = nil,
+        noteTableURL: String? = nil, noteFieldMapping: FeishuFieldMapping? = nil
     ) {
         self.appID = appID.trimmingCharacters(in: .whitespacesAndNewlines)
         self.appSecret = appSecret.trimmingCharacters(in: .whitespacesAndNewlines)
         self.tableURL = tableURL.trimmingCharacters(in: .whitespacesAndNewlines)
         self.folderURL = folderURL.trimmingCharacters(in: .whitespacesAndNewlines)
         self.fieldMapping = fieldMapping
+        let noteTable = noteTableURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.noteTableURL = noteTable.isEmpty ? nil : noteTable
+        self.noteFieldMapping = noteFieldMapping
     }
 
     public var hasCredentials: Bool {
@@ -111,7 +130,16 @@ public struct FeishuConfiguration: Codable, Equatable, Sendable {
     }
 
     public var collectionEnabled: Bool { hasCredentials && FeishuTableLink(tableURL) != nil }
-    public var notesEnabled: Bool { hasCredentials && FeishuFolderLink(folderURL) != nil }
+    public var notesEnabled: Bool { hasCredentials && FeishuTableLink(noteTableURL ?? "") != nil }
+    public var meetingNotesEnabled: Bool { hasCredentials && FeishuFolderLink(folderURL) != nil }
+
+    public func tableURL(for purpose: FeishuTablePurpose) -> String {
+        purpose == .note ? noteTableURL ?? "" : tableURL
+    }
+
+    public func fieldMapping(for purpose: FeishuTablePurpose) -> FeishuFieldMapping? {
+        purpose == .note ? noteFieldMapping : fieldMapping
+    }
 }
 
 public struct FileFeishuConfigurationStore: Sendable {
