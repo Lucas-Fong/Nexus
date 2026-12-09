@@ -4,6 +4,28 @@ import NotchUsageCore
 @MainActor
 enum FeishuTests {
     static func run() async {
+        TestCase.run("飞书批量权限配置覆盖收藏、笔记、知识库链接、云空间和会议纪要") {
+            var permissions = FeishuSetupPermissions()
+            let payload = try JSONDecoder().decode(
+                [String: [String: [String]]].self, from: Data(try permissions.importJSON().utf8)
+            )
+            TestCase.expectEqual(payload, ["scopes": [
+                "tenant": ["bitable:app", "wiki:node:read", "space:document:retrieve", "docx:document"],
+                "user": []
+            ]])
+
+            permissions.wikiLinks = false
+            permissions.drivePicker = false
+            permissions.meetingMinutes = false
+            TestCase.expectEqual(permissions.tenantScopes, ["bitable:app"])
+
+            permissions.bitable = false
+            permissions.wikiLinks = true
+            TestCase.expectEqual(permissions.tenantScopes, [])
+            permissions.meetingMinutes = true
+            TestCase.expectEqual(permissions.tenantScopes, ["space:document:retrieve", "docx:document"])
+        }
+
         TestCase.run("飞书链接只接受飞书的多维表格、知识库表格和文件夹") {
             TestCase.expectEqual(FeishuTableLink("https://team.feishu.cn/base/base123?table=tbl1")?.tableID, "tbl1")
             TestCase.expectEqual(FeishuTableLink("https://team.feishu.cn/wiki/wiki123?table=tbl1")?.isWiki, true)

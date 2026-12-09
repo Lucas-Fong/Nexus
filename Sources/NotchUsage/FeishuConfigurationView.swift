@@ -57,14 +57,12 @@ struct FeishuConfigurationView: View {
     }
 
     var body: some View {
+        FeishuPermissionSetupView(appID: appID)
+
         GroupBox("飞书连接") {
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text(saved == nil ? "尚未连接" : "已保存连接")
-                        .font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Link("飞书开放平台", destination: URL(string: "https://open.feishu.cn/app")!)
-                }
+                Text(saved == nil ? "尚未连接" : "已保存连接")
+                    .font(.subheadline.weight(.semibold))
 
                 LabeledContent("App ID") {
                     TextField("cli_…", text: $appID)
@@ -81,11 +79,6 @@ struct FeishuConfigurationView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Text("请为企业自建应用开通所需 API 权限，并授予目标数据表或文件夹的协作权限。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Link("查看飞书云文档授权说明", destination: URL(string: "https://open.feishu.cn/document/server-docs/docs/docs-overview")!)
-                    .font(.caption)
             }
             .textFieldStyle(.roundedBorder)
             .disabled(busy)
@@ -108,7 +101,7 @@ struct FeishuConfigurationView: View {
                 HStack {
                     Button("读取子文件夹") { browseDrive(in: folderURL) }
                         .disabled(!draft.hasCredentials || FeishuFolderLink(folderURL) == nil)
-                    Text("从应用云空间选择，或粘贴已授权的文件夹链接。")
+                    Text("请选择当前应用创建的云空间文件夹，也可粘贴该文件夹链接。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -295,6 +288,7 @@ struct FeishuConfigurationView: View {
                 message = error.localizedDescription
                 hasError = true
                 if case let .missingScopes(_, _, suggested) = error as? FeishuError {
+                    message += "\n可在本页顶部「一次性开通权限」复制完整配置。"
                     var components = URLComponents()
                     components.scheme = "https"
                     components.host = "open.feishu.cn"
