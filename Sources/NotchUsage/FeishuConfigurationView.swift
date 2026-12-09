@@ -48,6 +48,11 @@ struct FeishuConfigurationView: View {
                     Link("飞书开放平台", destination: FeishuPermissionSetup.appsURL)
                 }
 
+                if saved == nil || appID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text("在飞书开放平台创建企业自建应用，从「凭证与基础信息」复制 App ID 和 App Secret。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 LabeledContent("App ID") {
                     TextField("cli_…", text: $appID)
                         .accessibilityLabel("飞书 App ID")
@@ -101,17 +106,17 @@ struct FeishuConfigurationView: View {
                     pasteboard.clearContents()
                     permissionCopySucceeded = pasteboard.setString(FeishuPermissionSetup.importJSON, forType: .string)
                 }
-                Link(url == FeishuPermissionSetup.appsURL ? "前往飞书选择应用" : "打开权限管理", destination: url)
+                Link(url == FeishuPermissionSetup.appsURL ? "创建或选择飞书应用" : "打开权限管理", destination: url)
                 if let permissionCopySucceeded {
                     Text(permissionCopySucceeded ? "已复制权限 JSON" : "复制失败，请重试")
                         .font(.caption)
                         .foregroundStyle(permissionCopySucceeded ? Color.secondary : Color.orange)
                 }
             }
-            Text("在飞书「权限管理」选择「批量处理 → 批量导入/导出权限」，粘贴 JSON 并确认开通，再按提示发布应用。")
+            Text("在「权限管理」选择「批量处理 → 批量导入/导出权限」，粘贴 JSON 并确认开通，再到「版本管理与发布」发布应用。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text("在飞书的目标文件夹中，将应用添加为可编辑的协作者。")
+            Text("在飞书云空间打开目标文件夹的「分享」，添加应用并设为「可编辑」，然后回到 Nexus 验证并保存。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Link("查看飞书云文档授权说明", destination: URL(string: "https://open.feishu.cn/document/server-docs/docs/docs-overview")!)
