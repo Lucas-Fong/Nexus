@@ -16,7 +16,7 @@ struct FeishuConfigurationView: View {
     @State private var message = ""
     @State private var hasError = false
     @State private var feedbackPurpose: FeishuTablePurpose?
-    @State private var permissionURL: URL?
+    @State private var feedbackLink: (title: String, url: URL)?
     @State private var confirmsDisconnect = false
 
     private let client = FeishuClient()
@@ -143,8 +143,8 @@ struct FeishuConfigurationView: View {
                 .font(.caption)
                 .foregroundStyle(hasError ? Color.orange : Color.secondary)
                 .textSelection(.enabled)
-            if let permissionURL {
-                Link("打开飞书应用权限管理", destination: permissionURL)
+            if let feedbackLink {
+                Link(feedbackLink.title, destination: feedbackLink.url)
                     .font(.caption)
             }
         }
@@ -213,7 +213,7 @@ struct FeishuConfigurationView: View {
             if feedbackPurpose == purpose {
                 feedbackPurpose = nil
                 message = ""
-                permissionURL = nil
+                feedbackLink = nil
             }
         }
     }
@@ -284,7 +284,7 @@ struct FeishuConfigurationView: View {
         busy = true
         feedbackPurpose = purpose
         message = ""
-        permissionURL = nil
+        feedbackLink = nil
         let identifier = draft.appID
         Task { @MainActor in
             defer { busy = false }
@@ -300,7 +300,10 @@ struct FeishuConfigurationView: View {
                     components.host = "open.feishu.cn"
                     components.path = "/app/\(identifier)/auth"
                     components.queryItems = suggested.map { [.init(name: "q", value: $0)] }
-                    permissionURL = components.url
+                    if let url = components.url { feedbackLink = ("打开飞书应用权限管理", url) }
+                } else if case .resourceForbidden = error as? FeishuError,
+                          let url = URL(string: "https://open.feishu.cn/document/server-docs/docs/docs-overview?lang=zh-CN") {
+                    feedbackLink = ("查看飞书资源授权说明", url)
                 }
             }
         }
@@ -410,7 +413,7 @@ struct FeishuConfigurationView: View {
             driveChoices = []
             feedbackPurpose = nil
             message = "已断开飞书连接。"
-            permissionURL = nil
+            feedbackLink = nil
             hasError = false
             onConfigurationChanged()
         } catch {

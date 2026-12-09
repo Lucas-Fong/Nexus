@@ -8,6 +8,7 @@ public enum FeishuError: LocalizedError, Equatable, Sendable {
     case noteFields
     case api(Int)
     case missingScopes(operation: String, scopes: [String], suggested: String?)
+    case resourceForbidden(operation: String, resource: String, writes: Bool, code: Int)
     case http(Int)
     case invalidResponse
 
@@ -20,6 +21,8 @@ public enum FeishuError: LocalizedError, Equatable, Sendable {
         case .noteFields: "请在笔记数据表中分别映射标题和正文两个文本字段，也可以套用笔记模板。"
         case let .missingScopes(operation, scopes, suggested):
             Self.permissionMessage(operation: operation, scopes: scopes, suggested: suggested)
+        case let .resourceForbidden(operation, resource, writes, code):
+            "「\(operation)」被飞书拒绝（\(code)）。请由\(resource)的所有者添加当前飞书自建应用，并授予\(writes ? "编辑" : "阅读")权限。"
         case .api(let code): "飞书接口返回错误 \(code)。请检查应用权限和目标资源的协作权限。"
         case .http(let status): "飞书连接失败（HTTP \(status)）。"
         case .invalidResponse: "飞书返回了无法确认的响应。"
@@ -423,7 +426,7 @@ public struct FeishuClient: Sendable {
         let (data, status) = try await send(request)
         if !(200..<300).contains(status) {
             if let error = try? decode(APIStatus.self, from: data), error.code != 0 {
-                throw Self.apiError(error, path: path, writes: body != nil)
+                throw Self.apiError(error, path: path, writes: body != nil, query: query)
             }
             throw FeishuError.http(status)
         }
@@ -436,7 +439,7 @@ public struct FeishuClient: Sendable {
         let data = try await responseData(path, token: token, body: body, query: query)
         // Some API errors include a differently shaped "data" field. Check code first.
         let status = try decode(APIStatus.self, from: data)
-        guard status.code == 0 else { throw Self.apiError(status, path: path, writes: body != nil) }
+        guard status.code == 0 else { throw Self.apiError(status, path: path, writes: body != nil, query: query) }
         return try decode(APIResult<T>.self, from: data).data
     }
 
@@ -499,9 +502,16 @@ public struct FeishuClient: Sendable {
         return ["block_type": type, key: ["elements": elements]]
     }
 
-    private static func apiError(_ status: APIStatus, path: String, writes: Bool = false) -> FeishuError {
+    private static func apiError(
+        _ status: APIStatus, path: String, writes: Bool = false, query: [URLQueryItem] = []
+    ) -> FeishuError {
+        let (operation, recommended, resource) = permissionContext(
+            for: path, writes: writes, hasFolder: query.contains { $0.name == "folder_token" }
+        )
+        if status.code == 91403 || status.code == 1061004 {
+            return .resourceForbidden(operation: operation, resource: resource, writes: writes, code: status.code)
+        }
         guard status.code == 99991672 else { return .api(status.code) }
-        let (operation, recommended) = permissionContext(for: path, writes: writes)
         var seen = Set<String>()
         let scopes = (status.error?.permission_violations ?? []).compactMap { violation -> String? in
             guard violation.type == "action_scope_required", let name = violation.subject,
@@ -517,21 +527,29 @@ public struct FeishuClient: Sendable {
         return .missingScopes(operation: operation, scopes: scopes, suggested: suggested)
     }
 
-    private static func permissionContext(for path: String, writes: Bool) -> (operation: String, recommended: String?) {
+    private static func permissionContext(
+        for path: String, writes: Bool, hasFolder: Bool
+    ) -> (operation: String, recommended: String?, resource: String) {
         switch path {
-        case "/wiki/v2/spaces/get_node": return ("读取知识库节点", "wiki:node:read")
-        case "/drive/v1/files": return ("读取文件夹或云空间", "space:document:retrieve")
-        case "/docx/v1/documents": return ("创建飞书文档", "docx:document:create")
-        case "/auth/v3/tenant_access_token/internal": return ("获取应用访问凭证", nil)
+        case "/wiki/v2/spaces/get_node": return ("读取知识库节点", "wiki:node:read", "目标知识库节点")
+        case "/drive/v1/files":
+            return hasFolder
+                ? ("读取文件夹", "space:document:retrieve", "目标文件夹")
+                : ("读取应用云空间", "space:document:retrieve", "相关云空间资源")
+        case "/docx/v1/documents": return ("创建飞书文档", "docx:document:create", "目标文件夹")
+        case "/auth/v3/tenant_access_token/internal": return ("获取应用访问凭证", nil, "目标资源")
         default: break
         }
-        if path.hasSuffix("/tables") { return ("列出多维表格中的数据表", "base:table:read") }
+
+        if path.hasSuffix("/tables") { return ("列出多维表格中的数据表", "base:table:read", "目标多维表格") }
         if path.hasSuffix("/fields") {
-            return writes ? ("新增收藏字段", "base:field:create") : ("读取收藏字段", "base:field:read")
+            return writes
+                ? ("新增数据表字段", "base:field:create", "目标多维表格")
+                : ("读取数据表字段", "base:field:read", "目标多维表格")
         }
-        if path.hasSuffix("/records") { return ("写入收藏记录", "base:record:create") }
-        if path.hasSuffix("/children") { return ("写入飞书文档正文", "docx:document:write_only") }
-        return ("调用飞书接口", nil)
+        if path.hasSuffix("/records") { return ("写入数据表记录", "base:record:create", "目标多维表格") }
+        if path.hasSuffix("/children") { return ("写入飞书文档正文", "docx:document:write_only", "目标文档") }
+        return ("调用飞书接口", nil, "目标资源")
     }
 
     private struct APIStatus: Decodable {

@@ -266,7 +266,7 @@ enum FeishuTests {
                 _ = try await client.applyArticleTemplate(config)
                 TestCase.expectEqual("成功", "权限不足")
             } catch let error as FeishuError {
-                TestCase.expectEqual(error, .missingScopes(operation: "新增收藏字段", scopes: [], suggested: "base:field:create"))
+                TestCase.expectEqual(error, .missingScopes(operation: "新增数据表字段", scopes: [], suggested: "base:field:create"))
             }
             let fields = try await client.readFields(config)
             TestCase.expectEqual(FeishuFieldMapping(suggesting: fields)[.link], "fld2")
@@ -303,6 +303,43 @@ enum FeishuTests {
                 let message = error.localizedDescription
                 TestCase.expectEqual(message.contains("读取文件夹"), true)
                 TestCase.expectEqual(message.contains("space:document:retrieve"), true)
+            }
+        }
+
+        await TestCase.run("飞书模板写入返回 91403 时指出目标表的编辑权限") {
+            let server = FeishuFixture([
+                #"{"code":0,"tenant_access_token":"test-token"}"#,
+                #"{"code":0,"data":{"items":[{"field_id":"fld1","field_name":"标题","type":1,"is_primary":true}],"has_more":false}}"#,
+                #"{"code":91403,"msg":"FORBIDDEN"}"#
+            ])
+            let config = FeishuConfiguration(
+                appID: "cli_example", appSecret: "test-secret",
+                tableURL: "https://team.feishu.cn/base/base123?table=tbl1", folderURL: ""
+            )
+            do {
+                _ = try await FeishuClient(send: server.send).applyArticleTemplate(config)
+                TestCase.expectEqual("成功", "资源访问受限")
+            } catch let error as FeishuError {
+                let message = error.localizedDescription
+                TestCase.expectEqual(message.contains("新增数据表字段"), true)
+                TestCase.expectEqual(message.contains("多维表格"), true)
+                TestCase.expectEqual(message.contains("编辑"), true)
+            }
+        }
+
+        await TestCase.run("读取指定文件夹返回 1061004 时指出文件夹阅读权限") {
+            let server = FeishuFixture([
+                #"{"code":0,"tenant_access_token":"test-token"}"#,
+                #"{"code":1061004,"msg":"forbidden"}"#
+            ], statuses: [200, 403])
+            do {
+                _ = try await FeishuClient(send: server.send).listDrive(configuration(), in: "https://team.feishu.cn/drive/folder/fld123")
+                TestCase.expectEqual("成功", "资源访问受限")
+            } catch let error as FeishuError {
+                let message = error.localizedDescription
+                TestCase.expectEqual(message.contains("读取文件夹"), true)
+                TestCase.expectEqual(message.contains("阅读权限"), true)
+                TestCase.expectEqual(message.contains("1061004"), true)
             }
         }
 

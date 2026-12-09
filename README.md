@@ -61,6 +61,8 @@ Lucas 确认验收并同意推送到 `main` 后，才在发布提交的 `Resourc
 
 如果出现 `99991672`，Nexus 会显示失败的步骤和飞书返回的 API 权限。点击「打开飞书应用权限管理」，按提示开通权限并发布应用版本，再重试。[飞书权限排查](https://open.feishu.cn/document/faq/trouble-shooting/how-to-fix-the-99991672-error?lang=zh-CN)
 
+如果出现 `91403` 或 `1061004`，请按 Nexus 提示，由资源所有者在对应的多维表格、知识库或文件夹里给应用授予阅读或编辑权限。[飞书资源授权说明](https://open.feishu.cn/document/server-docs/docs/docs-overview?lang=zh-CN)
+
 凭证保存在本机 `~/Library/Application Support/Nexus/feishu.json`，文件权限为 `0600`，可在飞书设置中断开并清除。
 
 ## 配置对话模型
