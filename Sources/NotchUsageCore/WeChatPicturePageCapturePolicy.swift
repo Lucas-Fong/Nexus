@@ -17,8 +17,10 @@ public enum WeChatPicturePageCapturePolicy {
     public static let picturePageManifestJavaScriptExpression = "globalThis.cgiDataNew?.picture_page_info_list"
     public static let picturePageManifestURLKey = "cdn_url"
 
+    public static let minimumPictureCount = 2
+
     public static func isEligible(host: String?, pictureCount: Int) -> Bool {
-        shouldCaptureShareMedia(host: host) && pictureCount >= 2
+        shouldCaptureShareMedia(host: host) && pictureCount >= minimumPictureCount
     }
 
     public static func shouldCaptureShareMedia(host: String?) -> Bool {

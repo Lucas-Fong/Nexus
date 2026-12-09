@@ -55,9 +55,9 @@ enum IncomingContentReader {
         return .text(text)
     }
 
-    private static func content(for url: URL) -> IncomingContent {
-        if CollectionURLValidation.isPublicHTTPSLink(url.absoluteString) {
-            return .httpsURL(url)
+    private static func content(for url: URL, originalText: String? = nil) -> IncomingContent {
+        if let sourceURL = CollectionURLValidation.webCollectionInputURL(originalText ?? url.absoluteString) {
+            return .httpsURL(sourceURL)
         }
         if url.isFileURL {
             return isImageFile(url) ? imageFiles(from: [url]) : .invalidURL
@@ -121,6 +121,6 @@ enum IncomingContentReader {
             return nil
         }
         guard let url = URL(string: text) else { return .invalidURL }
-        return content(for: url)
+        return content(for: url, originalText: text)
     }
 }

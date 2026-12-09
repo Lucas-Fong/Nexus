@@ -1071,6 +1071,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return result
         } catch let error as FeishuError {
             errorLog.record(.feishuCollectionWriteFailed, task: task, detail: .feishuWriteFailure(error))
+            if error == .articleBodyUnavailable {
+                return .failedWithMessage("公众号正文未获取，飞书收藏未写入")
+            }
             if case let .resourceForbidden(_, resource, writes, _) = error {
                 return .failedWithMessage("飞书应用需要\(resource)的\(writes ? "编辑" : "阅读")权限")
             }

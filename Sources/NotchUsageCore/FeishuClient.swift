@@ -5,6 +5,7 @@ public enum FeishuError: LocalizedError, Equatable, Sendable {
     case tableLink
     case folderLink
     case tableFields
+    case articleBodyUnavailable
     case noteFields
     case api(Int)
     case missingScopes(operation: String, scopes: [String], suggested: String?)
@@ -18,6 +19,7 @@ public enum FeishuError: LocalizedError, Equatable, Sendable {
         case .tableLink: "请使用飞书多维表格链接，并选择其中的数据表。知识库页面需指向多维表格。"
         case .folderLink: "请粘贴飞书云空间文件夹的链接。"
         case .tableFields: "请重新读取数据表并映射标题与原文链接。每个项目需选择类型匹配且不同的列。"
+        case .articleBodyUnavailable: "未能获取公众号正文，本次未向飞书新增收藏。若出现微信验证，请完成后重试。"
         case .noteFields: "请在笔记数据表中分别映射标题和正文两个文本字段，也可以套用笔记模板。"
         case let .missingScopes(operation, scopes, suggested):
             Self.permissionMessage(operation: operation, scopes: scopes, suggested: suggested)
@@ -197,6 +199,12 @@ public struct FeishuClient: Sendable {
                 values[column.name] = value
                 if field == .body { savedBody = true }
             }
+        }
+
+        if WebCaptureUserAgentPolicy.isPublicWeChatArticleURL(source),
+           mapping[.body] != nil,
+           !savedBody {
+            throw FeishuError.articleBodyUnavailable
         }
 
         let record: RecordResult

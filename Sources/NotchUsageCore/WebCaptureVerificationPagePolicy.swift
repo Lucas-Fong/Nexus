@@ -28,4 +28,17 @@ public enum WebCaptureVerificationPagePolicy {
             .joined(separator: "|")
         return "/(?:\(alternatives))/i"
     }
+
+    public static let javaScriptInspectionBody = """
+    return (() => {
+      const content = (document.body?.innerText || '').replace(/\\s+/g, ' ').trim();
+      const pageDescriptors = Array.from(document.querySelectorAll('[id],[class]'))
+        .slice(0, 300)
+        .map(element => String(element.id || '') + ' ' + String(element.className || ''))
+        .join(' ');
+      const hasChallengeStructure = /(?:challenge|captcha|verification|verify|waf|security[-_ ]?check)/i.test(pageDescriptors);
+      const hasChallengeCopy = \(javaScriptChallengeCopyRegularExpression).test(content);
+      return (hasChallengeStructure && content.length < 2_500) || (hasChallengeCopy && content.length < 1_500);
+    })()
+    """
 }

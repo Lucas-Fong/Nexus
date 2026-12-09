@@ -115,6 +115,32 @@ enum WebContentCapturePolicyTests {
             )
         }
 
+        TestCase.run("网页正文策略：接受已确认正文边界的单封面公众号短讯") {
+            let metadata = WebArticleMetadata(
+                title: "公众号短讯",
+                sourceURL: URL(string: "https://mp.weixin.qq.com/s?mid=123")!
+            )
+            let body = String(repeating: "文", count: 193)
+            let cover = URL(string: "https://mmbiz.qpic.cn/mmbiz_jpg/cover/0")!
+            for didFinish in [true, false] {
+                let diagnostics = WebContentCaptureDiagnostics(
+                    rootKind: .siteSpecific,
+                    retainedTextCharacters: body.count,
+                    retainedBlockCount: 2,
+                    droppedNoiseBlockCount: 0,
+                    endedAtContentBoundary: true,
+                    containsTerminalNoise: false,
+                    completedCandidateScan: didFinish,
+                    declaredPictureImageCount: 1,
+                    resolvedPictureImageCount: 1
+                )
+                TestCase.expectEqual(
+                    WebContentCapturePolicy.verdict(metadata: metadata, nodes: [.image(sourceURL: cover, alt: nil), .paragraph(body)], diagnostics: diagnostics),
+                    didFinish ? .fullArticle : .linkOnly
+                )
+            }
+        }
+
         TestCase.run("网页正文策略：结构明确的短新闻正文不降级") {
             let shortNews = [
                 WebArticleNode.paragraph(

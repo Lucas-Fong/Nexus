@@ -204,6 +204,26 @@ enum CollectionURLValidator {
 }
 
 public enum CollectionURLValidation {
+    /// WeChat still shares some article links with an HTTP scheme. Upgrade them before capture.
+    public static func webCollectionInputURL(_ text: String) -> URL? {
+        if let source = CollectionURLValidator.source(from: text) { return source.url }
+
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              var components = URLComponents(string: trimmed),
+              components.scheme?.lowercased() == "http",
+              components.host?.lowercased() == "mp.weixin.qq.com",
+              components.port == nil || components.port == 80,
+              components.percentEncodedPath.range(of: #"^/s(?:/[A-Za-z0-9_-]+)?/?$"#, options: .regularExpression) != nil else {
+            return nil
+        }
+
+        components.scheme = "https"
+        components.port = nil
+        guard let upgraded = components.string else { return nil }
+        return CollectionURLValidator.source(from: upgraded)?.url
+    }
+
     public static func isPublicHTTPSLink(_ text: String) -> Bool {
         CollectionURLValidator.source(from: text) != nil
     }

@@ -343,6 +343,28 @@ enum FeishuTests {
             }
         }
 
+        await TestCase.run("飞书公众号收藏：已映射正文但抓取失败时不新增空记录") {
+            let server = FeishuFixture([
+                #"{"code":0,"tenant_access_token":"test-token"}"#,
+                #"{"code":0,"data":{"node":{"obj_type":"bitable","obj_token":"base123"}}}"#,
+                #"{"code":0,"data":{"items":[{"field_id":"fld1","type":1,"field_name":"名称","is_primary":true},{"field_id":"fld2","type":1,"field_name":"来源链接"},{"field_id":"fld3","type":1,"field_name":"正文"}],"has_more":false}}"#,
+                #"{"code":0,"data":{"record":{"record_id":"rec123"}}}"#
+            ])
+            let client = FeishuClient(send: server.send)
+            do {
+                _ = try await client.saveCollection(
+                    source: URL(string: "https://mp.weixin.qq.com/s/article")!,
+                    article: nil,
+                    configuration: configuration()
+                )
+                TestCase.expectEqual("成功", "正文缺失")
+            } catch let error as FeishuError {
+                TestCase.expectEqual(error, .articleBodyUnavailable)
+            }
+            let requests = await server.requests
+            TestCase.expectEqual(requests.contains { $0.url?.path.hasSuffix("/records") == true }, false)
+        }
+
         await TestCase.run("飞书不把 HTTP 200 的业务错误当作收藏成功") {
             let server = FeishuFixture([
                 #"{"code":0,"tenant_access_token":"test-token"}"#,

@@ -4,6 +4,33 @@ import NotchUsageCore
 @MainActor
 enum CollectionRequestTests {
     static func run() async {
+        TestCase.run("收藏入口：将微信 HTTP 旧文章链接升级为 HTTPS 并保留参数") {
+            let article = "mp.weixin.qq.com/s?__biz=ZGVtbw==&mid=123&idx=1&sn=abc%2Fdef&scene=0#rd"
+            TestCase.expectEqual(
+                CollectionURLValidation.webCollectionInputURL("http://" + article)?.absoluteString,
+                "https://" + article
+            )
+            TestCase.expectEqual(
+                CollectionURLValidation.webCollectionInputURL("http://mp.weixin.qq.com:80/s/abc_123-def")?.absoluteString,
+                "https://mp.weixin.qq.com/s/abc_123-def"
+            )
+        }
+
+        TestCase.run("收藏入口：保留 HTTPS 并拒绝不匹配的 HTTP 链接和多个链接") {
+            let https = "https://example.com/article?id=7"
+            TestCase.expectEqual(CollectionURLValidation.webCollectionInputURL(https)?.absoluteString, https)
+            for source in [
+                "http://example.com/s?id=7",
+                "http://mp.weixin.qq.com.example.com/s",
+                "http://someone@mp.weixin.qq.com/s",
+                "http://mp.weixin.qq.com:8080/s",
+                "http://mp.weixin.qq.com/redirect",
+                "http://mp.weixin.qq.com/s https://example.com/article"
+            ] {
+                TestCase.expectNil(CollectionURLValidation.webCollectionInputURL(source))
+            }
+        }
+
         await TestCase.run("收藏请求：固定 POST JSON 并省略空收藏夹") {
             let transport = RecordingCollectionTransport(result: .response(statusCode: 202))
             let service = CollectionSubmissionService(

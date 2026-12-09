@@ -89,7 +89,7 @@ final class WebCaptureSession: NSObject, WKNavigationDelegate, NSWindowDelegate 
 
     private func inspectLoadedDocument(in webView: WKWebView) {
         webView.callAsyncJavaScript(
-            Self.verificationInterstitialScript,
+            WebCaptureVerificationPagePolicy.javaScriptInspectionBody,
             arguments: [:],
             in: nil,
             in: .page
@@ -101,7 +101,7 @@ final class WebCaptureSession: NSObject, WKNavigationDelegate, NSWindowDelegate 
                 return
             }
             guard (value as? Bool) != true else {
-                self.hasDetectedVerificationInterstitial = true
+                self.presentVerificationWindowIfNeeded(in: webView)
                 DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(500)) { [weak self, weak webView] in
                     guard let self, let webView, webView === self.activeWebView else { return }
                     self.inspectLoadedDocument(in: webView)
@@ -404,6 +404,22 @@ final class WebCaptureSession: NSObject, WKNavigationDelegate, NSWindowDelegate 
         finishCapture(terminalCaptureResult(from: result))
     }
 
+    private func presentVerificationWindowIfNeeded(in webView: WKWebView) {
+        guard !hasDetectedVerificationInterstitial,
+              let sourceURL = originalCaptureURL,
+              WebCaptureUserAgentPolicy.shouldPresentVisibleFallback(for: sourceURL) else { return }
+
+        hasDetectedVerificationInterstitial = true
+        hasStartedVisibleCaptureRetry = true
+        captureTimeoutWorkItem?.cancel()
+        presentVisibleCaptureWindow(
+            containing: webView,
+            title: "Nexus 公众号采集（请完成微信验证）",
+            activatesApplication: true
+        )
+        beginCaptureTimeout(for: webView, milliseconds: 120_000)
+    }
+
     private func beginCaptureRetryIfNeeded() -> Bool {
         guard !hasStartedVisibleCaptureRetry,
               let sourceURL = originalCaptureURL,
@@ -417,11 +433,10 @@ final class WebCaptureSession: NSObject, WKNavigationDelegate, NSWindowDelegate 
         captureTimeoutWorkItem = nil
         isCaptureScriptInFlight = false
 
-        let needsManualVerification = hasDetectedVerificationInterstitial
         presentVisibleCaptureWindow(
             containing: webView,
-            title: needsManualVerification ? "Nexus 网页解析（如需验证请在此完成）" : "Nexus 正在后台重试公众号采集",
-            activatesApplication: needsManualVerification
+            title: "Nexus 正在后台重试公众号采集",
+            activatesApplication: false
         )
 
         beginCaptureTimeout(for: webView, milliseconds: 120_000)
@@ -651,19 +666,6 @@ final class WebCaptureSession: NSObject, WKNavigationDelegate, NSWindowDelegate 
             return nil
         }
     }
-
-    private static let verificationInterstitialScript = """
-    (() => {
-      const content = (document.body?.innerText || '').replace(/\\s+/g, ' ').trim();
-      const pageDescriptors = Array.from(document.querySelectorAll('[id],[class]'))
-        .slice(0, 300)
-        .map(element => String(element.id || '') + ' ' + String(element.className || ''))
-        .join(' ');
-      const hasChallengeStructure = /(?:challenge|captcha|verification|verify|waf|security[-_ ]?check)/i.test(pageDescriptors);
-      const hasChallengeCopy = \(WebCaptureVerificationPagePolicy.javaScriptChallengeCopyRegularExpression).test(content);
-      return (hasChallengeStructure && content.length < 2_500) || (hasChallengeCopy && content.length < 1_500);
-    })()
-    """
 
     private static let captureScript = """
     const text = value => (value || '').replace(/\\s+/g, ' ').trim();
@@ -979,7 +981,11 @@ final class WebCaptureSession: NSObject, WKNavigationDelegate, NSWindowDelegate 
             : '';
           if (addImageSource(source, '', {allowDuplicate: true})) resolved += 1;
         }
-        return {declared: declaredPictureImageCount, resolved, fromManifest: true};
+        return {
+          declared: declaredPictureImageCount,
+          resolved,
+          fromManifest: declaredPictureImageCount >= \(WeChatPicturePageCapturePolicy.minimumPictureCount)
+        };
       }
       const preferredImages = Array.from(document.querySelectorAll(weChatShareMediaImageSelector));
       const pageTopImages = Array.from(document.querySelectorAll(weChatShareMediaFallbackImageSelector));

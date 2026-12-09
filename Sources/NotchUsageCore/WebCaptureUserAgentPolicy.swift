@@ -35,7 +35,7 @@ public enum WebCaptureUserAgentPolicy {
         requiresVisibleRenderHostBeforeLoading(for: url)
     }
 
-    private static func isPublicWeChatArticleURL(_ url: URL) -> Bool {
+    public static func isPublicWeChatArticleURL(_ url: URL) -> Bool {
         url.scheme?.lowercased() == "https" && url.host?.lowercased() == "mp.weixin.qq.com"
     }
 }

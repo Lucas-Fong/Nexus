@@ -154,19 +154,18 @@ public enum WebContentCapturePolicy {
         let focusedImageCount = nodes.reduce(into: 0) { count, node in
             if case .image = node { count += 1 }
         }
-        if diagnostics.declaredPictureImageCount > 0,
-           WeChatPicturePageCapturePolicy.shouldCaptureShareMedia(host: metadata.sourceURL.host) {
+        if WeChatPicturePageCapturePolicy.isEligible(
+            host: metadata.sourceURL.host,
+            pictureCount: diagnostics.declaredPictureImageCount
+        ) {
             guard diagnostics.resolvedPictureImageCount == diagnostics.declaredPictureImageCount,
-                  focusedImageCount == diagnostics.declaredPictureImageCount,
-                  WeChatPicturePageCapturePolicy.isEligible(
-                    host: metadata.sourceURL.host,
-                    pictureCount: diagnostics.declaredPictureImageCount
-                  ) else {
+                  focusedImageCount == diagnostics.declaredPictureImageCount else {
                 return .linkOnly
             }
             return .fullArticle
         }
-        if diagnostics.rootKind == .siteSpecific,
+        if diagnostics.declaredPictureImageCount == 0,
+           diagnostics.rootKind == .siteSpecific,
            WeChatPicturePageCapturePolicy.isEligible(
             host: metadata.sourceURL.host,
             pictureCount: focusedImageCount
@@ -182,7 +181,11 @@ public enum WebContentCapturePolicy {
             }
         }
 
-        let minimumTextCharacters = diagnostics.rootKind == .genericCandidate
+        let isVerifiedWeChatBody = diagnostics.rootKind == .siteSpecific &&
+            WebCaptureUserAgentPolicy.isPublicWeChatArticleURL(metadata.sourceURL) &&
+            diagnostics.completedCandidateScan &&
+            diagnostics.linkTextRatio <= WebContentRootSelector.maximumFullArticleLinkTextRatio
+        let minimumTextCharacters = diagnostics.rootKind == .genericCandidate || isVerifiedWeChatBody
             ? WebCaptureContentPolicy.minimumVerifiedShortTextCharacters
             : WebCaptureContentPolicy.minimumTextCharacters
         guard diagnostics.retainedTextCharacters >= minimumTextCharacters,
