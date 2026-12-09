@@ -44,7 +44,7 @@ enum FeishuTests {
             TestCase.expectEqual(roundTrip.workspaceCardSections.contains(.notion), true)
         }
 
-        await TestCase.run("飞书验证连接只读目标文件夹，普通笔记创建后返回可打开的链接") {
+        await TestCase.run("飞书验证连接只读目标文件夹，创建云文档后返回可打开的链接") {
             let server = FeishuFixture([
                 #"{"code":0,"tenant_access_token":"test-token"}"#,
                 #"{"code":0,"data":{"files":[],"has_more":false}}"#,
@@ -64,6 +64,57 @@ enum FeishuTests {
             let requests = await server.requests
             TestCase.expectEqual(requests.map(\.httpMethod), ["POST", "GET", "POST", "POST", "POST"])
             TestCase.expectEqual(requests.dropFirst().first?.url?.path, "/open-apis/drive/v1/files")
+        }
+
+        await TestCase.run("飞书新建笔记写到独立笔记数据表，并打开飞书返回的记录") {
+            let server = FeishuFixture([
+                #"{"code":0,"tenant_access_token":"test-token"}"#,
+                #"{"code":0,"data":{"items":[{"field_id":"fldTitle","field_name":"标题","type":1,"is_primary":true},{"field_id":"fldBody","field_name":"笔记内容","type":1}],"has_more":false}}"#,
+                #"{"code":0,"data":{"record":{"record_id":"recNote"}}}"#,
+                #"{"code":0,"data":{"record":{"record_id":"recNote","record_url":"https://team.feishu.cn/record/notelink"}}}"#
+            ])
+            let client = FeishuClient(send: server.send)
+            let config = FeishuConfiguration(
+                appID: "cli_example", appSecret: "test-secret",
+                tableURL: "https://team.feishu.cn/base/articleBase?table=tblArticle",
+                folderURL: "https://team.feishu.cn/drive/folder/fldMeeting",
+                noteTableURL: "https://team.feishu.cn/base/noteBase?table=tblNote"
+            )
+            let context = NotionCalendarPageContext(
+                event: WorkspaceCalendarEvent(
+                    title: "选题会", start: Date(timeIntervalSince1970: 1_780_000_000),
+                    end: Date(timeIntervalSince1970: 1_780_003_600), isAllDay: false, url: nil, notes: "确认本周选题"
+                ),
+                provider: .local
+            )
+            let result = try await client.createNote(configuration: config, calendarContext: context)
+            TestCase.expectEqual(result.url.absoluteString, "https://team.feishu.cn/record/notelink")
+            TestCase.expectEqual(result.opensRecord, true)
+            let requests = await server.requests
+            TestCase.expectEqual(requests[2].url?.path, "/open-apis/bitable/v1/apps/noteBase/tables/tblNote/records")
+            TestCase.expectEqual(requests[3].url?.path, "/open-apis/bitable/v1/apps/noteBase/tables/tblNote/records/recNote")
+            let payload = try JSONSerialization.jsonObject(with: requests[2].httpBody ?? Data()) as? [String: Any]
+            let fields = payload?["fields"] as? [String: String]
+            TestCase.expectEqual(fields?["标题"], "笔记 · 选题会")
+            TestCase.expectEqual(fields?["笔记内容"]?.contains("确认本周选题"), true)
+        }
+
+        await TestCase.run("笔记已经写入但无法读取记录链接时打开目标表，不重复写入") {
+            let server = FeishuFixture([
+                #"{"code":0,"tenant_access_token":"test-token"}"#,
+                #"{"code":0,"data":{"items":[{"field_name":"标题","type":1,"is_primary":true},{"field_name":"正文","type":1}],"has_more":false}}"#,
+                #"{"code":0,"data":{"record":{"record_id":"recNote"}}}"#,
+                #"{"code":99991672}"#
+            ])
+            let config = FeishuConfiguration(
+                appID: "cli_example", appSecret: "test-secret", tableURL: "",
+                folderURL: "", noteTableURL: "https://team.feishu.cn/base/noteBase?table=tblNote"
+            )
+            let result = try await FeishuClient(send: server.send).createNote(configuration: config)
+            TestCase.expectEqual(result.url.absoluteString, "https://team.feishu.cn/base/noteBase?table=tblNote")
+            TestCase.expectEqual(result.opensRecord, false)
+            let requests = await server.requests
+            TestCase.expectEqual(requests.filter { $0.httpMethod == "POST" && $0.url?.path.hasSuffix("/records") == true }.count, 1)
         }
 
         await TestCase.run("飞书收藏解析知识库链接和分页字段后写入标题、来源、正文") {

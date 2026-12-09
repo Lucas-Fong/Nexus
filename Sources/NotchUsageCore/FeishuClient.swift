@@ -5,6 +5,7 @@ public enum FeishuError: LocalizedError, Equatable, Sendable {
     case tableLink
     case folderLink
     case tableFields
+    case noteFields
     case api(Int)
     case missingScopes(operation: String, scopes: [String], suggested: String?)
     case http(Int)
@@ -16,6 +17,7 @@ public enum FeishuError: LocalizedError, Equatable, Sendable {
         case .tableLink: "请使用飞书多维表格链接，并选择其中的数据表。知识库页面需指向多维表格。"
         case .folderLink: "请粘贴飞书云空间文件夹的链接。"
         case .tableFields: "请重新读取数据表并映射标题与原文链接。每个项目需选择类型匹配且不同的列。"
+        case .noteFields: "请在笔记数据表中分别映射标题和正文两个文本字段，也可以套用笔记模板。"
         case let .missingScopes(operation, scopes, suggested):
             Self.permissionMessage(operation: operation, scopes: scopes, suggested: suggested)
         case .api(let code): "飞书接口返回错误 \(code)。请检查应用权限和目标资源的协作权限。"
@@ -51,6 +53,11 @@ public struct FeishuDriveChoice: Identifiable, Sendable {
     public let name: String
     public let url: String
     public let isFolder: Bool
+}
+
+public struct FeishuNoteRecord: Equatable, Sendable {
+    public let url: URL
+    public let opensRecord: Bool
 }
 
 public struct FeishuArticleTemplateResult: Sendable {
@@ -103,21 +110,31 @@ public struct FeishuClient: Sendable {
         return result.filter { FeishuBaseLink.isTableID($0.id) }
     }
 
-    public func readFields(_ configuration: FeishuConfiguration) async throws -> [FeishuTableField] {
-        guard let table = FeishuTableLink(configuration.tableURL) else { throw FeishuError.tableLink }
+    public func readFields(
+        _ configuration: FeishuConfiguration, purpose: FeishuTablePurpose = .collection
+    ) async throws -> [FeishuTableField] {
+        guard let table = FeishuTableLink(configuration.tableURL(for: purpose)) else { throw FeishuError.tableLink }
         let token = try await accessToken(configuration)
         return try await collectionFields(for: table, token: token).fields
     }
 
     public func applyArticleTemplate(_ configuration: FeishuConfiguration) async throws -> FeishuArticleTemplateResult {
-        guard let table = FeishuTableLink(configuration.tableURL) else { throw FeishuError.tableLink }
+        try await applyFieldTemplate(configuration, purpose: .collection)
+    }
+
+    public func applyFieldTemplate(
+        _ configuration: FeishuConfiguration, purpose: FeishuTablePurpose
+    ) async throws -> FeishuArticleTemplateResult {
+        guard let table = FeishuTableLink(configuration.tableURL(for: purpose)) else { throw FeishuError.tableLink }
         let token = try await accessToken(configuration)
         var schema = try await collectionFields(for: table, token: token)
-        var mapping = FeishuFieldMapping(suggesting: schema.fields, preserving: configuration.fieldMapping)
+        var mapping = FeishuFieldMapping(
+            suggesting: schema.fields, preserving: configuration.fieldMapping(for: purpose), for: purpose
+        )
         var occupiedNames = Set(schema.fields.map(\.name))
         var addedCount = 0
 
-        for field in FeishuArticleField.allCases where mapping[field] == nil {
+        for field in purpose.fields where mapping[field] == nil {
             let name = field.templateName(avoiding: occupiedNames)
             let result: FieldCreationResult = try await request(
                 schema.path + "/fields", token: token,
@@ -137,14 +154,21 @@ public struct FeishuClient: Sendable {
     /// Checks credentials and reads configured destinations without creating any content.
     public func validate(_ configuration: FeishuConfiguration) async throws {
         let table = FeishuTableLink(configuration.tableURL)
+        let notesTable = configuration.noteTableURL.flatMap(FeishuTableLink.init)
         let folder = FeishuFolderLink(configuration.folderURL)
         if !configuration.tableURL.isEmpty && table == nil { throw FeishuError.tableLink }
         if !configuration.folderURL.isEmpty && folder == nil { throw FeishuError.folderLink }
+        if configuration.noteTableURL?.isEmpty == false && notesTable == nil { throw FeishuError.tableLink }
 
         let token = try await accessToken(configuration)
         if let table {
             let fields = try await collectionFields(for: table, token: token).fields
             _ = try Self.resolvedMapping(configuration.fieldMapping, fields: fields)
+        }
+        if let notesTable {
+            let schema = try await collectionFields(for: notesTable, token: token)
+            let mapping = configuration.noteFieldMapping ?? .init(suggesting: schema.fields, for: .note)
+            guard mapping.isValid(for: schema.fields, purpose: .note) else { throw FeishuError.noteFields }
         }
         if let folder {
             let _: FolderContents = try await request(
@@ -184,6 +208,56 @@ public struct FeishuClient: Sendable {
             return .unconfirmed
         }
         return record.record.record_id.isEmpty ? .unconfirmed : .savedToFeishu(linkOnly: !savedBody)
+    }
+
+    public func createNote(
+        configuration: FeishuConfiguration, calendarContext: NotionCalendarPageContext? = nil, now: Date = .now
+    ) async throws -> FeishuNoteRecord {
+        guard let target = configuration.noteTableURL, let table = FeishuTableLink(target),
+              let tableURL = table.base.url(selecting: table.tableID).flatMap(URL.init(string:)) else {
+            throw FeishuError.tableLink
+        }
+        let token = try await accessToken(configuration)
+        let schema = try await collectionFields(for: table, token: token)
+        let mapping = configuration.noteFieldMapping ?? .init(suggesting: schema.fields, for: .note)
+        guard mapping.isValid(for: schema.fields, purpose: .note),
+              let title = schema.fields.first(where: { $0.id == mapping[.title] }),
+              let body = schema.fields.first(where: { $0.id == mapping[.body] }) else {
+            throw FeishuError.noteFields
+        }
+
+        var values = [title.name: Self.documentTitle(.note, calendarContext: calendarContext, now: now)]
+        if let calendarContext { values[body.name] = Self.noteBody(calendarContext) }
+        let path = schema.path + "/records"
+        let created: RecordResult = try await request(
+            path, token: token, body: ["fields": values],
+            query: [.init(name: "client_token", value: UUID().uuidString.lowercased())]
+        )
+        let recordID = created.record.record_id
+        guard FeishuResourceLink.isToken(recordID) else { throw FeishuError.invalidResponse }
+
+        // The write already succeeded. A missing record link must not trigger another write.
+        let details: RecordResult? = try? await request(
+            path + "/" + recordID, token: token, query: [.init(name: "with_shared_url", value: "true")]
+        )
+        if let link = details?.record.record_url,
+           let resource = FeishuResourceLink(link), resource.path.first == "record",
+           let url = resource.components.url {
+            return .init(url: url, opensRecord: true)
+        }
+        return .init(url: tableURL, opensRecord: false)
+    }
+
+    private static func noteBody(_ context: NotionCalendarPageContext) -> String {
+        let lines: [String] = context.blocks.compactMap { block in
+            switch block {
+            case let .heading(_, text), let .paragraph(text), let .listItem(text): text
+            case let .richText(_, runs):
+                runs.map { run in run.linkURL.map { "\(run.text) \($0.absoluteString)" } ?? run.text }.joined()
+            default: nil
+            }
+        }
+        return String(decoding: lines.joined(separator: "\n").utf8.prefix(98_000), as: UTF8.self)
     }
 
     public func createDocument(
@@ -500,7 +574,10 @@ public struct FeishuClient: Sendable {
         let field: FeishuTableField
     }
     private struct RecordResult: Decodable {
-        struct Record: Decodable { let record_id: String }
+        struct Record: Decodable {
+            let record_id: String
+            let record_url: String?
+        }
         let record: Record
     }
     private struct DocumentResult: Decodable {

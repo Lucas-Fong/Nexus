@@ -54,9 +54,9 @@ public enum FeishuArticleField: String, CaseIterable, Codable, Identifiable, Sen
 
     var aliases: [String] {
         switch self {
-        case .title: ["标题", "文章标题", "名称", "Title", "Name"]
+        case .title: ["标题", "笔记标题", "文章标题", "名称", "Title", "Name"]
         case .link: ["来源链接", "原文链接", "原链接", "链接", "URL"]
-        case .body: ["正文", "文章正文", "全文", "内容"]
+        case .body: ["正文", "笔记内容", "笔记", "文章正文", "全文", "内容"]
         case .author: ["作者", "撰稿人", "Author"]
         case .site: ["来源平台", "平台", "站点", "媒体"]
         case .publishedAt: ["发布时间", "发布日期", "发表时间"]
@@ -86,16 +86,19 @@ public struct FeishuFieldMapping: Codable, Equatable, Sendable {
         set { columnIDs[field] = newValue }
     }
 
-    public init(suggesting fields: [FeishuTableField], preserving current: FeishuFieldMapping? = nil) {
+    public init(
+        suggesting fields: [FeishuTableField], preserving current: FeishuFieldMapping? = nil,
+        for purpose: FeishuTablePurpose = .collection
+    ) {
         self.init()
         var selected = Set<String>()
-        for field in FeishuArticleField.allCases {
+        for field in purpose.fields {
             if let id = current?[field], fields.contains(where: { $0.id == id && field.accepts($0) }),
                selected.insert(id).inserted {
                 self[field] = id
             }
         }
-        for field in FeishuArticleField.allCases where self[field] == nil {
+        for field in purpose.fields where self[field] == nil {
             let available = fields.filter { field.accepts($0) && !selected.contains($0.id) }
             let byName = field.aliases.lazy.compactMap { alias in available.first { $0.name == alias } }.first
             let primary = field == .title ? available.first(where: \.isPrimary) : nil
@@ -107,11 +110,11 @@ public struct FeishuFieldMapping: Codable, Equatable, Sendable {
         }
     }
 
-    public func isValid(for fields: [FeishuTableField]) -> Bool {
+    public func isValid(for fields: [FeishuTableField], purpose: FeishuTablePurpose = .collection) -> Bool {
         var seen = Set<String>()
-        for field in FeishuArticleField.allCases {
+        for field in purpose.fields {
             guard let id = self[field] else {
-                if field.required { return false }
+                if purpose.requires(field) { return false }
                 continue
             }
             guard fields.contains(where: { $0.id == id && field.accepts($0) }),
