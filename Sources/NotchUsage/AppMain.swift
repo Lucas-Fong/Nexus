@@ -266,6 +266,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         calendarWakeObserver?.cancel()
         weComCalendarModel.cancelRefresh()
         weComCLICalendarModel.cancelRefresh()
+        weComCLICalendarModel.cancelAuthorization()
         stopChatModelReply()
         museChatModel.shutdown()
         cancelTaskRecognition()

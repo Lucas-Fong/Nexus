@@ -9,19 +9,89 @@ final class WeComCLICalendarModel: ObservableObject {
     @Published private(set) var lastSyncedAt: Date?
     @Published private(set) var isRefreshing = false
     @Published private(set) var message: String?
+    @Published private(set) var isConnected: Bool
+    @Published private(set) var isAuthorizing = false
+    @Published private(set) var isDisconnecting = false
+    @Published private(set) var authorizationQRCode: Data?
 
-    private let client = WeComCLICalendarClient()
+    private let client: WeComCLICalendarClient
     private let store = FileWeComCalendarCredentialStore(connection: .cli)
     private var profile: String?
     private var selectedID: String?
     private var lastRequest: Date?
     private var refreshTask: Task<Void, Never>?
+    private var pendingRefreshes: [UUID: Task<Void, Never>] = [:]
+    private var authorizationTask: Task<Void, Never>?
     private var requestID = UUID()
 
-    var profileDirectory: URL { client.profileDirectory }
+    init(client: WeComCLICalendarClient = .init()) {
+        self.client = client
+        isConnected = client.hasSavedAuthorization
+    }
+
+    func startAuthorization() {
+        guard !isConnected, !isAuthorizing, !isDisconnecting else { return }
+        message = nil
+        isAuthorizing = true
+        authorizationTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.authorizationQRCode = nil
+                self.isAuthorizing = false
+                self.authorizationTask = nil
+            }
+            do {
+                try await self.client.authorize { [weak self] image in
+                    await MainActor.run { self?.authorizationQRCode = image }
+                }
+                self.isConnected = true
+                self.isAuthorizing = false
+                self.refresh(sourceID: nil, force: true, discover: true)
+            } catch is CancellationError {
+                return
+            } catch {
+                self.isConnected = self.client.hasSavedAuthorization
+                self.message = (error as? WeComCLICalendarError)?.errorDescription
+                    ?? WeComCLICalendarError.authorizationFailed.errorDescription
+            }
+        }
+    }
+
+    func cancelAuthorization() {
+        authorizationTask?.cancel()
+        authorizationQRCode = nil
+    }
+
+    func disconnect() async -> Bool {
+        guard isConnected, !isAuthorizing, !isDisconnecting else { return false }
+        isDisconnecting = true
+        defer { isDisconnecting = false }
+        cancelRefresh()
+        // Wait for cancelled subprocesses to exit before removing credentials they can write to.
+        let outstanding = Array(pendingRefreshes.values)
+        for task in outstanding { await task.value }
+        do {
+            try client.disconnect()
+            isConnected = false
+            events = []
+            sources = []
+            profile = nil
+            selectedID = nil
+            lastRequest = nil
+            lastSyncedAt = nil
+            message = nil
+            return true
+        } catch {
+            message = WeComCLICalendarError.disconnectFailed.errorDescription
+            return false
+        }
+    }
 
     func refresh(sourceID: String?, force: Bool = false, discover: Bool = false) {
+        guard !isAuthorizing, !isDisconnecting else { return }
         let currentProfile = client.profileIdentity
+        let hasAuthorization = currentProfile != nil || client.hasSavedAuthorization
+        if isConnected != hasAuthorization { isConnected = hasAuthorization }
         if profile != currentProfile || selectedID != sourceID {
             cancelRefresh()
             events = []
@@ -41,19 +111,20 @@ final class WeComCLICalendarModel: ObservableObject {
             }
         }
         guard sourceID != nil || discover, refreshTask == nil else { return }
-        let now = Date.now
-        guard WeComCLICalendarRefreshPolicy.shouldRefresh(lastRequest: lastRequest, now: now, force: force) else { return }
         guard let currentProfile else {
-            message = WeComCLICalendarError.missingAuthorization.errorDescription
+            if hasAuthorization { message = "无法读取这次企微授权，请取消授权后重新扫码。" }
             return
         }
+        let now = Date.now
+        guard WeComCLICalendarRefreshPolicy.shouldRefresh(lastRequest: lastRequest, now: now, force: force) else { return }
         let request = UUID()
         requestID = request
         lastRequest = now
         isRefreshing = true
-        refreshTask = Task { [weak self] in
+        let task = Task { [weak self] in
             guard let self else { return }
             defer {
+                self.pendingRefreshes.removeValue(forKey: request)
                 if self.requestID == request {
                     self.refreshTask = nil
                     self.isRefreshing = false
@@ -82,6 +153,8 @@ final class WeComCLICalendarModel: ObservableObject {
                 self.message = (error as? LocalizedError)?.errorDescription ?? WeComCLICalendarError.failed.errorDescription
             }
         }
+        refreshTask = task
+        pendingRefreshes[request] = task
     }
 
     func cancelRefresh() {

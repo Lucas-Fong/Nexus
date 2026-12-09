@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import Security
 
 public enum WeComCLICalendarRefreshPolicy {
     public static let automaticIntervalMinutes = 15
@@ -15,6 +16,7 @@ public enum WeComCLICalendarRefreshPolicy {
 
 public enum WeComCLICalendarError: LocalizedError, Sendable {
     case missingCLI, missingAuthorization, failed, timedOut, invalidResponse
+    case authorizationFailed, alreadyAuthorized, disconnectFailed
 
     public var errorDescription: String? {
         switch self {
@@ -23,6 +25,9 @@ public enum WeComCLICalendarError: LocalizedError, Sendable {
         case .failed: "企业微信 CLI 查询失败，请检查日程权限是否到期。"
         case .timedOut: "企业微信 CLI 查询超时，稍后重试。"
         case .invalidResponse: "企微返回的日程数据不完整，稍后重试。"
+        case .authorizationFailed: "企微扫码授权未完成，请检查网络后重新获取二维码。"
+        case .alreadyAuthorized: "Nexus 已连接企微日历。换账号前，请先取消授权。"
+        case .disconnectFailed: "未能清理 Nexus 保存的企微授权或日程缓存，请重试。"
         }
     }
 }
@@ -131,16 +136,162 @@ public struct WeComCLICalendarAgenda: Sendable {
 
 public struct WeComCLICalendarClient: Sendable {
     public let profileDirectory: URL
+    private let applicationSupportRoot: URL
+    private let executableURL: URL?
 
-    public init(applicationSupportRoot: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!) {
+    public init(
+        applicationSupportRoot: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!,
+        executableURL: URL? = Bundle.main.url(forAuxiliaryExecutable: "wecom-cli")
+    ) {
+        self.applicationSupportRoot = applicationSupportRoot
+        self.executableURL = executableURL
         profileDirectory = applicationSupportRoot.appendingPathComponent("Nexus/WeComCLI", isDirectory: true)
     }
 
     public var profileIdentity: String? {
-        guard let data = try? Data(contentsOf: profileDirectory.appendingPathComponent("credentials.enc")), !data.isEmpty else {
+        let credentials = profileDirectory.appendingPathComponent("credentials.enc")
+        var metadata = stat()
+        guard Self.isPrivateDirectory(profileDirectory),
+              lstat(credentials.path, &metadata) == 0, metadata.st_uid == getuid(),
+              metadata.st_mode & S_IFMT == S_IFREG, metadata.st_mode & 0o077 == 0,
+              (1...1_048_576).contains(metadata.st_size),
+              let data = try? Data(contentsOf: credentials), !data.isEmpty else {
             return nil
         }
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    public var hasSavedAuthorization: Bool {
+        var metadata = stat()
+        return Self.isPrivateDirectory(profileDirectory)
+            && lstat(profileDirectory.appendingPathComponent("credentials.enc").path, &metadata) == 0
+    }
+
+    public func authorize(onQRCode: @escaping @Sendable (Data) async -> Void) async throws {
+        guard !hasSavedAuthorization else { throw WeComCLICalendarError.alreadyAuthorized }
+        let files = FileManager.default
+        let pending = profileDirectory.deletingLastPathComponent()
+            .appendingPathComponent(".wecom-authorize-\(UUID().uuidString)", isDirectory: true)
+        let pendingProfile = pending.appendingPathComponent("profile", isDirectory: true)
+        let environment = commandEnvironment(profile: pendingProfile)
+        let binary = try locateExecutable(environment: environment)
+        try Self.createPrivateDirectory(at: pending.deletingLastPathComponent())
+        try Self.createPrivateDirectory(at: pending)
+        defer {
+            try? files.removeItem(at: pending)
+            Self.removeCLIKeychainEntry(for: pendingProfile)
+        }
+        // The CLI protects its configuration directory from workspace file output.
+        try Self.createPrivateDirectory(at: pendingProfile)
+
+        // Provide a fresh key to the CLI so authorization uses this profile's key, even on retries.
+        let keyFile = pendingProfile.appendingPathComponent(".encryption_key")
+        let randomKey = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0).base64EncodedData() }
+        try randomKey.write(to: keyFile, options: .withoutOverwriting)
+        try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: keyFile.path)
+
+        do {
+            try await withThrowingTaskGroup(of: Bool.self) { group in
+                group.addTask {
+                    _ = try await Self.runAsync(
+                        binary, arguments: ["auth", "init", "--noninteractive", "--no-browser", "--output-qrcode", "qrcode.png"],
+                        environment: environment, workingDirectory: pending, timeout: 315
+                    )
+                    return true
+                }
+                group.addTask {
+                    let url = pending.appendingPathComponent("qrcode.png")
+                    while !Task.isCancelled {
+                        if let image = Self.readQRCode(at: url) {
+                            await onQRCode(image)
+                            break
+                        }
+                        try await Task.sleep(for: .milliseconds(150))
+                    }
+                    return false
+                }
+                while let completed = try await group.next(), !completed {}
+                group.cancelAll()
+            }
+            try Task.checkCancellation()
+            let status = try await Self.runAsync(binary, arguments: ["auth", "show", "--status"], environment: environment)
+            guard String(decoding: status, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "authorized" else {
+                throw WeComCLICalendarError.authorizationFailed
+            }
+            try Task.checkCancellation()
+            try installCredentials(from: pendingProfile)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as WeComCLICalendarError where error == .alreadyAuthorized {
+            throw error
+        } catch {
+            throw WeComCLICalendarError.authorizationFailed
+        }
+    }
+
+    private func installCredentials(from pending: URL) throws {
+        let files = FileManager.default
+        let credentials = pending.appendingPathComponent("credentials.enc")
+        guard !hasSavedAuthorization else { throw WeComCLICalendarError.alreadyAuthorized }
+        guard files.fileExists(atPath: credentials.path) else { throw WeComCLICalendarError.authorizationFailed }
+        try Self.createPrivateDirectory(at: profileDirectory)
+        for name in [".encryption_key", "credentials.enc"] {
+            let source = pending.appendingPathComponent(name)
+            let destination = profileDirectory.appendingPathComponent(name)
+            try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: source.path)
+            guard rename(source.path, destination.path) == 0 else { throw WeComCLICalendarError.authorizationFailed }
+        }
+    }
+
+    public func disconnect() throws {
+        do {
+            try FileWeComCalendarCredentialStore(applicationSupportRoot: applicationSupportRoot, connection: .cli).clearSnapshots()
+            var metadata = stat()
+            if lstat(profileDirectory.path, &metadata) != 0, errno == ENOENT { return }
+            guard Self.isPrivateDirectory(profileDirectory) else { throw WeComCLICalendarError.disconnectFailed }
+            // A legacy CLI can migrate these files back into credentials.enc if left behind.
+            for name in ["bot.enc", "token.enc", "credentials.enc", ".encryption_key"] {
+                let file = profileDirectory.appendingPathComponent(name)
+                if unlink(file.path) != 0 && errno != ENOENT { throw WeComCLICalendarError.disconnectFailed }
+            }
+            Self.removeCLIKeychainEntry(for: profileDirectory)
+        } catch {
+            throw WeComCLICalendarError.disconnectFailed
+        }
+    }
+
+    private static func readQRCode(at url: URL) -> Data? {
+        var metadata = stat()
+        guard lstat(url.path, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG,
+              (12...524_288).contains(metadata.st_size),
+              let data = try? Data(contentsOf: url),
+              data.starts(with: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+              data.suffix(8).elementsEqual([0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]) else { return nil }
+        return data
+    }
+
+    private static func createPrivateDirectory(at url: URL) throws {
+        guard mkdir(url.path, 0o700) == 0 || errno == EEXIST, isPrivateDirectory(url) else {
+            throw WeComCLICalendarError.authorizationFailed
+        }
+    }
+
+    private static func isPrivateDirectory(_ url: URL) -> Bool {
+        var metadata = stat()
+        return lstat(url.path, &metadata) == 0 && metadata.st_uid == getuid()
+            && metadata.st_mode & S_IFMT == S_IFDIR && metadata.st_mode & 0o077 == 0
+    }
+
+    private static func removeCLIKeychainEntry(for profile: URL) {
+        // This is the vendor's account name for exactly this Nexus profile, never a global CLI account.
+        let digest = SHA256.hash(data: Data(profile.standardizedFileURL.path.utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        let query = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: "wecom-cli",
+            kSecAttrAccount: "encryption-key:\(digest)"
+        ] as CFDictionary
+        SecItemDelete(query)
     }
 
     public static func scheduleArguments(now: Date = .now, calendar: Calendar = .current) -> [String] {
@@ -171,19 +322,11 @@ public struct WeComCLICalendarClient: Sendable {
 
     public func fetch(now: Date = .now, calendar: Calendar = .current) async throws -> WeComCLICalendarAgenda {
         guard profileIdentity != nil else { throw WeComCLICalendarError.missingAuthorization }
-        var environment = LocalCLIEnvironment.resolved().filter { !$0.key.hasPrefix("WECOM_CLI_") }
-        environment["WECOM_CLI_CONFIG_DIR"] = profileDirectory.path
-        let systemCandidates = (environment["PATH"] ?? "").split(separator: ":").map {
-            URL(fileURLWithPath: String($0)).appendingPathComponent("wecom-cli")
-        }
-        let candidates = [profileDirectory.appendingPathComponent("wecom-cli")] + systemCandidates
-        guard let binary = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
-            throw WeComCLICalendarError.missingCLI
-        }
+        let environment = commandEnvironment(profile: profileDirectory)
+        let binary = try locateExecutable(environment: environment)
         let start = calendar.startOfDay(for: now)
         let end = Self.exclusiveEnd(now: now, calendar: calendar)
         let middle = calendar.date(byAdding: .day, value: 3, to: start) ?? start.addingTimeInterval(3 * 86_400)
-        let processEnvironment = environment
         // The provider silently caps date queries at 100 results across all calendars.
         async let first = fetchPage(start..<middle)
         async let second = fetchPage(middle..<end)
@@ -192,11 +335,7 @@ public struct WeComCLICalendarClient: Sendable {
         @Sendable func fetchPage(_ interval: Range<Date>) async throws -> WeComCLICalendarAgenda {
             try Task.checkCancellation()
             let arguments = Self.scheduleArguments(interval: interval, timeZone: calendar.timeZone)
-            let data = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
-                DispatchQueue.global(qos: .utility).async {
-                    continuation.resume(with: Result { try Self.run(binary, arguments: arguments, environment: processEnvironment) })
-                }
-            }
+            let data = try await Self.runAsync(binary, arguments: arguments, environment: environment)
             try Task.checkCancellation()
             let page = try WeComCLICalendarAgenda(data: data, now: now, calendar: calendar)
             guard page.reachedResponseLimit else { return page }
@@ -212,13 +351,47 @@ public struct WeComCLICalendarClient: Sendable {
         }
     }
 
-    private static func run(_ binary: URL, arguments: [String], environment: [String: String]) throws -> Data {
+    private func commandEnvironment(profile: URL) -> [String: String] {
+        var environment = LocalCLIEnvironment.resolved().filter { !$0.key.hasPrefix("WECOM_CLI_") }
+        environment["WECOM_CLI_CONFIG_DIR"] = profile.path
+        return environment
+    }
+
+    private func locateExecutable(environment: [String: String]) throws -> URL {
+        let systemCandidates = (environment["PATH"] ?? "").split(separator: ":").map {
+            URL(fileURLWithPath: String($0)).appendingPathComponent("wecom-cli")
+        }
+        let candidates = [executableURL, profileDirectory.appendingPathComponent("wecom-cli")].compactMap { $0 } + systemCandidates
+        guard let binary = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
+            throw WeComCLICalendarError.missingCLI
+        }
+        return binary
+    }
+
+    private static func runAsync(
+        _ binary: URL, arguments: [String], environment: [String: String], workingDirectory: URL? = nil, timeout: TimeInterval = 18
+    ) async throws -> Data {
+        let worker = Task.detached(priority: .utility) {
+            try run(binary, arguments: arguments, environment: environment, workingDirectory: workingDirectory, timeout: timeout)
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+
+    private static func run(
+        _ binary: URL, arguments: [String], environment: [String: String], workingDirectory: URL?, timeout: TimeInterval
+    ) throws -> Data {
+        try Task.checkCancellation()
         let process = Process()
         let output = Pipe()
         let reader = output.fileHandleForReading
         process.executableURL = binary
         process.arguments = arguments
         process.environment = environment
+        process.currentDirectoryURL = workingDirectory
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
@@ -241,16 +414,18 @@ public struct WeComCLICalendarClient: Sendable {
             try? reader.close()
         }
 
-        let deadline = ProcessInfo.processInfo.systemUptime + 18
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
         var descriptor = pollfd(fd: reader.fileDescriptor, events: Int16(POLLIN | POLLHUP), revents: 0)
         var data = Data()
         while ProcessInfo.processInfo.systemUptime < deadline {
+            try Task.checkCancellation()
             let ready = poll(&descriptor, 1, 100)
             if ready < 0 && errno != EINTR { throw WeComCLICalendarError.failed }
             guard ready > 0 else { continue }
             let chunk = reader.availableData
             if chunk.isEmpty {
                 while process.isRunning && ProcessInfo.processInfo.systemUptime < deadline {
+                    try Task.checkCancellation()
                     Thread.sleep(forTimeInterval: 0.01)
                 }
                 guard !process.isRunning else { throw WeComCLICalendarError.timedOut }

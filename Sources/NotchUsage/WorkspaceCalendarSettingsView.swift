@@ -11,6 +11,7 @@ struct WorkspaceCalendarSettingsView: View {
     @Binding var localSourceIDs: Set<String>
     @Binding var weComSourceID: String?
     @Binding var weComCLISourceID: String?
+    @State private var confirmsCLIDisconnect = false
 
     var body: some View {
         GroupBox("日历来源") {
@@ -37,40 +38,93 @@ struct WorkspaceCalendarSettingsView: View {
     private var cliSettings: some View {
         GroupBox("企微 CLI 日历") {
             VStack(alignment: .leading, spacing: 12) {
-                Picker("工作台显示的日历", selection: $weComCLISourceID) {
-                    Text("请选择日历").tag(nil as String?)
-                    if let weComCLISourceID, !weComCLIModel.sources.contains(where: { $0.id == weComCLISourceID }) {
-                        Text("已选企微日历").tag(Optional(weComCLISourceID))
+                if weComCLIModel.isConnected {
+                    HStack {
+                        Label("已授权", systemImage: "checkmark.circle")
+                        Spacer()
+                        Button("取消授权") { confirmsCLIDisconnect = true }
+                            .disabled(weComCLIModel.isDisconnecting)
                     }
-                    ForEach(weComCLIModel.sources) { source in
-                        Text(source.title).tag(Optional(source.id))
+                    if weComCLIModel.isDisconnecting {
+                        ProgressView("正在取消授权…").controlSize(.small)
+                    } else {
+                        cliCalendarSelection
                     }
-                }
-                Button("刷新日历列表") {
-                    weComCLIModel.refresh(sourceID: weComCLISourceID, force: true, discover: true)
-                }
-                .disabled(weComCLIModel.isRefreshing)
-                if weComCLIModel.isRefreshing {
-                    ProgressView("正在同步企业微信日程…").controlSize(.small)
-                }
-                if let updated = weComCLIModel.lastSyncedAt {
-                    Text("上次同步 \(updated.formatted(date: .abbreviated, time: .shortened))")
+                } else if weComCLIModel.isAuthorizing {
+                    cliAuthorizationCode
+                } else {
+                    Button("扫码授权") {
+                        weComCLISourceID = nil
+                        weComCLIModel.startAuthorization()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Text("用企业微信扫码，在手机上确认日程读取权限。Nexus 使用该连接读取日程。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if let message = weComCLIModel.message {
                     Text(message).font(.caption).foregroundStyle(.secondary)
-                } else if weComCLIModel.sources.isEmpty && !weComCLIModel.isRefreshing {
-                    Text("列表来自未来 7 天有日程的日历。")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
-                Text("每 \(WeComCLICalendarRefreshPolicy.automaticIntervalMinutes) 分钟自动同步今天起的日程。也可在日历卡片手动刷新。")
-                    .font(.caption).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 4)
         }
         .onAppear {
             weComCLIModel.refresh(sourceID: weComCLISourceID, discover: true)
+        }
+        .onDisappear { weComCLIModel.cancelAuthorization() }
+        .alert("取消企微授权？", isPresented: $confirmsCLIDisconnect) {
+            Button("保留授权", role: .cancel) {}
+            Button("取消授权", role: .destructive) {
+                Task { if await weComCLIModel.disconnect() { weComCLISourceID = nil } }
+            }
+        } message: {
+            Text("Nexus 会停止同步并清除本机的企微 CLI 凭据和日程缓存。若要收回企业微信端的权限，请在企微中管理对应机器人的授权。")
+        }
+    }
+
+    @ViewBuilder
+    private var cliAuthorizationCode: some View {
+        if let data = weComCLIModel.authorizationQRCode, let image = NSImage(data: data) {
+            Text("请用手机企业微信扫一扫，并在手机上确认授权。")
+            Image(nsImage: image)
+                .interpolation(.none)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 185, height: 185)
+                .accessibilityLabel("企业微信授权二维码")
+        } else {
+            ProgressView("正在获取授权二维码…").controlSize(.small)
+        }
+        Button("取消扫码") { weComCLIModel.cancelAuthorization() }
+    }
+
+    private var cliCalendarSelection: some View {
+        Group {
+            Picker("工作台显示的日历", selection: $weComCLISourceID) {
+                Text("请选择日历").tag(nil as String?)
+                if let weComCLISourceID, !weComCLIModel.sources.contains(where: { $0.id == weComCLISourceID }) {
+                    Text("已选企微日历").tag(Optional(weComCLISourceID))
+                }
+                ForEach(weComCLIModel.sources) { source in
+                    Text(source.title).tag(Optional(source.id))
+                }
+            }
+            Button("刷新日历列表") {
+                weComCLIModel.refresh(sourceID: weComCLISourceID, force: true, discover: true)
+            }
+            .disabled(weComCLIModel.isRefreshing)
+            if weComCLIModel.isRefreshing {
+                ProgressView("正在同步企业微信日程…").controlSize(.small)
+            }
+            if let updated = weComCLIModel.lastSyncedAt {
+                Text("上次同步 \(updated.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if weComCLIModel.sources.isEmpty && !weComCLIModel.isRefreshing && weComCLIModel.message == nil {
+                Text("列表来自未来 7 天有日程的日历。").font(.caption).foregroundStyle(.secondary)
+            }
+            Text("每 \(WeComCLICalendarRefreshPolicy.automaticIntervalMinutes) 分钟自动同步今天起的日程。也可在日历卡片手动刷新。")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 

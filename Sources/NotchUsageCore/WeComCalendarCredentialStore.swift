@@ -106,6 +106,11 @@ public struct FileWeComCalendarCredentialStore: Sendable {
     public func clearAgenda() throws {
         try agendaFile.clear()
     }
+
+    func clearSnapshots() throws {
+        try sourcesFile.clear()
+        try agendaFile.clear()
+    }
 }
 
 public enum WeComCalendarCredentialStoreError: LocalizedError, Sendable {

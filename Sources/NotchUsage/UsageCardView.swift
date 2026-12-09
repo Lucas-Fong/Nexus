@@ -542,6 +542,7 @@ struct UsageCardView: View {
             return preferences.localCalendarSourceIDs.isEmpty ? "选择本地日历" : nil
         }
         if preferences.calendarProvider == .weComCLI {
+            if !weComCLICalendarModel.isConnected { return "授权企微日历" }
             return preferences.weComCLICalendarSourceID == nil ? "选择企微 CLI 日历" : nil
         }
         if weComCalendarModel.needsCredentials { return "填写企微日历同步凭证" }
@@ -1453,6 +1454,9 @@ struct UsageCardView: View {
     }
 
     private var cliCalendarStatus: WorkspaceStatusDetail {
+        guard weComCLICalendarModel.isConnected else {
+            return .init(state: .unconfigured, detail: "尚未授权企微日历")
+        }
         guard preferences.weComCLICalendarSourceID != nil else {
             return .init(state: .unconfigured, detail: "尚未选择企微 CLI 日历")
         }

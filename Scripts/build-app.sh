@@ -19,6 +19,7 @@ cp "$project_dir/Resources/Info.plist" "$app_path/Contents/Info.plist"
 cp "$project_dir/Resources/AppIcon.icns" "$app_path/Contents/Resources/AppIcon.icns"
 cp "$project_dir/Resources/FloatingBallIcon.png" "$app_path/Contents/Resources/FloatingBallIcon.png"
 cp "$project_dir/Resources/PicGoCoreWorker.cjs" "$app_path/Contents/Resources/PicGoCoreWorker.cjs"
+bash "$project_dir/Scripts/bundle-wecom-cli.sh" "$app_path" "$project_dir/.build/wecom-cli"
 if [[ -d "$project_dir/Resources/SidebarIcons" ]]; then
   mkdir -p "$app_path/Contents/Resources/SidebarIcons"
   cp -R "$project_dir/Resources/SidebarIcons/." "$app_path/Contents/Resources/SidebarIcons"
@@ -35,7 +36,8 @@ xattr -cr "$app_path"
 # instead; users only need to approve accessibility once after this migration.
 bundle_identifier=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_path/Contents/Info.plist")
 designated_requirement="designated => identifier \"$bundle_identifier\""
-codesign --force --deep --sign - -r="$designated_requirement" \
+# The embedded CLI is signed separately. Apply Nexus's requirement only to Nexus.
+codesign --force --sign - -r="$designated_requirement" \
   --entitlements "$project_dir/Resources/Nexus.entitlements" "$app_path"
 xattr -cr "$app_path"
 codesign --verify --deep --strict "$app_path"
