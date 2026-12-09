@@ -158,8 +158,11 @@ public enum TickTickTaskSelection {
         var seenIDs = Set<String>()
 
         for task in tasks where !task.isCompleted {
-            guard let date = task.scheduledDate, date < end,
+            guard let date = task.scheduledDate,
                   range == .todayAndOverdue || date >= startOfToday else { continue }
+            // A task can start within the displayed range and remain open beyond it.
+            let start = min(task.startDate ?? date, date)
+            guard start < end else { continue }
             guard seenIDs.insert(task.id).inserted else { continue }
             uniqueTasks.append((task, date))
         }
