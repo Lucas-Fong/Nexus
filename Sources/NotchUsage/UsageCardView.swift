@@ -413,12 +413,6 @@ struct UsageCardView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
-                } else if section == .calendar, calendarAgenda.count > NotchCardLayout.maximumVisibleCalendarRows {
-                    Text(calendarAgenda.count.formatted())
-                        .font(.system(size: fontSize.points(11)))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .accessibilityLabel("共有 \(calendarAgenda.count) 条日程")
                 }
                 if section == .calendar, reservesCalendarSyncTime,
                    let updated = weComCLICalendarModel.lastSyncedAt {
