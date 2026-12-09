@@ -23,7 +23,7 @@ struct WorkspaceNotesSettingsView: View {
                     .pickerStyle(.segmented)
 
                     if notesProvider == .feishu && !hasFeishuNotesTable {
-                        Text("请在「工具 → 飞书」选择新建笔记使用的数据表。")
+                        Text("请在「工具 → 飞书」选择保存飞书文档的文件夹。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

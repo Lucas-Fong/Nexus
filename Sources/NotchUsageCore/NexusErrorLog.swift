@@ -257,11 +257,11 @@ public enum NexusErrorLogEvent: Equatable, Sendable {
         case .notionFallbackWriteFailed:
             "Notion 回退链接写入失败"
         case .feishuCollectionWriteStarted:
-            "开始写入飞书收藏记录"
+            "开始写入飞书收藏文档"
         case .feishuCollectionWriteSucceeded:
-            "飞书收藏记录已写入"
+            "飞书收藏文档已写入"
         case .feishuCollectionWriteFailed:
-            "飞书收藏记录写入失败"
+            "飞书收藏文档写入失败"
         case .cuboxSubmissionStarted:
             "开始提交收藏请求"
         case .cuboxSubmissionFailed:

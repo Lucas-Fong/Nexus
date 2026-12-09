@@ -66,6 +66,67 @@ enum FeishuTests {
             TestCase.expectEqual(requests.dropFirst().first?.url?.path, "/open-apis/drive/v1/files")
         }
 
+        await TestCase.run("飞书网页收藏和笔记分别在配置的文件夹创建文档") {
+            let source = URL(string: "https://example.com/article")!
+            let article = WebArticle.validated(
+                metadata: .init(title: "文章标题", sourceURL: source),
+                nodes: [
+                    .heading(level: 2, text: "小标题"),
+                    .paragraph("文章正文"),
+                    .image(sourceURL: URL(string: "https://images.example.com/photo.png")!, alt: nil)
+                ]
+            )!
+            let image = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/sskAAAAASUVORK5CYII=")!
+            let server = FeishuFixture([
+                #"{"code":0,"tenant_access_token":"test-token"}"#,
+                #"{"code":0,"data":{"document":{"document_id":"articleDoc"}}}"#,
+                #"{"code":0,"data":{"children":[{"block_id":"sourceBlock"},{"block_id":"titleBlock"},{"block_id":"bodyBlock"},{"block_id":"imageBlock"}]}}"#,
+                #"{"code":0,"data":{"file_token":"media123"}}"#,
+                #"{"code":0,"data":{"block":{"block_id":"imageBlock"}}}"#,
+                #"{"code":0,"tenant_access_token":"test-token"}"#,
+                #"{"code":0,"data":{"document":{"document_id":"noteDoc"}}}"#,
+                #"{"code":0,"data":{"children":[{"block_id":"noteBody"}]}}"#
+            ], image: image)
+            let configuration = FeishuConfiguration(
+                appID: "cli_example", appSecret: "test-secret", tableURL: "",
+                folderURL: "https://team.feishu.cn/drive/folder/notesFolder",
+                collectionFolderURL: "https://team.feishu.cn/drive/folder/articlesFolder"
+            )
+            let client = FeishuClient(send: server.send)
+            let savedArticle = try await client.createArticleDocument(article, configuration: configuration)
+            let note = try await client.createDocument(.note, configuration: configuration)
+            TestCase.expectEqual(savedArticle.url.absoluteString, "https://team.feishu.cn/docx/articleDoc")
+            TestCase.expectEqual(savedArticle.contentAdded, true)
+            TestCase.expectEqual(note.url.absoluteString, "https://team.feishu.cn/docx/noteDoc")
+            TestCase.expectEqual(note.contentAdded, true)
+            let requests = await server.requests
+            let creates = requests.filter { $0.url?.path == "/open-apis/docx/v1/documents" }
+            let createdFolders = try creates.map {
+                let payload = try JSONSerialization.jsonObject(with: $0.httpBody ?? Data()) as? [String: String]
+                return payload?["folder_token"]
+            }
+            TestCase.expectEqual(createdFolders, ["articlesFolder", "notesFolder"])
+            let articleBlocks = requests.first { $0.url?.path.hasSuffix("/articleDoc/children") == true }
+            let blockJSON = String(decoding: articleBlocks?.httpBody ?? Data(), as: UTF8.self)
+            for part in [source.absoluteString, "小标题", "文章正文", "heading2"] {
+                TestCase.expectEqual(blockJSON.contains(part), true)
+            }
+            let upload = requests.first { $0.url?.path.hasSuffix("/medias/upload_all") == true }
+            TestCase.expectEqual(upload?.httpBody?.range(of: image) != nil, true)
+            TestCase.expectEqual(String(decoding: upload?.httpBody ?? Data(), as: UTF8.self).contains("imageBlock"), true)
+            let patch = requests.first { $0.httpMethod == "PATCH" }
+            TestCase.expectEqual(patch?.url?.path.hasSuffix("/articleDoc/blocks/imageBlock"), true)
+            TestCase.expectEqual(String(decoding: patch?.httpBody ?? Data(), as: UTF8.self).contains("media123"), true)
+            TestCase.expectEqual(requests.contains { $0.url?.path.contains("/bitable/") == true }, false)
+        }
+
+        TestCase.run("旧会议纪要文件夹用作笔记目标，网页收藏另行配置") {
+            let oldSettings = Data(#"{"appID":"cli_example","appSecret":"test-secret","tableURL":"https://team.feishu.cn/base/oldBase?table=tbl1","folderURL":"https://team.feishu.cn/drive/folder/notesFolder"}"#.utf8)
+            let saved = try JSONDecoder().decode(FeishuConfiguration.self, from: oldSettings)
+            TestCase.expectEqual(saved.noteDocumentsEnabled, true)
+            TestCase.expectEqual(saved.collectionDocumentsEnabled, false)
+        }
+
         await TestCase.run("飞书新建笔记写到独立笔记数据表，并打开飞书返回的记录") {
             let server = FeishuFixture([
                 #"{"code":0,"tenant_access_token":"test-token"}"#,
@@ -424,15 +485,18 @@ enum FeishuTests {
 private actor FeishuFixture {
     private var responses: [String]
     private let statuses: [Int]
+    private let image: Data?
     private(set) var requests: [URLRequest] = []
 
-    init(_ responses: [String], statuses: [Int] = []) {
+    init(_ responses: [String], statuses: [Int] = [], image: Data? = nil) {
         self.responses = responses
         self.statuses = statuses
+        self.image = image
     }
 
     func send(_ request: URLRequest) async throws -> (Data, Int) {
         requests.append(request)
+        if request.url?.host == "images.example.com", let image { return (image, 200) }
         guard !responses.isEmpty else { throw URLError(.badServerResponse) }
         let index = requests.count - 1
         let status = statuses.indices.contains(index) ? statuses[index] : 200

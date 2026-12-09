@@ -118,7 +118,7 @@ public struct CollectionDropPresentation: Equatable, Sendable {
             title = "已验证保存到 Notion"
             detail = ""
         case let .savedToFeishu(linkOnly):
-            title = linkOnly ? "已保存原链接到飞书" : "已保存正文到飞书"
+            title = linkOnly ? "已保存原链接到飞书" : "已保存到飞书文档"
             detail = ""
         case .savedLinkOnly:
             title = "已验证保存链接（正文或图片未完成）"

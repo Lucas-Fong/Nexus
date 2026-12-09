@@ -346,7 +346,7 @@ public struct WebArticle: Equatable, Sendable {
         return normalized.allSatisfy { !$0.text.isEmpty } ? normalized : nil
     }
 
-    private func blocks(for node: WebArticleNode, maximumCharacters: Int) -> [NotionPageBlock] {
+    func blocks(for node: WebArticleNode, maximumCharacters: Int) -> [NotionPageBlock] {
         switch node {
         case let .heading(level, text):
             return textChunks(text, maximumCharacters: maximumCharacters).map { .heading(level: level, text: $0) }

@@ -474,7 +474,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func refreshFeishuConnectionStatus() {
         let configuration = try? feishuConfigurationStore.load()
-        notionConnectionCardModel.feishuNotesReady = configuration?.notesEnabled == true || configuration?.meetingNotesEnabled == true
+        notionConnectionCardModel.feishuNotesReady = configuration?.noteDocumentsEnabled == true
     }
 
     private func launchFeishuNotesAction(
@@ -484,7 +484,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlay.dismissCardAfterAction()
         let isNote = kind == .note
         guard let configuration = try? feishuConfigurationStore.load(),
-              isNote ? configuration.notesEnabled : configuration.meetingNotesEnabled else {
+              configuration.noteDocumentsEnabled else {
             openPopupWorkspaceSettings(section: .feishu)
             return
         }
@@ -494,16 +494,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             defer { isCreatingFeishuEntry = false }
             do {
-                if isNote {
-                    let note = try await feishuClient.createNote(configuration: configuration, calendarContext: calendarContext)
-                    let opened = NSWorkspace.shared.open(note.url)
-                    let message = note.opensRecord ? "已创建飞书笔记" : "已创建飞书笔记，可在目标数据表中打开"
-                    notionConnectionCardModel.feishuActionStatus = opened ? message : "飞书笔记已创建，自动打开失败"
-                    if !opened {
-                        showFeishuNotesAlert("飞书笔记已创建，自动打开失败", detail: note.url.absoluteString)
-                    }
-                    return
-                }
                 let document = try await feishuClient.createDocument(kind, calendarContext: calendarContext, configuration: configuration)
                 let opened = NSWorkspace.shared.open(document.url)
                 let message = document.contentAdded ? "已创建飞书文档" : "飞书文档已创建，部分正文未写入"
@@ -514,7 +504,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     showFeishuNotesAlert(message, detail: "已打开文档，可在飞书中补写。")
                 }
             } catch {
-                let destination = isNote ? "笔记数据表" : "会议纪要文件夹"
+                let destination = "文档文件夹"
                 let message = error is URLError || error as? FeishuError == .invalidResponse
                     ? "创建状态未确认，请先检查飞书\(destination)。"
                     : error.localizedDescription
@@ -739,7 +729,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .notion:
             (try? notionCollectionConfigurationStore.load())??.isReady ?? false
         case .feishu:
-            (try? feishuConfigurationStore.load())?.collectionEnabled ?? false
+            (try? feishuConfigurationStore.load())?.collectionDocumentsEnabled ?? false
         }
     }
 
@@ -1047,7 +1037,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         task: NexusCollectionLogTask?,
         onArticleCaptured: @escaping @MainActor (String) -> Void
     ) async -> CollectionSubmissionResult {
-        guard let configuration = try? feishuConfigurationStore.load(), configuration.collectionEnabled else {
+        guard let configuration = try? feishuConfigurationStore.load(), configuration.collectionDocumentsEnabled else {
             return .notConfigured
         }
         guard CollectionURLValidation.isPublicHTTPSLink(sourceText), let url = URL(string: sourceText) else {
@@ -1056,24 +1046,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         errorLog.record(.webCaptureStarted, task: task)
         let article = try? await webCaptureSession.capture(url: url)
         guard !Task.isCancelled else { return .unconfirmed }
-        if let article {
-            errorLog.record(.webCaptureSucceeded, task: task, title: article.metadata.title)
-            onArticleCaptured(article.metadata.title)
-        } else {
+        guard let article else {
             errorLog.record(.webCaptureFailed, task: task)
+            return .failedWithMessage("未获取网页正文，请重新收藏")
         }
+        errorLog.record(.webCaptureSucceeded, task: task, title: article.metadata.title)
+        onArticleCaptured(article.metadata.title)
         errorLog.record(.feishuCollectionWriteStarted, task: task)
         do {
-            let result = try await feishuClient.saveCollection(source: url, article: article, configuration: configuration)
-            if case .savedToFeishu = result {
-                errorLog.record(.feishuCollectionWriteSucceeded, task: task)
+            let document = try await feishuClient.createArticleDocument(article, configuration: configuration)
+            guard document.contentAdded else {
+                errorLog.record(
+                    .feishuCollectionWriteFailed, task: task,
+                    detail: document.contentIssue.map(NexusCollectionLogDetail.feishuWriteFailure)
+                )
+                return .failedWithMessage("飞书文档已创建，部分内容未写入")
             }
-            return result
+            errorLog.record(.feishuCollectionWriteSucceeded, task: task)
+            return .savedToFeishu(linkOnly: false)
         } catch let error as FeishuError {
             errorLog.record(.feishuCollectionWriteFailed, task: task, detail: .feishuWriteFailure(error))
-            if error == .articleBodyUnavailable {
-                return .failedWithMessage("公众号正文未获取，飞书收藏未写入")
-            }
             if case let .resourceForbidden(_, resource, writes, _) = error {
                 return .failedWithMessage("飞书应用需要\(resource)的\(writes ? "编辑" : "阅读")权限")
             }

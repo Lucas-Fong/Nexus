@@ -1,4 +1,6 @@
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 public enum FeishuError: LocalizedError, Equatable, Sendable {
     case credentials
@@ -6,6 +8,7 @@ public enum FeishuError: LocalizedError, Equatable, Sendable {
     case folderLink
     case tableFields
     case articleBodyUnavailable
+    case articleImageUnavailable
     case noteFields
     case api(Int)
     case missingScopes(operation: String, scopes: [String], suggested: String?)
@@ -19,6 +22,7 @@ public enum FeishuError: LocalizedError, Equatable, Sendable {
         case .tableLink: "请使用飞书多维表格链接，并选择其中的数据表。知识库页面需指向多维表格。"
         case .folderLink: "请粘贴飞书云空间文件夹的链接。"
         case .tableFields: "请重新读取数据表并映射标题与原文链接。每个项目需选择类型匹配且不同的列。"
+        case .articleImageUnavailable: "公众号或网页原图无法读取，或超过飞书图片上传大小限制。"
         case .articleBodyUnavailable: "未能获取公众号正文，本次未向飞书新增收藏。若出现微信验证，请完成后重试。"
         case .noteFields: "请在笔记数据表中分别映射标题和正文两个文本字段，也可以套用笔记模板。"
         case let .missingScopes(operation, scopes, suggested):
@@ -45,6 +49,13 @@ public enum FeishuError: LocalizedError, Equatable, Sendable {
 public struct FeishuDocument: Equatable, Sendable {
     public let url: URL
     public let contentAdded: Bool
+    public let contentIssue: FeishuError?
+
+    init(url: URL, contentAdded: Bool, contentIssue: FeishuError? = nil) {
+        self.url = url
+        self.contentAdded = contentAdded
+        self.contentIssue = contentIssue
+    }
 }
 
 public struct FeishuTableChoice: Decodable, Identifiable, Sendable {
@@ -271,20 +282,25 @@ public struct FeishuClient: Sendable {
         return String(decoding: lines.joined(separator: "\n").utf8.prefix(98_000), as: UTF8.self)
     }
 
+    public func validateDocuments(_ configuration: FeishuConfiguration) async throws {
+        let locations = [configuration.collectionFolderURL ?? "", configuration.folderURL].filter { !$0.isEmpty }
+        let folders = locations.compactMap(FeishuFolderLink.init)
+        guard !folders.isEmpty, folders.count == locations.count else { throw FeishuError.folderLink }
+        let token = try await accessToken(configuration)
+        var verified = Set<String>()
+        for folder in folders where verified.insert(folder.token).inserted {
+            let _: FolderContents = try await request(
+                "/drive/v1/files", token: token,
+                query: [.init(name: "folder_token", value: folder.token), .init(name: "page_size", value: "1")]
+            )
+        }
+    }
+
     public func createDocument(
         _ kind: NotionQuickActionShortcutTarget, calendarContext: NotionCalendarPageContext? = nil,
         configuration: FeishuConfiguration, now: Date = .now
     ) async throws -> FeishuDocument {
-        guard let folder = FeishuFolderLink(configuration.folderURL) else { throw FeishuError.folderLink }
-        let token = try await accessToken(configuration)
         let title = Self.documentTitle(kind, calendarContext: calendarContext, now: now)
-        let result: DocumentResult = try await request(
-            "/docx/v1/documents", token: token, body: ["folder_token": folder.token, "title": title]
-        )
-        let id = result.document.document_id
-        guard FeishuResourceLink.isToken(id),
-              let url = URL(string: "https://\(folder.host)/docx/\(id)") else { throw FeishuError.invalidResponse }
-
         let template: [NotionPageBlock] = switch kind {
         case .meetingRecord:
             [.heading(level: 2, text: "议题"), .heading(level: 2, text: "讨论记录"),
@@ -293,24 +309,161 @@ public struct FeishuClient: Sendable {
             [.heading(level: 2, text: "笔记")]
         }
         let blocks = ((calendarContext?.blocks ?? []) + template).compactMap(Self.documentBlock)
+        return try await writeDocument(
+            title: title, blocks: blocks, folderURL: configuration.folderURL, configuration: configuration
+        )
+    }
+
+    public func createArticleDocument(
+        _ article: WebArticle, configuration: FeishuConfiguration
+    ) async throws -> FeishuDocument {
+        let assets = article.nodes.compactMap { node -> CanvasCaptureAsset? in
+            guard case let .canvasPage(asset) = node else { return nil }
+            return asset
+        }
+        defer { CanvasCaptureAsset.removeBatch(containing: assets) }
+
+        let metadata = article.metadata
+        let header: [NotionPageBlock] = [.link(text: "查看原文", externalURL: metadata.sourceURL)] +
+            [metadata.author, metadata.publishedAt].compactMap { value in value.map(NotionPageBlock.paragraph) }
+        var blocks = header.compactMap(Self.documentBlock)
+        if let cover = metadata.coverURL, !article.nodes.contains(where: {
+            guard case let .image(sourceURL, _) = $0 else { return false }
+            return sourceURL == cover
+        }) {
+            blocks.append(.image(cover))
+        }
+        for node in article.nodes {
+            if case let .canvasPage(asset) = node {
+                blocks.append(.image(asset.fileURL))
+            } else {
+                blocks.append(contentsOf: article.blocks(for: node, maximumCharacters: 1_500)
+                    .compactMap(Self.documentBlock))
+            }
+        }
+        return try await writeDocument(
+            title: String(metadata.title.prefix(200)), blocks: blocks,
+            referrer: metadata.sourceURL, folderURL: configuration.collectionFolderURL ?? "",
+            configuration: configuration
+        )
+    }
+
+    private struct DocumentBlock {
+        let payload: [String: Any]
+        var imageURL: URL?
+
+        static func image(_ url: URL) -> Self {
+            .init(payload: ["block_type": 27, "image": [String: String]()], imageURL: url)
+        }
+    }
+
+    private func writeDocument(
+        title: String, blocks: [DocumentBlock], referrer: URL? = nil,
+        folderURL: String, configuration: FeishuConfiguration
+    ) async throws -> FeishuDocument {
+        guard let folder = FeishuFolderLink(folderURL) else { throw FeishuError.folderLink }
+        let token = try await accessToken(configuration)
+        let result: DocumentResult = try await request(
+            "/docx/v1/documents", token: token, body: ["folder_token": folder.token, "title": title]
+        )
+        let id = result.document.document_id
+        guard FeishuResourceLink.isToken(id),
+              let url = URL(string: "https://\(folder.host)/docx/\(id)") else { throw FeishuError.invalidResponse }
+
+        let blocksPath = "/docx/v1/documents/\(id)/blocks"
+        var images: [(blockID: String, source: URL)] = []
         do {
-            // The children API accepts up to 50 blocks per call. Inserting by index keeps the order.
             for offset in stride(from: 0, to: blocks.count, by: 50) {
-                let batch = Array(blocks[offset..<min(offset + 50, blocks.count)])
+                let batch = blocks[offset..<min(offset + 50, blocks.count)]
                 let response: BlockResult = try await request(
-                    "/docx/v1/documents/\(id)/blocks/\(id)/children",
-                    token: token,
-                    body: ["children": batch, "index": offset]
+                    blocksPath + "/\(id)/children", token: token,
+                    body: ["children": batch.map(\.payload), "index": offset]
                 )
-                guard response.children.count == batch.count else {
-                    return .init(url: url, contentAdded: false)
+                guard response.children.count == batch.count else { throw FeishuError.invalidResponse }
+                for (block, child) in zip(batch, response.children) {
+                    if let source = block.imageURL {
+                        guard FeishuResourceLink.isToken(child.block_id) else { throw FeishuError.invalidResponse }
+                        images.append((child.block_id, source))
+                    }
                 }
             }
-            return .init(url: url, contentAdded: true)
         } catch {
-            // The document already exists. Preserve its URL so the user can recover it.
-            return .init(url: url, contentAdded: false)
+            // Keep the original document link when a write failed after creation.
+            return .init(url: url, contentAdded: false, contentIssue: error as? FeishuError ?? .invalidResponse)
         }
+
+        var imageIssue: FeishuError?
+        for image in images {
+            do {
+                let mediaToken = try await uploadDocumentImage(
+                    from: image.source, referrer: referrer, documentID: id, blockID: image.blockID, token: token
+                )
+                let _: UpdatedBlock = try await request(
+                    blocksPath + "/\(image.blockID)", token: token,
+                    body: ["replace_image": ["token": mediaToken]], method: "PATCH"
+                )
+            } catch {
+                if imageIssue == nil { imageIssue = error as? FeishuError ?? .articleImageUnavailable }
+                if Task.isCancelled { break }
+            }
+        }
+        return .init(url: url, contentAdded: imageIssue == nil, contentIssue: imageIssue)
+    }
+
+    private func uploadDocumentImage(
+        from source: URL, referrer: URL?, documentID: String, blockID: String, token: String
+    ) async throws -> String {
+        try Task.checkCancellation()
+        let data: Data
+        if source.isFileURL {
+            data = try Data(contentsOf: source, options: .mappedIfSafe)
+        } else {
+            guard CollectionURLValidation.isPublicHTTPSLink(source.absoluteString) else {
+                throw FeishuError.articleImageUnavailable
+            }
+            var download = URLRequest(url: source, timeoutInterval: 25)
+            download.setValue(referrer?.absoluteString, forHTTPHeaderField: "Referer")
+            let (imageData, status) = try await send(download)
+            guard (200..<300).contains(status) else { throw FeishuError.articleImageUnavailable }
+            data = imageData
+        }
+        guard data.count <= 20 * 1_024 * 1_024,
+              let image = CGImageSourceCreateWithData(data as CFData, nil),
+              let format = CGImageSourceGetType(image),
+              let fileType = UTType(format as String),
+              let fileExtension = fileType.preferredFilenameExtension else {
+            throw FeishuError.articleImageUnavailable
+        }
+
+        let boundary = UUID().uuidString
+        let fileName = "image.\(fileExtension)"
+        let route = "{\"drive_route_token\":\"\(documentID)\"}"
+        let fields = [
+            ("file_name", fileName), ("parent_type", "docx_image"), ("parent_node", blockID),
+            ("size", String(data.count)), ("extra", route)
+        ]
+        var body = Data()
+        for (name, value) in fields {
+            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
+        }
+        let mimeType = fileType.preferredMIMEType ?? "application/octet-stream"
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(fileName)\"\r\nContent-Type: \(mimeType)\r\n\r\n".utf8))
+        body.append(data)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+
+        let path = "/drive/v1/medias/upload_all"
+        var upload = URLRequest(url: URL(string: "https://open.feishu.cn/open-apis" + path)!, timeoutInterval: 45)
+        upload.httpMethod = "POST"
+        upload.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        upload.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        upload.httpBody = body
+        let (response, status) = try await send(upload)
+        let result = try decode(APIStatus.self, from: response)
+        guard result.code == 0 else { throw Self.apiError(result, path: path, writes: true) }
+        guard (200..<300).contains(status) else { throw FeishuError.http(status) }
+        let mediaToken = try decode(APIResult<UploadedMedia>.self, from: response).data.file_token
+        guard FeishuResourceLink.isToken(mediaToken) else { throw FeishuError.invalidResponse }
+        return mediaToken
     }
 
     private func accessToken(_ configuration: FeishuConfiguration) async throws -> String {
@@ -415,7 +568,8 @@ public struct FeishuClient: Sendable {
     }
 
     private func responseData(
-        _ path: String, token: String? = nil, body: [String: Any]? = nil, query: [URLQueryItem] = []
+        _ path: String, token: String? = nil, body: [String: Any]? = nil, query: [URLQueryItem] = [],
+        method: String? = nil
     ) async throws -> Data {
         try Task.checkCancellation()
         var url = URLComponents()
@@ -427,7 +581,7 @@ public struct FeishuClient: Sendable {
         var request = URLRequest(url: endpoint, timeoutInterval: 20)
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let body {
-            request.httpMethod = "POST"
+            request.httpMethod = method ?? "POST"
             request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.withoutEscapingSlashes])
         }
@@ -442,9 +596,10 @@ public struct FeishuClient: Sendable {
     }
 
     private func request<T: Decodable>(
-        _ path: String, token: String, body: [String: Any]? = nil, query: [URLQueryItem] = []
+        _ path: String, token: String, body: [String: Any]? = nil, query: [URLQueryItem] = [],
+        method: String? = nil
     ) async throws -> T {
-        let data = try await responseData(path, token: token, body: body, query: query)
+        let data = try await responseData(path, token: token, body: body, query: query, method: method)
         // Some API errors include a differently shaped "data" field. Check code first.
         let status = try decode(APIStatus.self, from: data)
         guard status.code == 0 else { throw Self.apiError(status, path: path, writes: body != nil, query: query) }
@@ -483,7 +638,7 @@ public struct FeishuClient: Sendable {
         return String("\(prefix) · \(calendarContext?.title ?? date.string(from: now))".prefix(200))
     }
 
-    private static func documentBlock(_ block: NotionPageBlock) -> [String: Any]? {
+    private static func documentBlock(_ block: NotionPageBlock) -> DocumentBlock? {
         let kind: WebArticleRichTextBlockKind
         let runs: [WebArticleTextRun]
         switch block {
@@ -491,7 +646,9 @@ public struct FeishuClient: Sendable {
         case let .paragraph(text): (kind, runs) = (.paragraph, [.init(text: text)])
         case let .listItem(text): (kind, runs) = (.listItem, [.init(text: text)])
         case let .richText(blockKind, textRuns): (kind, runs) = (blockKind, textRuns)
-        case .quote, .code, .image, .link: return nil
+        case let .quote(text), let .code(_, text): (kind, runs) = (.paragraph, [.init(text: text)])
+        case let .link(text, url): (kind, runs) = (.paragraph, [.init(text: text, linkURL: url)])
+        case let .image(url, _): return .image(url)
         }
 
         let (type, key): (Int, String) = switch kind {
@@ -507,7 +664,7 @@ public struct FeishuClient: Sendable {
             }
             return ["text_run": text]
         }
-        return ["block_type": type, key: ["elements": elements]]
+        return .init(payload: ["block_type": type, key: ["elements": elements]])
     }
 
     private static func apiError(
@@ -540,6 +697,7 @@ public struct FeishuClient: Sendable {
     ) -> (operation: String, recommended: String?, resource: String) {
         switch path {
         case "/wiki/v2/spaces/get_node": return ("读取知识库节点", "wiki:node:read", "目标知识库节点")
+        case "/drive/v1/medias/upload_all": return ("上传文档图片", "docs:document.media:upload", "目标文档")
         case "/drive/v1/files":
             return hasFolder
                 ? ("读取文件夹", "space:document:retrieve", "目标文件夹")
@@ -556,7 +714,7 @@ public struct FeishuClient: Sendable {
                 : ("读取数据表字段", "base:field:read", "目标多维表格")
         }
         if path.hasSuffix("/records") { return ("写入数据表记录", "base:record:create", "目标多维表格") }
-        if path.hasSuffix("/children") { return ("写入飞书文档正文", "docx:document:write_only", "目标文档") }
+        if path.hasSuffix("/children") || path.contains("/blocks/") { return ("写入飞书文档正文", "docx:document:write_only", "目标文档") }
         return ("调用飞书接口", nil, "目标资源")
     }
 
@@ -605,6 +763,10 @@ public struct FeishuClient: Sendable {
             let record_url: String?
         }
         let record: Record
+    }
+    private struct UploadedMedia: Decodable { let file_token: String }
+    private struct UpdatedBlock: Decodable {
+        let block: BlockResult.Child
     }
     private struct DocumentResult: Decodable {
         struct Document: Decodable { let document_id: String }
