@@ -400,6 +400,7 @@ struct UsageCardView: View {
         case .notion: notionFontSize
         case .calendar: calendarFontSize
         }
+        let reservesCalendarSyncTime = preferences.calendarProvider == .weComCLI
         return HStack {
             HStack(spacing: 4) {
                 Text(section == .notion ? preferences.notesProvider.title : section.title)
@@ -412,24 +413,28 @@ struct UsageCardView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
-                } else if section == .calendar, calendarAgenda.count > NotchCardLayout.maximumVisibleCalendarRows {
-                    Text(calendarAgenda.count.formatted())
-                        .font(.system(size: fontSize.points(11)))
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("共有 \(calendarAgenda.count) 条日程")
                 }
-            }
-            .frame(width: NotchCardLayout.titleWidth(for: section), alignment: .leading)
-            Spacer(minLength: 0)
-            if section == .calendar, preferences.calendarProvider == .weComCLI,
-               let updated = weComCLICalendarModel.lastSyncedAt {
-                Text("同步 \(updated.formatted(date: .omitted, time: .shortened))")
-                    .font(.system(size: fontSize.points(10)))
+                if section == .calendar, reservesCalendarSyncTime,
+                   let updated = weComCLICalendarModel.lastSyncedAt {
+                    let time = updated.formatted(date: .omitted, time: .shortened)
+                    ViewThatFits(in: .horizontal) {
+                        Text("同步 \(time)")
+                            .fixedSize(horizontal: true, vertical: false)
+                        Text(time)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .font(.system(size: fontSize.points(9)))
                     .foregroundStyle(weComCLICalendarModel.message == nil ? Color.secondary : Color.orange)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .accessibilityLabel("上次同步 \(time)")
                     .help(cliCalendarStatus.detail)
+                }
             }
+            .frame(
+                width: NotchCardLayout.titleWidth(for: section, reservesCalendarSyncTime: reservesCalendarSyncTime),
+                alignment: .leading
+            )
+            Spacer(minLength: 0)
             HStack(spacing: NotchCardLayout.headerActionSpacing) {
                 if section == .calendar || preferences.tickTickTasksEnabled {
                     let refreshLabel = section == .calendar ? "刷新日历" : "刷新滴答清单任务"

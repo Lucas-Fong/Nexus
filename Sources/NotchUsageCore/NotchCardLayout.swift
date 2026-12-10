@@ -14,6 +14,7 @@ public struct NotchCardLayout: Equatable, Sendable {
     public static let headerHeight: CGFloat = 20
     public static let headerWideTitleWidth: CGFloat = 84
     public static let headerTitleWidth: CGFloat = 64
+    public static let headerCalendarTitleWidth: CGFloat = 88
     public static let headerActionWidth: CGFloat = 20
     public static let headerStatusSize: CGFloat = 8
     public static let headerActionSpacing: CGFloat = 8
@@ -41,8 +42,12 @@ public struct NotchCardLayout: Equatable, Sendable {
     public let showsCard: Bool
     public let contentSections: [WorkspaceCardSection]
 
-    public static func titleWidth(for section: WorkspaceCardSection) -> CGFloat {
-        section == .tickTick ? headerWideTitleWidth : headerTitleWidth
+    public static func titleWidth(for section: WorkspaceCardSection, reservesCalendarSyncTime: Bool = false) -> CGFloat {
+        switch section {
+        case .tickTick: headerWideTitleWidth
+        case .calendar where reservesCalendarSyncTime: headerCalendarTitleWidth
+        default: headerTitleWidth
+        }
     }
 
     public static func headerActionsWidth(showsTaskRefresh: Bool) -> CGFloat {
