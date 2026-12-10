@@ -3,6 +3,7 @@ public enum WorkspaceCardSection: String, CaseIterable, Identifiable, Sendable {
     case tickTick
     case notion
     case calendar
+    case quickCapture
 
     public var id: Self { self }
 
@@ -12,6 +13,7 @@ public enum WorkspaceCardSection: String, CaseIterable, Identifiable, Sendable {
         case .tickTick: "滴答清单"
         case .notion: "Notion"
         case .calendar: "日历"
+        case .quickCapture: "速记"
         }
     }
 
@@ -21,6 +23,7 @@ public enum WorkspaceCardSection: String, CaseIterable, Identifiable, Sendable {
         case .tickTick: preferences.tickTickTasksEnabled
         case .notion: preferences.codexUsageEnabled || preferences.notesProvider == .feishu
         case .calendar: preferences.calendarEnabled
+        case .quickCapture: true
         }
     }
 }

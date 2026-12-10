@@ -129,7 +129,7 @@ enum ChatModelTests {
             """.utf8)
             let decoded = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: data)
             TestCase.expectEqual(decoded.chatModelComposerEnabled, false)
-            TestCase.expectEqual(decoded.sectionOrder, [.tickTick, .aiChat, .notion, .calendar])
+            TestCase.expectEqual(decoded.sectionOrder, [.tickTick, .aiChat, .notion, .calendar, .quickCapture])
             TestCase.expectEqual(decoded.conversationOrder, [.chatModel, .codex, .workBuddy, .muse])
 
             var preferences = decoded

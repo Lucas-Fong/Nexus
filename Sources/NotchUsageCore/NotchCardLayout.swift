@@ -15,7 +15,6 @@ public struct NotchCardLayout: Equatable, Sendable {
     public static let headerWideTitleWidth: CGFloat = 84
     public static let headerTitleWidth: CGFloat = 64
     public static let headerActionWidth: CGFloat = 20
-    public static let quickCaptureActionWidth: CGFloat = 24
     public static let headerStatusSize: CGFloat = 8
     public static let headerActionSpacing: CGFloat = 5
     public static let calendarRowHeight: CGFloat = 36
@@ -32,6 +31,7 @@ public struct NotchCardLayout: Equatable, Sendable {
     public static let notionQuickNoteFooterHeight: CGFloat = 20
     // The native button includes vertical chrome around its 20pt label.
     public static let notionQuickNoteButtonHeight: CGFloat = 28
+    public static let quickCaptureRowHeight: CGFloat = 28
     public static let collectionStatusContentHeight: CGFloat = 18
     public static let collectionStatusHeight = collectionStatusContentHeight + cardSectionSpacing
     public static let verticalPadding = contentPadding * 2
@@ -47,7 +47,7 @@ public struct NotchCardLayout: Equatable, Sendable {
     }
 
     public static func headerActionsWidth(showsTaskRefresh: Bool) -> CGFloat {
-        let actionsWidth = quickCaptureActionWidth + headerStatusSize + headerActionWidth + 2 * headerActionSpacing
+        let actionsWidth = headerStatusSize + headerActionWidth + headerActionSpacing
         return actionsWidth + (showsTaskRefresh ? headerActionSpacing + headerActionWidth : 0)
     }
 
@@ -105,6 +105,8 @@ public struct NotchCardLayout: Equatable, Sendable {
                 return height + Self.notionQuickNoteButtonHeight + (hasCollectionStatus ? Self.collectionStatusHeight : 0)
             case .calendar:
                 return height + Self.calendarViewportHeight(eventCount: calendarEventCount, fontSize: preferences.fontSize(for: .calendar))
+            case .quickCapture:
+                return height + Self.quickCaptureRowHeight
             }
         }
 

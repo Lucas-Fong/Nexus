@@ -375,6 +375,7 @@ struct UsageCardView: View {
                 case .tickTick: tickTickSection
                 case .notion: notionSection
                 case .calendar: calendarSection
+                case .quickCapture: quickCaptureSection
                 }
             }
         }
@@ -398,14 +399,19 @@ struct UsageCardView: View {
 
     private func workspaceHeader(_ section: WorkspaceCardSection) -> some View {
         let fontSize: WorkspaceFontSize = switch section {
-        case .aiChat: .standard
+        case .aiChat, .quickCapture: .standard
         case .tickTick: tickTickFontSize
         case .notion: notionFontSize
         case .calendar: calendarFontSize
         }
+        let title = switch section {
+        case .notion: preferences.notesProvider.title
+        case .quickCapture: "工作台"
+        default: section.title
+        }
         return HStack {
             HStack(spacing: 4) {
-                Text(section == .notion ? preferences.notesProvider.title : section.title)
+                Text(title)
                     .font(fontSize == .standard ? .headline : .system(size: fontSize.points(13), weight: .semibold))
                     .fixedSize(horizontal: true, vertical: false)
                     .accessibilityAddTraits(.isHeader)
@@ -447,16 +453,6 @@ struct UsageCardView: View {
                     .help(refreshLabel)
                     .accessibilityLabel(refreshLabel)
                 }
-                Button(action: onOpenQuickCapture) {
-                    Text("速记")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(cardForeground)
-                        .frame(width: NotchCardLayout.quickCaptureActionWidth, height: NotchCardLayout.headerHeight)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("打开速记（\(preferences.quickCaptureShortcut.compactDisplayName)）")
-                .accessibilityLabel("速记")
                 workspaceStatusIndicator
                 configurationButton
             }
@@ -478,6 +474,8 @@ struct UsageCardView: View {
             case .calendar:
                 let title = usesLocalCalendar ? "本地日历" : "企业微信日历"
                 return [(title, calendarStatus)]
+            case .quickCapture:
+                return []
             }
         }
         let summary = WorkspaceStatus.summary(of: statuses.map(\.status.state))
@@ -792,6 +790,28 @@ struct UsageCardView: View {
         .buttonStyle(.plain)
         .font(.system(size: preferences.fontSize(for: .codex).points(11)))
         .frame(height: NotchCardLayout.compactCodexSummaryHeight)
+    }
+
+    private var quickCaptureSection: some View {
+        Button(action: onOpenQuickCapture) {
+            HStack(spacing: 8) {
+                Label("速记", systemImage: "square.and.pencil")
+                    .font(.system(size: 12, weight: .medium))
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity)
+            .frame(height: NotchCardLayout.quickCaptureRowHeight)
+            .background(cardForeground.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("打开速记（\(preferences.quickCaptureShortcut.compactDisplayName)）")
+        .accessibilityLabel("速记")
+        .accessibilityIdentifier("workspace-quick-capture")
     }
 
     private var notionSection: some View {
