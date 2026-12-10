@@ -338,14 +338,14 @@ final class NotchOverlayController: NSObject {
             )
             return (frame, 0)
         }
-        let leadingSection = preferences.workspaceCardSections.first
         let contentTopInset = NotchLayout.cardContentTopInset(
             screenFrame: screen.frame,
             safeTopInset: screen.safeAreaInsets.top,
             auxiliaryTopLeftArea: screen.auxiliaryTopLeftArea,
             auxiliaryTopRightArea: screen.auxiliaryTopRightArea,
-            leadingSection: leadingSection,
-            showsTaskRefresh: leadingSection == .calendar || preferences.tickTickTasksEnabled
+            leadingSection: preferences.workspaceCardSections.first,
+            showsTaskRefresh: preferences.tickTickTasksEnabled,
+            reservesCalendarSyncTime: preferences.calendarProvider == .weComCLI
         )
         guard let frame = NotchLayout.cardFrame(
             screenFrame: screen.frame, safeTopInset: screen.safeAreaInsets.top, cardHeight: cardHeight + contentTopInset

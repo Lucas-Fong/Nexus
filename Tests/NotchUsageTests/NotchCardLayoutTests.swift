@@ -58,6 +58,9 @@ enum NotchCardLayoutTests {
         TestCase.run("滴答清单居首时用标题行填满刘海两侧并保护任务控件") {
             tickTickHeaderUsesSafeSpaceBesideNotch()
         }
+        TestCase.run("日历同步时间和标题同一行并避开刘海") {
+            calendarSyncTimeFitsBesideNotch()
+        }
         TestCase.run("compact Codex summary reserves its bottom actions") {
             compactCodexSummaryReservesBottomActions()
         }
@@ -273,6 +276,25 @@ enum NotchCardLayoutTests {
         TestCase.expectEqual(inset(32, left: left, right: right, leadingSection: .quickCapture), 0)
         TestCase.expectEqual(inset(32, left: left, right: limitedRight), 0)
         TestCase.expectEqual(inset(32, left: left, right: limitedRight, showsTaskRefresh: true), 32)
+        TestCase.expectEqual(inset(32, left: left, right: limitedRight, leadingSection: .calendar), 32)
+    }
+
+    private static func calendarSyncTimeFitsBesideNotch() {
+        let screen = CGRect(x: 0, y: 0, width: 1470, height: 956)
+        let right = CGRect(x: 825, y: 924, width: 645, height: 32)
+
+        func inset(leftEdge: CGFloat, reservesSyncTime: Bool) -> CGFloat {
+            NotchLayout.cardContentTopInset(
+                screenFrame: screen, safeTopInset: 32,
+                auxiliaryTopLeftArea: CGRect(x: 0, y: 924, width: leftEdge, height: 32),
+                auxiliaryTopRightArea: right, leadingSection: .calendar, showsTaskRefresh: false,
+                reservesCalendarSyncTime: reservesSyncTime
+            )
+        }
+
+        TestCase.expectEqual(inset(leftEdge: 646, reservesSyncTime: true), 0)
+        TestCase.expectEqual(inset(leftEdge: 644, reservesSyncTime: true), 32)
+        TestCase.expectEqual(inset(leftEdge: 644, reservesSyncTime: false), 0)
     }
 
     private static func tickTickHeaderUsesSafeSpaceBesideNotch() {
