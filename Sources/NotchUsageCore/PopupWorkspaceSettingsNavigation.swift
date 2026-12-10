@@ -16,6 +16,7 @@ public enum PopupWorkspaceSettingsConnectedApplication: String, Equatable, Senda
     case tickTick
     case notion
     case feishu
+    case flomo
     case cubox
 
     public var bundledIconResourceName: String {
@@ -26,6 +27,7 @@ public enum PopupWorkspaceSettingsConnectedApplication: String, Equatable, Senda
         case .tickTick: "ticktick"
         case .notion: "notion"
         case .feishu: "feishu"
+        case .flomo: "flomo"
         case .cubox: "cubox"
         }
     }
@@ -51,6 +53,8 @@ public enum PopupWorkspaceSettingsSidebarIcon: Equatable, Sendable {
             "waveform"
         case .application(.feishu):
             "doc.on.doc"
+        case .application(.flomo):
+            "square.and.pencil"
         case .application(.cubox):
             "tray.full"
         }
@@ -110,7 +114,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .quickCapture: .system("square.and.pencil")
         case .notion: .application(.notion)
         case .feishu: .application(.feishu)
-        case .flomo: .system("square.and.pencil")
+        case .flomo: .application(.flomo)
         case .cubox: .application(.cubox)
         }
     }

@@ -69,6 +69,12 @@ enum PopupWorkspaceSettingsNavigationTests {
             nil
         }
         TestCase.expectEqual(feishuIconResource, "feishu")
+        let flomoIconResource: String? = if case let .application(application) = PopupWorkspaceSettingsSection.flomo.sidebarIcon {
+            application.bundledIconResourceName
+        } else {
+            nil
+        }
+        TestCase.expectEqual(flomoIconResource, "flomo")
     }
 
     private static func chatModelIsAnIndependentApplicationSetting() {
