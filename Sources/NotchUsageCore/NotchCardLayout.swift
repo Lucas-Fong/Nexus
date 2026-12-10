@@ -16,7 +16,7 @@ public struct NotchCardLayout: Equatable, Sendable {
     public static let headerTitleWidth: CGFloat = 64
     public static let headerActionWidth: CGFloat = 20
     public static let headerStatusSize: CGFloat = 8
-    public static let headerActionSpacing: CGFloat = 8
+    public static let headerActionSpacing: CGFloat = 5
     public static let calendarRowHeight: CGFloat = 36
     public static let maximumVisibleCalendarRows = 3
     public static let transcriptHeight: CGFloat = 280
@@ -46,8 +46,8 @@ public struct NotchCardLayout: Equatable, Sendable {
     }
 
     public static func headerActionsWidth(showsTaskRefresh: Bool) -> CGFloat {
-        let statusAndSettings = headerStatusSize + headerActionSpacing + headerActionWidth
-        return statusAndSettings + (showsTaskRefresh ? headerActionSpacing + headerActionWidth : 0)
+        let buttonCount: CGFloat = showsTaskRefresh ? 3 : 2
+        return headerStatusSize + buttonCount * (headerActionSpacing + headerActionWidth)
     }
 
     public static func taskRowHeight(fontSize: WorkspaceFontSize) -> CGFloat {

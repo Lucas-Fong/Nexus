@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Combine
 import SwiftUI
 import UniformTypeIdentifiers
@@ -122,6 +123,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let notionCollectionConfigurationStore = FileNotionCollectionConfigurationStore()
     private let feishuConfigurationStore = FileFeishuConfigurationStore()
     private let feishuClient = FeishuClient()
+    private let flomoConfigurationStore = FileFlomoConfigurationStore()
+    private let quickCaptureHotKey = NotionMeetingNotesGlobalHotKey(identifier: 3)
+    private var quickCaptureHotKeyActive = false
+    private static let quickCaptureShortcut = NotionMeetingNotesShortcut(
+        keyCode: UInt32(kVK_ANSI_N), modifiers: UInt32(controlKey | optionKey | shiftKey)
+    )
+    private lazy var quickCaptureService = QuickCaptureService(
+        flomoStore: flomoConfigurationStore, notionStore: notionMeetingNotesConfigurationStore,
+        feishuStore: feishuConfigurationStore, feishuClient: feishuClient
+    )
+    private lazy var quickCaptureWindow = QuickCaptureWindowController(
+        loadTargets: { [weak self] in self?.quickCaptureService.targets() ?? [:] },
+        openSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: $0) },
+        saveNote: { [service = quickCaptureService] note, destination in
+            try await service.save(note, to: destination)
+        }
+    )
     private var isCreatingFeishuEntry = false
     private let notionMeetingNotesConfigurationStore = FileNotionMeetingNotesConfigurationStore()
     private let picGoCollectionConfigurationStore = FilePicGoCollectionConfigurationStore()
@@ -207,7 +225,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         terminateOtherInstances()
-        configureApplicationMenu()
         let layout = currentCardLayout
         overlay.onCardContentTopInsetChanged = { [weak self] inset in
             guard let model = self?.usageCardModel, model.topInset != inset else { return }
@@ -226,12 +243,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         refreshOverlayLayout()
         rebuildCardContent(cardHeight: layout.cardHeight)
-        configureStatusItem()
         if workspacePreferences.museComposerEnabled {
             museChatModel.connectOnFirstUse()
         }
         _ = registerNotionMeetingNotesHotKey(workspacePreferences.notionMeetingNotesShortcut)
         _ = registerNotionNoteHotKey(workspacePreferences.notionNoteShortcut)
+        quickCaptureHotKeyActive = quickCaptureHotKey.start(shortcut: Self.quickCaptureShortcut) { [weak self] in
+            self?.openQuickCapture()
+        }
+        configureApplicationMenu()
+        configureStatusItem()
         if LaunchPresentationPolicy.shouldOpenSettings(
             isReopen: false,
             hasVisibleEntry: statusItem?.isVisible == true
@@ -277,6 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         cancelTaskRecognition()
         notionMeetingNotesGlobalHotKey.stop()
         notionNoteGlobalHotKey.stop()
+        quickCaptureHotKey.stop()
         overlay.stop()
         let worker = picGoCoreWorker
         let didStopWorker = DispatchSemaphore(value: 0)
@@ -301,6 +323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let mainMenu = NSMenu()
         let application = NSMenuItem()
         let menu = NSMenu(title: "Nexus")
+        addQuickCaptureItem(to: menu)
         let settings = menu.addItem(
             withTitle: "配置弹出工作台…",
             action: #selector(openPopupWorkspaceSettingsFromMenu),
@@ -365,6 +388,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notionNoteMenuItem = openNote
         updateNotionNoteMenuShortcut()
 
+        addQuickCaptureItem(to: menu)
+
         let openCodex = menu.addItem(withTitle: "打开 Codex", action: #selector(openCodex), keyEquivalent: "")
         openCodex.isEnabled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex") != nil
 
@@ -375,6 +400,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "退出 Nexus", action: #selector(quit), keyEquivalent: "q")
         item.menu = menu
         statusItem = item
+    }
+
+    private func addQuickCaptureItem(to menu: NSMenu) {
+        let item = menu.addItem(withTitle: "快速记录…", action: #selector(openQuickCapture), keyEquivalent: "")
+        item.target = self
+        if quickCaptureHotKeyActive {
+            applyMenuShortcut(Self.quickCaptureShortcut, to: item)
+        }
     }
 
     private func updateNotionMeetingNotesMenuShortcut() {
@@ -554,6 +587,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return NSWorkspace.shared.open(url)
     }
 
+    @objc private func openQuickCapture() {
+        overlay.dismissCardAfterAction()
+        quickCaptureWindow.show(appearance: workspacePreferences.appearance)
+    }
+
     @objc private func openPopupWorkspaceSettingsFromMenu() {
         openPopupWorkspaceSettings()
     }
@@ -617,6 +655,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             notionCollectionConfigurationStore: notionCollectionConfigurationStore,
             picGoCollectionConfigurationStore: picGoCollectionConfigurationStore,
             feishuConfigurationStore: feishuConfigurationStore,
+            flomoConfigurationStore: flomoConfigurationStore,
             onFeishuConfigurationChanged: { [weak self] in self?.refreshFeishuConnectionStatus() },
             notionMeetingNotesConfigurationStore: notionMeetingNotesConfigurationStore,
             onDisconnect: { [weak self] in
@@ -1663,6 +1702,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 weComCLICalendarModel: weComCLICalendarModel,
                 preferences: workspacePreferences,
                 onOpenConfiguration: { [weak self] in self?.openPopupWorkspaceSettings() },
+                onOpenQuickCapture: { [weak self] in self?.openQuickCapture() },
                 onOpenCalendarSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .calendar) },
                 onRefreshCalendar: { [weak self] in self?.refreshWorkspaceCalendar(force: true) },
                 onOpenCalendarEvent: { [weak self] event, provider in

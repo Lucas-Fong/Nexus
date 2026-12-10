@@ -113,6 +113,7 @@ struct UsageCardView: View {
     @Environment(\.colorScheme) private var colorScheme
     var preferences: PopupWorkspacePreferences
     let onOpenConfiguration: () -> Void
+    let onOpenQuickCapture: () -> Void
     let onOpenCalendarSettings: () -> Void
     let onRefreshCalendar: () -> Void
     let onOpenCalendarEvent: (WorkspaceCalendarEvent, WorkspaceCalendarProvider) -> Void
@@ -162,6 +163,7 @@ struct UsageCardView: View {
         weComCLICalendarModel: WeComCLICalendarModel = WeComCLICalendarModel(),
         preferences: PopupWorkspacePreferences = .default,
         onOpenConfiguration: @escaping () -> Void = {},
+        onOpenQuickCapture: @escaping () -> Void = {},
         onOpenCalendarSettings: @escaping () -> Void = {},
         onRefreshCalendar: @escaping () -> Void = {},
         onOpenCalendarEvent: @escaping (WorkspaceCalendarEvent, WorkspaceCalendarProvider) -> Void = { _, _ in },
@@ -200,6 +202,7 @@ struct UsageCardView: View {
         self.weComCLICalendarModel = weComCLICalendarModel
         self.preferences = preferences.normalized
         self.onOpenConfiguration = onOpenConfiguration
+        self.onOpenQuickCapture = onOpenQuickCapture
         self.onOpenCalendarSettings = onOpenCalendarSettings
         self.onRefreshCalendar = onRefreshCalendar
         self.onOpenCalendarEvent = onOpenCalendarEvent
@@ -444,6 +447,16 @@ struct UsageCardView: View {
                     .help(refreshLabel)
                     .accessibilityLabel(refreshLabel)
                 }
+                Button(action: onOpenQuickCapture) {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(cardForeground.opacity(0.78))
+                        .frame(width: NotchCardLayout.headerActionWidth, height: NotchCardLayout.headerHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("快速记录")
+                .accessibilityLabel("快速记录")
                 workspaceStatusIndicator
                 configurationButton
             }

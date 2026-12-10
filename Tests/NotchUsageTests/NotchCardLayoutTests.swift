@@ -254,6 +254,8 @@ enum NotchCardLayoutTests {
         TestCase.expectEqual(inset(32, left: left, right: right, leadingSection: .notion), 0)
         TestCase.expectEqual(inset(32, left: left, right: right, leadingSection: .calendar), 0)
         let limitedRight = CGRect(x: 854, y: 924, width: 616, height: 32)
+        let noRoomForCapture = CGRect(x: 863, y: 924, width: 607, height: 32)
+        TestCase.expectEqual(inset(32, left: left, right: noRoomForCapture), 32)
         TestCase.expectEqual(inset(32, left: left, right: limitedRight), 0)
         TestCase.expectEqual(inset(32, left: left, right: limitedRight, showsTaskRefresh: true), 32)
     }

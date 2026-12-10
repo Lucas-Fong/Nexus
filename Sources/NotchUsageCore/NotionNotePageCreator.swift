@@ -20,4 +20,10 @@ public struct NotionNotePageCreator: NotionNotePageCreating, Sendable {
         try await creator.createPage(configuration: configuration, title: title, purpose: .newTask,
                                      calendarContext: calendarContext)
     }
+
+    public func createQuickCapturePage(
+        _ note: QuickCaptureNote, configuration: NotionMeetingNotesConfiguration
+    ) async throws -> URL {
+        try await creator.createQuickCapturePage(note, configuration: configuration)
+    }
 }

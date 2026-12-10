@@ -377,6 +377,15 @@ public struct FeishuClient: Sendable {
         )
     }
 
+    public func createQuickCaptureDocument(
+        _ note: QuickCaptureNote, configuration: FeishuConfiguration
+    ) async throws -> FeishuDocument {
+        try await writeDocument(
+            title: note.title, blocks: [note.bodyBlock].compactMap(Self.documentBlock),
+            folderURL: configuration.folderURL, configuration: configuration, destination: .note
+        )
+    }
+
     public func createArticleDocument(
         _ article: WebArticle, configuration: FeishuConfiguration
     ) async throws -> FeishuDocument {

@@ -1,0 +1,141 @@
+import Foundation
+import NotchUsageCore
+
+@MainActor
+enum QuickCaptureTests {
+    static func run() async {
+        TestCase.run("快速记录保留多行正文、标签和中文") {
+            let note = try QuickCaptureNote("  第一行\r\n\r\n第二行 😀 #灵感  ")
+            TestCase.expectEqual(note.title, "第一行")
+            TestCase.expectEqual(note.text, "  第一行\n\n第二行 😀 #灵感  ")
+        }
+
+        await TestCase.run("Flomo 仅向官方记录地址提交正文，并检查业务状态") {
+            let note = try QuickCaptureNote("中文\n#灵感")
+            let transport = QuickCaptureFixture([(#"{"code":0}"#, 200), (#"{"code":1,"message":"private"}"#, 200)])
+            let client = FlomoQuickCaptureClient { request in
+                try await transport.sendResponse(request)
+            }
+            let endpoint = URL(string: "https://flomoapp.com/iwh/M0000/example/")!
+            try await client.save(note, to: endpoint)
+            do {
+                try await client.save(note, to: endpoint)
+                TestCase.expectEqual("拒绝", "被当成成功")
+            } catch FlomoQuickCaptureError.serviceRejected(let code) {
+                TestCase.expectEqual(code, 1)
+            }
+            do {
+                try await client.save(note, to: URL(string: "https://flomoapp.com.example.org/iwh/M0000/example/")!)
+                TestCase.expectEqual("拒绝", "发送到了其他域名")
+            } catch FlomoQuickCaptureError.invalidWebhook {}
+            let requests = await transport.requests
+            TestCase.expectEqual(requests.count, 2)
+            guard let request = requests.first else { return }
+            TestCase.expectEqual(request.url, endpoint)
+            TestCase.expectEqual(request.httpMethod, "POST")
+            TestCase.expectEqual(try body(request) as? [String: String], ["content": "中文\n#灵感"])
+        }
+
+        TestCase.run("Flomo 配置可移除，错误链接不会覆盖本机已保存的配置") {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = FileFlomoConfigurationStore(applicationSupportRoot: root)
+            let endpoint = "https://flomoapp.com/iwh/M0000/example/"
+            try store.save(endpoint)
+            let path = root.appendingPathComponent("Nexus/flomo.json").path
+            let attributes = try FileManager.default.attributesOfItem(atPath: path)
+            TestCase.expectEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+            do {
+                try store.save("https://flomoapp.com/mine?source=incoming_webhook")
+                TestCase.expectEqual("拒绝", "错误链接覆盖了配置")
+            } catch FlomoQuickCaptureError.invalidWebhook {}
+            TestCase.expectEqual(try store.load()?.absoluteString, endpoint)
+            try store.clear()
+            TestCase.expectEqual(try store.load(), nil)
+        }
+
+        await TestCase.run("Notion 在配置的笔记数据库一次创建带正文的页面") {
+            let note = try QuickCaptureNote("第一行\n第二行")
+            let transport = QuickCaptureFixture([
+                (#"{"object":"page","url":"https://www.notion.so/4a51685d39204318b4d02078e937add1"}"#, 200)
+            ])
+            let configuration = NotionMeetingNotesConfiguration(
+                token: "test-token", dataSourceID: "0e1f5c13-8b6b-4d43-8059-0f6ebf92228e",
+                dataSourceTitle: "笔记库", titleProperty: "名称"
+            )
+            let result = try await NotionNotePageCreator(transport: transport).createQuickCapturePage(
+                note, configuration: configuration
+            )
+            TestCase.expectEqual(result.host, "www.notion.so")
+            let requests = await transport.requests
+            TestCase.expectEqual(requests.map(\.httpMethod), ["POST"])
+            guard let request = requests.first else { return }
+            let payload = try body(request)
+            let fields = payload["properties"] as? [String: [String: [[String: Any]]]]
+            let title = fields?["名称"]?["title"]?.first?["text"] as? [String: String]
+            let children = payload["children"] as? [[String: Any]]
+            let paragraph = children?.first?["paragraph"] as? [String: [[String: Any]]]
+            let contents = paragraph?["rich_text"]?.first?["text"] as? [String: String]
+            TestCase.expectEqual(title?["content"], "第一行")
+            TestCase.expectEqual(contents?["content"], "第一行\n第二行")
+            TestCase.expectEqual((payload["parent"] as? [String: String])?["data_source_id"], configuration.dataSourceID)
+            TestCase.expectEqual(payload["template"] == nil, true)
+        }
+
+        await TestCase.run("飞书快速记录写入笔记文件夹，正文写入失败返回原文档链接") {
+            let transport = QuickCaptureFixture([
+                (#"{"code":0,"tenant_access_token":"test-token"}"#, 200),
+                (#"{"code":0,"data":{"document":{"document_id":"docTest"}}}"#, 200),
+                (#"{"code":99991672}"#, 403)
+            ])
+            let configuration = FeishuConfiguration(
+                appID: "cli_example", appSecret: "test-secret", tableURL: "",
+                folderURL: "https://team.feishu.cn/drive/folder/fldNotes",
+                collectionFolderURL: "https://team.feishu.cn/drive/folder/fldCollection"
+            )
+            let client = FeishuClient { request in try await transport.sendResponse(request) }
+            let result = try await client.createQuickCaptureDocument(
+                QuickCaptureNote("灵感\n第二段"), configuration: configuration
+            )
+            TestCase.expectEqual(result.contentAdded, false)
+            TestCase.expectEqual(result.url.absoluteString, "https://team.feishu.cn/docx/docTest")
+            let requests = await transport.requests
+            TestCase.expectEqual(requests.count, 3)
+            guard requests.count == 3 else { return }
+            TestCase.expectEqual(try body(requests[1]) as? [String: String], ["folder_token": "fldNotes", "title": "灵感"])
+            let children = try body(requests[2])["children"] as? [[String: Any]]
+            let elements = (children?.first?["text"] as? [String: [[String: Any]]])?["elements"]
+            TestCase.expectEqual(elements?.first?["text_run"] as? [String: String], ["content": "灵感\n第二段"])
+        }
+    }
+
+    private static func body(_ request: URLRequest) throws -> [String: Any] {
+        guard let data = request.httpBody,
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw URLError(.cannotParseResponse)
+        }
+        return json
+    }
+}
+
+private actor QuickCaptureFixture: NotionHTTPTransport {
+    private var responses: [(String, Int)]
+    private(set) var requests: [URLRequest] = []
+
+    init(_ responses: [(String, Int)]) {
+        self.responses = responses
+    }
+
+    func send(_ request: URLRequest) async throws -> NotionHTTPResponse {
+        let (body, status) = try sendResponse(request)
+        return .init(statusCode: status, body: body)
+    }
+
+    func sendResponse(_ request: URLRequest) throws -> (Data, Int) {
+        requests.append(request)
+        guard !responses.isEmpty else { throw URLError(.badServerResponse) }
+        let (body, status) = responses.removeFirst()
+        return (Data(body.utf8), status)
+    }
+}

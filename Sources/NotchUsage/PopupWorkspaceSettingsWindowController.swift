@@ -165,6 +165,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
         notionCollectionConfigurationStore: any NotionCollectionConfigurationStoring,
         picGoCollectionConfigurationStore: FilePicGoCollectionConfigurationStore,
         feishuConfigurationStore: FileFeishuConfigurationStore,
+        flomoConfigurationStore: FileFlomoConfigurationStore,
         onFeishuConfigurationChanged: @escaping () -> Void,
         notionMeetingNotesConfigurationStore: any NotionMeetingNotesConfigurationStoring,
         onDisconnect: @escaping () -> Void,
@@ -199,6 +200,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
             notionCollectionConfigurationStore: notionCollectionConfigurationStore,
             picGoCollectionConfigurationStore: picGoCollectionConfigurationStore,
             feishuConfigurationStore: feishuConfigurationStore,
+            flomoConfigurationStore: flomoConfigurationStore,
             onFeishuConfigurationChanged: onFeishuConfigurationChanged,
             notionMeetingNotesConfigurationStore: notionMeetingNotesConfigurationStore,
             onDisconnect: onDisconnect,
@@ -268,6 +270,7 @@ private struct PopupWorkspaceSettingsView: View {
     let notionCollectionConfigurationStore: any NotionCollectionConfigurationStoring
     let picGoCollectionConfigurationStore: FilePicGoCollectionConfigurationStore
     let feishuConfigurationStore: FileFeishuConfigurationStore
+    let flomoConfigurationStore: FileFlomoConfigurationStore
     let onFeishuConfigurationChanged: () -> Void
     let notionMeetingNotesConfigurationStore: any NotionMeetingNotesConfigurationStoring
     let onDisconnect: () -> Void
@@ -415,6 +418,8 @@ private struct PopupWorkspaceSettingsView: View {
                 store: feishuConfigurationStore,
                 onConfigurationChanged: onFeishuConfigurationChanged
             )
+        case .flomo:
+            FlomoConfigurationView(store: flomoConfigurationStore)
         case .cubox:
             CollectionConfigurationView(store: collectionConfigurationStore)
         case .appearance:

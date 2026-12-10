@@ -69,6 +69,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
     case calendar = "日历"
     case notion = "Notion"
     case feishu = "飞书"
+    case flomo = "Flomo"
     case cubox = "Cubox"
     case collection = "网页收藏"
     case notes = "笔记与会议纪要"
@@ -81,7 +82,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
             .common
         case .codex, .chatModel, .workBuddy, .muse:
             .aiPlatforms
-        case .tickTick, .calendar, .notion, .feishu, .cubox:
+        case .tickTick, .calendar, .notion, .feishu, .flomo, .cubox:
             .tools
         case .collection, .notes:
             .featureEntries
@@ -107,6 +108,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .notes: .system("note.text")
         case .notion: .application(.notion)
         case .feishu: .application(.feishu)
+        case .flomo: .system("square.and.pencil")
         case .cubox: .application(.cubox)
         }
     }
@@ -130,6 +132,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .notes: "设置笔记和会议纪要的保存去向与全局快捷键。"
         case .notion: "管理 Notion 的笔记数据库和网页收藏接入。"
         case .feishu: "将网页收藏、笔记和会议纪要保存为飞书文档。"
+        case .flomo: "连接 Flomo 记录 API。配置后可从快速记录小窗直接保存。"
         case .cubox: "设置 Cubox 收藏 API 和默认收藏夹。"
         }
     }
