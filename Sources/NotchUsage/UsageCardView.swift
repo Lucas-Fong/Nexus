@@ -107,6 +107,7 @@ struct UsageCardView: View {
     @ObservedObject var museChatModel: MuseChatModel
     @ObservedObject var collectionStatusModel: CollectionStatusModel
     @ObservedObject var notionConnectionModel: NotionConnectionCardModel
+    @ObservedObject var quickCaptureModel: QuickCaptureModel
     @ObservedObject var localCalendarModel: LocalCalendarModel
     @ObservedObject var weComCalendarModel: WeComCalendarModel
     @ObservedObject var weComCLICalendarModel: WeComCLICalendarModel
@@ -114,6 +115,9 @@ struct UsageCardView: View {
     var preferences: PopupWorkspacePreferences
     let onOpenConfiguration: () -> Void
     let onOpenQuickCapture: () -> Void
+    let onCloseQuickCapture: () -> Void
+    let onActivateQuickCapture: () -> Bool
+    let onOpenQuickCaptureSettings: (PopupWorkspaceSettingsSection) -> Void
     let onOpenCalendarSettings: () -> Void
     let onRefreshCalendar: () -> Void
     let onOpenCalendarEvent: (WorkspaceCalendarEvent, WorkspaceCalendarProvider) -> Void
@@ -158,12 +162,16 @@ struct UsageCardView: View {
         museChatModel: MuseChatModel = MuseChatModel(),
         collectionStatusModel: CollectionStatusModel = CollectionStatusModel(),
         notionConnectionModel: NotionConnectionCardModel = NotionConnectionCardModel(),
+        quickCaptureModel: QuickCaptureModel,
         localCalendarModel: LocalCalendarModel = LocalCalendarModel(),
         weComCalendarModel: WeComCalendarModel = WeComCalendarModel(),
         weComCLICalendarModel: WeComCLICalendarModel = WeComCLICalendarModel(),
         preferences: PopupWorkspacePreferences = .default,
         onOpenConfiguration: @escaping () -> Void = {},
         onOpenQuickCapture: @escaping () -> Void = {},
+        onCloseQuickCapture: @escaping () -> Void = {},
+        onActivateQuickCapture: @escaping () -> Bool = { true },
+        onOpenQuickCaptureSettings: @escaping (PopupWorkspaceSettingsSection) -> Void = { _ in },
         onOpenCalendarSettings: @escaping () -> Void = {},
         onRefreshCalendar: @escaping () -> Void = {},
         onOpenCalendarEvent: @escaping (WorkspaceCalendarEvent, WorkspaceCalendarProvider) -> Void = { _, _ in },
@@ -197,12 +205,16 @@ struct UsageCardView: View {
         self.museChatModel = museChatModel
         self.collectionStatusModel = collectionStatusModel
         self.notionConnectionModel = notionConnectionModel
+        self.quickCaptureModel = quickCaptureModel
         self.localCalendarModel = localCalendarModel
         self.weComCalendarModel = weComCalendarModel
         self.weComCLICalendarModel = weComCLICalendarModel
         self.preferences = preferences.normalized
         self.onOpenConfiguration = onOpenConfiguration
         self.onOpenQuickCapture = onOpenQuickCapture
+        self.onCloseQuickCapture = onCloseQuickCapture
+        self.onActivateQuickCapture = onActivateQuickCapture
+        self.onOpenQuickCaptureSettings = onOpenQuickCaptureSettings
         self.onOpenCalendarSettings = onOpenCalendarSettings
         self.onRefreshCalendar = onRefreshCalendar
         self.onOpenCalendarEvent = onOpenCalendarEvent
@@ -281,7 +293,9 @@ struct UsageCardView: View {
             showsTickTickContent: showsTickTickContent,
             hasCollectionStatus: collectionStatusModel.state.showsBottomStatus,
             calendarEventCount: calendarAgenda.count,
-            showsCodexAttachmentRow: selectedConversation == .codex && codexDispatchModel.showsAttachmentRow
+            showsCodexAttachmentRow: selectedConversation == .codex && codexDispatchModel.showsAttachmentRow,
+            quickCaptureExpanded: quickCaptureModel.isExpanded,
+            quickCaptureHasNotice: quickCaptureModel.hasNotice
         )
     }
 
@@ -318,9 +332,17 @@ struct UsageCardView: View {
                 workspaceContent(transcriptSource: source)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
-                ScrollView(axes) {
-                    workspaceContent(transcriptSource: source)
-                        .frame(width: contentWidth, height: contentHeight, alignment: .top)
+                ScrollViewReader { proxy in
+                    ScrollView(axes) {
+                        workspaceContent(transcriptSource: source)
+                            .frame(width: contentWidth, height: contentHeight, alignment: .top)
+                    }
+                    .onAppear {
+                        if quickCaptureModel.isExpanded { proxy.scrollTo(WorkspaceCardSection.quickCapture, anchor: .bottom) }
+                    }
+                    .onChange(of: quickCaptureModel.isExpanded) { expanded in
+                        if expanded { proxy.scrollTo(WorkspaceCardSection.quickCapture, anchor: .bottom) }
+                    }
                 }
             }
         }
@@ -793,25 +815,40 @@ struct UsageCardView: View {
     }
 
     private var quickCaptureSection: some View {
-        Button(action: onOpenQuickCapture) {
-            HStack(spacing: 8) {
-                Label("速记", systemImage: "square.and.pencil")
-                    .font(.system(size: 12, weight: .medium))
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: NotchCardLayout.cardSectionSpacing) {
+            Button(action: quickCaptureModel.isExpanded ? onCloseQuickCapture : onOpenQuickCapture) {
+                HStack(spacing: 8) {
+                    Label("速记", systemImage: "square.and.pencil")
+                        .font(.system(size: 12, weight: .medium))
+                    Spacer(minLength: 8)
+                    Image(systemName: quickCaptureModel.isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity)
+                .frame(height: NotchCardLayout.quickCaptureRowHeight)
+                .background(cardForeground.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity)
-            .frame(height: NotchCardLayout.quickCaptureRowHeight)
-            .background(cardForeground.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .onHover(perform: quickCaptureModel.rowHovered)
+            .onDisappear { quickCaptureModel.rowHovered(false) }
+            .help(quickCaptureModel.isExpanded ? "收起速记" : "打开速记（\(preferences.quickCaptureShortcut.compactDisplayName)）")
+            .accessibilityLabel("速记")
+            .accessibilityValue(quickCaptureModel.isExpanded ? "已展开" : "已收起")
+            .accessibilityIdentifier("workspace-quick-capture")
+
+            if quickCaptureModel.isExpanded {
+                QuickCaptureComposer(
+                    model: quickCaptureModel,
+                    activateEditor: onActivateQuickCapture,
+                    onClose: onCloseQuickCapture,
+                    onSettings: onOpenQuickCaptureSettings
+                )
+            }
         }
-        .buttonStyle(.plain)
-        .help("打开速记（\(preferences.quickCaptureShortcut.compactDisplayName)）")
-        .accessibilityLabel("速记")
-        .accessibilityIdentifier("workspace-quick-capture")
+        .id(WorkspaceCardSection.quickCapture)
     }
 
     private var notionSection: some View {

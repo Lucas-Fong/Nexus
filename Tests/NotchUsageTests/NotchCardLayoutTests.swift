@@ -29,6 +29,20 @@ enum NotchCardLayoutTests {
             TestCase.expectEqual(largerCalendar.taskViewportHeight, largerTasks.taskViewportHeight)
             TestCase.expectEqual(largerCalendar.cardHeight, largerTasks.cardHeight + calendarGrowth)
         }
+        TestCase.run("速记在工作台内展开，按正文和状态提示增加卡片高度") {
+            let preferences = PopupWorkspacePreferences()
+            let collapsed = NotchCardLayout.resolve(preferences: preferences, taskCount: 1, hasTickTickMessage: false)
+            let expanded = NotchCardLayout.resolve(
+                preferences: preferences, taskCount: 1, hasTickTickMessage: false, quickCaptureExpanded: true
+            )
+            let withNotice = NotchCardLayout.resolve(
+                preferences: preferences, taskCount: 1, hasTickTickMessage: false,
+                quickCaptureExpanded: true, quickCaptureHasNotice: true
+            )
+            TestCase.expectEqual(expanded.contentSections, collapsed.contentSections)
+            TestCase.expectEqual(expanded.cardHeight - collapsed.cardHeight, 138)
+            TestCase.expectEqual(withNotice.cardHeight - expanded.cardHeight, 48)
+        }
         TestCase.run("关闭其他区块后，工作台仍保留可点击的速记行") {
             quickCaptureCanBeTheOnlySection()
         }

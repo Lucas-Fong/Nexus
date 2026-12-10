@@ -129,9 +129,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         flomoStore: flomoConfigurationStore, notionStore: notionMeetingNotesConfigurationStore,
         feishuStore: feishuConfigurationStore, feishuClient: feishuClient
     )
-    private lazy var quickCaptureWindow = QuickCaptureWindowController(
-        loadTargets: { [weak self] in self?.quickCaptureService.targets() ?? [:] },
-        openSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: $0) },
+    private lazy var quickCaptureModel = QuickCaptureModel(
+        loadTargets: { [service = quickCaptureService] in service.targets() },
         saveNote: { [service = quickCaptureService] note, destination in
             try await service.save(note, to: destination)
         }
@@ -238,6 +237,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         overlay.onOpenConfiguration = { [weak self] in
             self?.openPopupWorkspaceSettings()
+        }
+        overlay.onDismissed = { [weak self] in
+            self?.quickCaptureModel.collapse()
         }
         refreshOverlayLayout()
         rebuildCardContent(cardHeight: layout.cardHeight)
@@ -593,8 +595,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openQuickCapture() {
-        overlay.dismissCardAfterAction()
-        quickCaptureWindow.show(appearance: workspacePreferences.appearance)
+        guard overlay.showCardForEditing() else {
+            openPopupWorkspaceSettings(section: .display)
+            return
+        }
+        quickCaptureModel.expand(focusEditor: true)
+    }
+
+    private func closeQuickCapture() {
+        quickCaptureModel.collapse()
+        overlay.releaseEditingHold()
     }
 
     @objc private func openPopupWorkspaceSettingsFromMenu() {
@@ -1538,7 +1548,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showsTickTickContent: showsTickTickContent,
             hasCollectionStatus: collectionStatusModel.state.showsBottomStatus,
             calendarEventCount: WorkspaceCalendarEvent.upcoming(in: events).count,
-            showsCodexAttachmentRow: activeChat == .codex && codexDispatchModel.showsAttachmentRow
+            showsCodexAttachmentRow: activeChat == .codex && codexDispatchModel.showsAttachmentRow,
+            quickCaptureExpanded: quickCaptureModel.isExpanded,
+            quickCaptureHasNotice: quickCaptureModel.hasNotice
         )
     }
 
@@ -1730,12 +1742,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 museChatModel: museChatModel,
                 collectionStatusModel: collectionStatusModel,
                 notionConnectionModel: notionConnectionCardModel,
+                quickCaptureModel: quickCaptureModel,
                 localCalendarModel: localCalendarModel,
                 weComCalendarModel: weComCalendarModel,
                 weComCLICalendarModel: weComCLICalendarModel,
                 preferences: workspacePreferences,
                 onOpenConfiguration: { [weak self] in self?.openPopupWorkspaceSettings() },
                 onOpenQuickCapture: { [weak self] in self?.openQuickCapture() },
+                onCloseQuickCapture: { [weak self] in self?.closeQuickCapture() },
+                onActivateQuickCapture: { [weak self] in self?.overlay.showCardForEditing() ?? false },
+                onOpenQuickCaptureSettings: { [weak self] section in
+                    self?.overlay.dismissCardAfterAction()
+                    self?.openPopupWorkspaceSettings(section: section)
+                },
                 onOpenCalendarSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .calendar) },
                 onRefreshCalendar: { [weak self] in self?.refreshWorkspaceCalendar(force: true) },
                 onOpenCalendarEvent: { [weak self] event, provider in

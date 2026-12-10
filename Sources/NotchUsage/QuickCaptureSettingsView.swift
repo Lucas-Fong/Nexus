@@ -29,7 +29,7 @@ struct QuickCaptureSettingsView: View {
                         Spacer()
                         Button("配置 \(destination.rawValue)") { onOpenService(destination.settings) }
                     }
-                    Text("在速记小窗切换去向时，这里会同步更新。")
+                    Text("在工作台的速记切换去向时，这里会同步更新。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
