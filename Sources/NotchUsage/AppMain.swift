@@ -1332,8 +1332,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func refresh(force: Bool) {
         refreshChatModelConfiguration()
         refreshCodex(force: force)
-        refreshTickTick(force: force)
+        refreshTasksAndCalendar(force: force)
         refreshWorkBuddyConnection(force: force)
+    }
+
+    private func refreshTasksAndCalendar(force: Bool) {
+        refreshTickTick(force: force)
         refreshWorkspaceCalendar(force: force)
     }
 
@@ -1664,7 +1668,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 preferences: workspacePreferences,
                 onOpenConfiguration: { [weak self] in self?.openPopupWorkspaceSettings() },
                 onOpenCalendarSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .calendar) },
-                onRefreshCalendar: { [weak self] in self?.refreshWorkspaceCalendar(force: true) },
                 onOpenCalendarEvent: { [weak self] event, provider in
                     guard let self else { return }
                     let localCalendarItemID = provider != .local ? self.localCalendarModel.matchingCalendarItemID(
@@ -1684,7 +1687,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 onComplete: { [weak self] task in self?.completeTickTickTask(task) },
                 onOpenTickTickTask: { [weak self] task in self?.openTickTickTask(task) },
-                onRefreshTickTick: { [weak self] in self?.refreshTickTick(force: true) },
+                onRefreshTasksAndCalendar: { [weak self] in self?.refreshTasksAndCalendar(force: true) },
                 onAdd: { [weak self] title, projectID in self?.addTickTickTask(title, projectID: projectID) },
                 onCreateNotionMeetingRecord: { [weak self] in self?.createNotionMeetingRecord() },
                 onCreateNotionNote: { [weak self] in self?.createNotionNote() },

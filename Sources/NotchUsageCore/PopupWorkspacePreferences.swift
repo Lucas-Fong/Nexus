@@ -296,6 +296,10 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         return nil
     }
 
+    public var showsWorkspaceRefreshButton: Bool {
+        calendarEnabled || tickTickTasksEnabled
+    }
+
     public var showsQuickAdd: Bool {
         normalized.quickAddEnabled
     }

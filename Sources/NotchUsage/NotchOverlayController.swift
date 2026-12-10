@@ -343,7 +343,7 @@ final class NotchOverlayController: NSObject {
             auxiliaryTopLeftArea: screen.auxiliaryTopLeftArea,
             auxiliaryTopRightArea: screen.auxiliaryTopRightArea,
             leadingSection: preferences.workspaceCardSections.first,
-            showsTaskRefresh: preferences.tickTickTasksEnabled,
+            showsRefreshButton: preferences.showsWorkspaceRefreshButton,
             reservesCalendarSyncTime: preferences.calendarProvider == .weComCLI
         )
         guard let frame = NotchLayout.cardFrame(

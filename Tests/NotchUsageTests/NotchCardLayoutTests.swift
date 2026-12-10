@@ -241,11 +241,11 @@ enum NotchCardLayoutTests {
 
         func inset(
             _ safeTop: CGFloat, left: CGRect?, right: CGRect?,
-            leadingSection: WorkspaceCardSection? = .aiChat, showsTaskRefresh: Bool = false
+            leadingSection: WorkspaceCardSection? = .aiChat, showsRefreshButton: Bool = false
         ) -> CGFloat {
             NotchLayout.cardContentTopInset(
                 screenFrame: screen, safeTopInset: safeTop, auxiliaryTopLeftArea: left,
-                auxiliaryTopRightArea: right, leadingSection: leadingSection, showsTaskRefresh: showsTaskRefresh
+                auxiliaryTopRightArea: right, leadingSection: leadingSection, showsRefreshButton: showsRefreshButton
             )
         }
 
@@ -255,11 +255,16 @@ enum NotchCardLayoutTests {
         TestCase.expectEqual(inset(32, left: left, right: narrowRight), 32)
         TestCase.expectEqual(inset(32, left: nil, right: right), 32)
         TestCase.expectEqual(inset(32, left: left, right: right, leadingSection: .notion), 0)
-        TestCase.expectEqual(inset(32, left: left, right: right, leadingSection: .calendar), 0)
+        TestCase.expectEqual(inset(32, left: left, right: right, leadingSection: .calendar, showsRefreshButton: true), 0)
         let limitedRight = CGRect(x: 854, y: 924, width: 616, height: 32)
         TestCase.expectEqual(inset(32, left: left, right: limitedRight), 0)
-        TestCase.expectEqual(inset(32, left: left, right: limitedRight, showsTaskRefresh: true), 32)
-        TestCase.expectEqual(inset(32, left: left, right: limitedRight, leadingSection: .calendar), 32)
+        TestCase.expectEqual(inset(32, left: left, right: limitedRight, showsRefreshButton: true), 32)
+        TestCase.expectEqual(inset(32, left: left, right: limitedRight, leadingSection: .calendar, showsRefreshButton: true), 32)
+        let calendarOnly = PopupWorkspacePreferences(tickTickTasksEnabled: false, calendarEnabled: true)
+        TestCase.expectEqual(
+            inset(32, left: left, right: limitedRight, showsRefreshButton: calendarOnly.showsWorkspaceRefreshButton),
+            32
+        )
     }
 
     private static func calendarSyncTimeFitsBesideNotch() {
@@ -270,7 +275,7 @@ enum NotchCardLayoutTests {
             NotchLayout.cardContentTopInset(
                 screenFrame: screen, safeTopInset: 32,
                 auxiliaryTopLeftArea: CGRect(x: 0, y: 924, width: leftEdge, height: 32),
-                auxiliaryTopRightArea: right, leadingSection: .calendar, showsTaskRefresh: false,
+                auxiliaryTopRightArea: right, leadingSection: .calendar, showsRefreshButton: true,
                 reservesCalendarSyncTime: reservesSyncTime
             )
         }
@@ -289,7 +294,7 @@ enum NotchCardLayoutTests {
         func inset(_ safeTopInset: CGFloat, right: CGRect) -> CGFloat {
             NotchLayout.cardContentTopInset(
                 screenFrame: screen, safeTopInset: safeTopInset, auxiliaryTopLeftArea: left,
-                auxiliaryTopRightArea: right, leadingSection: .tickTick, showsTaskRefresh: true
+                auxiliaryTopRightArea: right, leadingSection: .tickTick, showsRefreshButton: true
             )
         }
 

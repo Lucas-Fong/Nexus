@@ -114,11 +114,10 @@ struct UsageCardView: View {
     var preferences: PopupWorkspacePreferences
     let onOpenConfiguration: () -> Void
     let onOpenCalendarSettings: () -> Void
-    let onRefreshCalendar: () -> Void
     let onOpenCalendarEvent: (WorkspaceCalendarEvent, WorkspaceCalendarProvider) -> Void
     let onComplete: (TickTickTask) -> Void
     let onOpenTickTickTask: (TickTickTask) -> Void
-    let onRefreshTickTick: () -> Void
+    let onRefreshTasksAndCalendar: () -> Void
     let onAdd: (String, String) -> Void
     let onCreateNotionMeetingRecord: () -> Void
     let onCreateNotionNote: () -> Void
@@ -163,11 +162,10 @@ struct UsageCardView: View {
         preferences: PopupWorkspacePreferences = .default,
         onOpenConfiguration: @escaping () -> Void = {},
         onOpenCalendarSettings: @escaping () -> Void = {},
-        onRefreshCalendar: @escaping () -> Void = {},
         onOpenCalendarEvent: @escaping (WorkspaceCalendarEvent, WorkspaceCalendarProvider) -> Void = { _, _ in },
         onComplete: @escaping (TickTickTask) -> Void = { _ in },
         onOpenTickTickTask: @escaping (TickTickTask) -> Void = { _ in },
-        onRefreshTickTick: @escaping () -> Void = {},
+        onRefreshTasksAndCalendar: @escaping () -> Void = {},
         onAdd: @escaping (String, String) -> Void = { _, _ in },
         onCreateNotionMeetingRecord: @escaping () -> Void = {},
         onCreateNotionNote: @escaping () -> Void = {},
@@ -201,11 +199,10 @@ struct UsageCardView: View {
         self.preferences = preferences.normalized
         self.onOpenConfiguration = onOpenConfiguration
         self.onOpenCalendarSettings = onOpenCalendarSettings
-        self.onRefreshCalendar = onRefreshCalendar
         self.onOpenCalendarEvent = onOpenCalendarEvent
         self.onComplete = onComplete
         self.onOpenTickTickTask = onOpenTickTickTask
-        self.onRefreshTickTick = onRefreshTickTick
+        self.onRefreshTasksAndCalendar = onRefreshTasksAndCalendar
         self.onAdd = onAdd
         self.onCreateNotionMeetingRecord = onCreateNotionMeetingRecord
         self.onCreateNotionNote = onCreateNotionNote
@@ -436,9 +433,13 @@ struct UsageCardView: View {
             )
             Spacer(minLength: 0)
             HStack(spacing: NotchCardLayout.headerActionSpacing) {
-                if section == .calendar || preferences.tickTickTasksEnabled {
-                    let refreshLabel = section == .calendar ? "刷新日历" : "刷新滴答清单任务"
-                    Button(action: section == .calendar ? onRefreshCalendar : onRefreshTickTick) {
+                if preferences.showsWorkspaceRefreshButton {
+                    let refreshLabel = switch (preferences.calendarEnabled, preferences.tickTickTasksEnabled) {
+                    case (true, true): "刷新日历和滴答清单任务"
+                    case (true, false): "刷新日历"
+                    default: "刷新滴答清单任务"
+                    }
+                    Button(action: onRefreshTasksAndCalendar) {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(cardForeground.opacity(0.78))
