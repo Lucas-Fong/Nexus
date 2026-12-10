@@ -58,7 +58,7 @@ Lucas 确认验收并同意推送到 `main` 后，才在发布提交的 `Resourc
 
 点击工作台标题行的方框铅笔图标、菜单栏的「快速记录…」，或按 `⌃⌥⇧N` 打开输入小窗。写好后选择保存去向，按 `⌘↩` 或点「保存」。小窗会记住上次所选去向，关闭小窗会在当前运行期间保留未保存的草稿。
 
-- **Flomo** 在「工具 → Flomo」粘贴网页版提供的记录 API 链接（需会员权限）。可在正文里输入 `#标签`。[Flomo 记录 API](https://help.flomoapp.com/advance/api.html)
+- **Flomo** 在「工具 → Flomo」粘贴网页版提供的记录 API 链接（需 PRO 或 MAX 会员权限）。可在正文里输入 `#标签`。[Flomo 记录 API](https://help.flomoapp.com/advance/api.html)
 - **Notion** 使用「工具 → Notion」已有的笔记数据库，按第一行生成标题，正文随页面一并写入。
 - **飞书** 使用「工具 → 飞书」已有的笔记文件夹，将快速记录保存为一篇新文档。
 

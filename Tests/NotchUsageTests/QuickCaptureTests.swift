@@ -36,6 +36,26 @@ enum QuickCaptureTests {
             TestCase.expectEqual(try body(request) as? [String: String], ["content": "中文\n#灵感"])
         }
 
+        await TestCase.run("Flomo 的会员限制与记录 API 验证失败显示不同的操作说明") {
+            let fixture = QuickCaptureFixture([
+                (#"{"code":-1,"message":"API 为 PRO 用户限定功能"}"#, 200),
+                (#"{"code":-1,"message":"API 地址验证失败"}"#, 200)
+            ])
+            let client = FlomoQuickCaptureClient { request in try await fixture.sendResponse(request) }
+            let note = try QuickCaptureNote("测试")
+            let endpoint = URL(string: "https://flomoapp.com/iwh/M0000/example/")!
+            for expected in ["PRO 或 MAX", "重新复制"] {
+                do {
+                    try await client.save(note, to: endpoint)
+                    TestCase.expectEqual("拒绝", "被当成成功")
+                } catch let error as FlomoQuickCaptureError {
+                    TestCase.expectEqual(error.localizedDescription.contains(expected), true)
+                    TestCase.expectEqual(error.localizedDescription.contains(endpoint.absoluteString), false)
+                }
+            }
+            TestCase.expectEqual(await fixture.requests.count, 2)
+        }
+
         TestCase.run("Flomo 配置可移除，错误链接不会覆盖本机已保存的配置") {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

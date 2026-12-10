@@ -27,13 +27,7 @@ struct QuickCaptureService {
             guard let webhook = try? flomoStore.load() else {
                 throw SaveError("请在「工具 → Flomo」配置记录 API。")
             }
-            do {
-                try await FlomoQuickCaptureClient().save(note, to: webhook)
-            } catch FlomoQuickCaptureError.http(let status) where (400..<500).contains(status) {
-                throw SaveError("Flomo 拒绝了请求（HTTP \(status)）。请检查记录 API 和会员权限。")
-            } catch FlomoQuickCaptureError.serviceRejected(let code) {
-                throw SaveError("Flomo 拒绝了请求（\(code)）。请检查记录 API 和会员权限。")
-            }
+            try await FlomoQuickCaptureClient().save(note, to: webhook)
             return .saved(nil)
         case .notion:
             guard let configuration = try? notionStore.load(), configuration.isReady else {

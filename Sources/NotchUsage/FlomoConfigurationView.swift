@@ -11,6 +11,9 @@ struct FlomoConfigurationView: View {
         GroupBox("记录 API") {
             VStack(alignment: .leading, spacing: 12) {
                 Text(isConfigured ? "已保存记录 API。可在快速记录中选择 Flomo。" : "粘贴 Flomo 网页版提供的记录 API 链接。")
+                Text("记录 API 需要 Flomo PRO 或 MAX 会员权限。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
                 Link("打开 Flomo 记录 API 设置", destination: URL(string: "https://flomoapp.com/mine?source=incoming_webhook")!)
                 TokenSecureField(text: $webhook, placeholder: isConfigured ? "粘贴新链接以替换" : "粘贴记录 API 链接（HTTPS）")
                     .frame(height: 24)

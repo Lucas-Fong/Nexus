@@ -1,10 +1,29 @@
 import Foundation
 
-public enum FlomoQuickCaptureError: Error, Equatable, Sendable {
+public enum FlomoQuickCaptureError: LocalizedError, Equatable, Sendable {
     case invalidWebhook
+    case webhookRejected
+    case membershipRequired
     case http(Int)
     case serviceRejected(Int)
     case unconfirmed
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidWebhook:
+            "请在「工具 → Flomo」配置完整的记录 API 链接。"
+        case .webhookRejected:
+            "Flomo 未能验证记录 API。请从 Flomo 网页版重新复制专属链接。"
+        case .membershipRequired:
+            "这个 Flomo 账号暂无记录 API 权限。此功能需要 PRO 或 MAX 会员。"
+        case let .http(status) where (400..<500).contains(status):
+            "Flomo 拒绝了请求（HTTP \(status)）。请在「工具 → Flomo」检查记录 API。"
+        case let .serviceRejected(code):
+            "Flomo 拒绝了请求（\(code)）。"
+        case .http, .unconfirmed:
+            "Flomo 保存状态未确认。请先检查 Flomo 笔记后再重试。"
+        }
+    }
 }
 
 public struct FileFlomoConfigurationStore: Sendable {
@@ -84,11 +103,18 @@ public struct FlomoQuickCaptureClient: Sendable {
         guard let result = try? JSONDecoder().decode(Response.self, from: body) else {
             throw FlomoQuickCaptureError.unconfirmed
         }
-        guard result.code == 0 else { throw FlomoQuickCaptureError.serviceRejected(result.code) }
+        guard result.code == 0 else {
+            switch result.message?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            case "API 地址验证失败": throw FlomoQuickCaptureError.webhookRejected
+            case "API 为 PRO 用户限定功能": throw FlomoQuickCaptureError.membershipRequired
+            default: throw FlomoQuickCaptureError.serviceRejected(result.code)
+            }
+        }
     }
 
     private struct Response: Decodable {
         let code: Int
+        let message: String?
     }
 }
 
