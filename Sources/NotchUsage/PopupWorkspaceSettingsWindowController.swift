@@ -417,6 +417,7 @@ private struct PopupWorkspaceSettingsView: View {
             QuickCaptureSettingsView(
                 captureModel: quickCaptureModel,
                 shortcut: model.preferences.quickCaptureShortcut,
+                saveShortcut: preferenceBinding(\.quickCaptureSaveShortcut),
                 onChangeShortcut: onQuickCaptureShortcutChanged,
                 onOpenService: { model.selectedSection = $0 },
                 onOpenQuickCapture: onOpenQuickCapture

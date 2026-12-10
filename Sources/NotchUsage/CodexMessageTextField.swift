@@ -23,6 +23,7 @@ struct CodexMessageTextField: NSViewRepresentable {
         field.isEditable = true
         field.isSelectable = true
         field.focusRingType = .none
+        field.placeholderString = "给 Codex 发消息…"
         field.delegate = context.coordinator
         field.setAccessibilityLabel("给 Codex 发消息")
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

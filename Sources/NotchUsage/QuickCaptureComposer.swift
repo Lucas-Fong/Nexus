@@ -32,6 +32,7 @@ final class QuickCaptureModel: ObservableObject {
     private let loadTargets: () -> [QuickCaptureDestination: String]
     private let saveNote: (QuickCaptureNote, QuickCaptureDestination) async throws -> QuickCaptureResult
     private let hover = HoverVisibilityMachine()
+    private var pointerAtManualCollapse: CGPoint?
 
     @Published private(set) var isExpanded = false
     @Published private(set) var focusRequest: UUID?
@@ -55,6 +56,7 @@ final class QuickCaptureModel: ObservableObject {
     init(
         defaults: UserDefaults = .standard,
         loadTargets: @escaping () -> [QuickCaptureDestination: String],
+        activateFromHover: @escaping () -> Bool,
         saveNote: @escaping (QuickCaptureNote, QuickCaptureDestination) async throws -> QuickCaptureResult
     ) {
         self.defaults = defaults
@@ -63,7 +65,8 @@ final class QuickCaptureModel: ObservableObject {
         destination = defaults.string(forKey: QuickCaptureDestination.preferenceKey)
             .flatMap(QuickCaptureDestination.init(rawValue:)) ?? .flomo
         hover.onVisibilityChanged = { [weak self] isVisible in
-            if isVisible { self?.expand(focusEditor: false) }
+            guard isVisible, let self, !self.isExpanded, activateFromHover() else { return }
+            self.expand()
         }
     }
 
@@ -82,10 +85,12 @@ final class QuickCaptureModel: ObservableObject {
     }
 
     func rowHovered(_ hovering: Bool) {
-        if hovering, !isExpanded {
+        if hovering {
             hover.send(.enteredTrigger)
-        } else if !hovering {
-            hover.dismiss()
+        } else if pointerAtManualCollapse != NSEvent.mouseLocation {
+            // Resizing the panel may report an exit even when the mouse has not moved.
+            pointerAtManualCollapse = nil
+            hover.send(.exitedTrigger)
         }
     }
 
@@ -102,15 +107,16 @@ final class QuickCaptureModel: ObservableObject {
         targets = loadTargets()
     }
 
-    func expand(focusEditor: Bool) {
-        hover.dismiss()
+    func expand() {
+        hover.dismiss(suppressingTriggerUntilExit: true)
         refreshTargets()
         isExpanded = true
-        if focusEditor { focusRequest = UUID() }
+        focusRequest = UUID()
     }
 
-    func collapse() {
-        hover.dismiss()
+    func collapse(suppressHover: Bool = true) {
+        pointerAtManualCollapse = suppressHover ? NSEvent.mouseLocation : nil
+        hover.dismiss(suppressingTriggerUntilExit: suppressHover)
         guard isExpanded else { return }
         isExpanded = false
         focusRequest = nil
@@ -199,28 +205,18 @@ final class QuickCaptureModel: ObservableObject {
 
 struct QuickCaptureComposer: View {
     @ObservedObject var model: QuickCaptureModel
+    let saveShortcut: NotionMeetingNotesShortcut
     let activateEditor: () -> Bool
     let onClose: () -> Void
     let onSettings: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: NotchCardLayout.composerSpacing) {
-            ZStack(alignment: .topLeading) {
-                QuickCaptureEditor(
-                    text: $model.draft, isEditable: !model.isSaving, focusRequest: model.focusRequest,
-                    activate: activateEditor, onSave: model.save, onClose: onClose,
-                    onPasteImages: model.pasteImages(from:)
-                )
-                if model.draft.isEmpty {
-                    Text("现在的想法是…")
-                        .font(.system(size: 15))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 12)
-                        .padding(.top, 12)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-            }
+            QuickCaptureEditor(
+                text: $model.draft, isEditable: !model.isSaving, focusRequest: model.focusRequest,
+                saveShortcut: saveShortcut, activate: activateEditor, onSave: model.save, onClose: onClose,
+                onPasteImages: model.pasteImages(from:)
+            )
             .frame(height: NotchCardLayout.quickCaptureEditorHeight)
             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
             .clipShape(RoundedRectangle(cornerRadius: 9))
@@ -277,7 +273,7 @@ struct QuickCaptureComposer: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(!model.canSave)
-                .help("保存到 \(model.destination.rawValue)（⌘↩）")
+                .help("保存到 \(model.destination.rawValue)（\(saveShortcut.compactDisplayName)）")
                 .accessibilityLabel(model.isSaving ? "正在保存" : "保存")
             }
             .frame(height: NotchCardLayout.quickCaptureToolbarHeight)
@@ -326,6 +322,7 @@ private struct QuickCaptureEditor: NSViewRepresentable {
     @Binding var text: String
     let isEditable: Bool
     let focusRequest: UUID?
+    let saveShortcut: NotionMeetingNotesShortcut
     let activate: () -> Bool
     let onSave: () -> Void
     let onClose: () -> Void
@@ -342,7 +339,7 @@ private struct QuickCaptureEditor: NSViewRepresentable {
         editor.allowsUndo = true
         editor.isAutomaticQuoteSubstitutionEnabled = false
         editor.isAutomaticDashSubstitutionEnabled = false
-        editor.font = .systemFont(ofSize: 15)
+        editor.font = .systemFont(ofSize: 13)
         editor.textContainerInset = NSSize(width: 12, height: 10)
         editor.textContainer?.lineFragmentPadding = 0
         editor.setAccessibilityLabel("记录正文")
@@ -354,6 +351,7 @@ private struct QuickCaptureEditor: NSViewRepresentable {
         guard let editor = scrollView.documentView as? QuickCaptureTextView else { return }
         editor.activate = activate
         editor.onSave = onSave
+        editor.saveShortcut = saveShortcut
         editor.onClose = onClose
         editor.onPasteImages = onPasteImages
         editor.isEditable = isEditable
@@ -361,8 +359,9 @@ private struct QuickCaptureEditor: NSViewRepresentable {
         guard context.coordinator.focusRequest != focusRequest else { return }
         context.coordinator.focusRequest = focusRequest
         guard focusRequest != nil else { return }
-        DispatchQueue.main.async { [weak editor] in
-            guard let editor, let window = editor.window, window.isKeyWindow else { return }
+        DispatchQueue.main.async { [weak editor, weak coordinator = context.coordinator] in
+            guard coordinator?.focusRequest == focusRequest,
+                  let editor, let window = editor.window, window.isKeyWindow else { return }
             window.makeFirstResponder(editor)
         }
     }
@@ -386,6 +385,30 @@ final class QuickCaptureTextView: NSTextView {
     var onSave: (() -> Void)?
     var onClose: (() -> Void)?
     var onPasteImages: ((NSPasteboard) -> Bool)?
+    var saveShortcut = NotionMeetingNotesShortcut.quickCaptureSaveDefault
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard string.isEmpty, !hasMarkedText(), let font else { return }
+        NSAttributedString(string: "现在的想法是…", attributes: [
+            .font: font, .foregroundColor: NSColor.placeholderTextColor
+        ]).draw(at: textContainerOrigin)
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        needsDisplay = true
+    }
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        needsDisplay = true
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        needsDisplay = true
+    }
 
     override func mouseDown(with event: NSEvent) {
         guard activate?() != false else { return }
@@ -394,13 +417,12 @@ final class QuickCaptureTextView: NSTextView {
 
     func handleQuickCaptureKey(_ event: NSEvent) -> Bool {
         guard !hasMarkedText() else { return false }
-        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        let key = event.charactersIgnoringModifiers
-        if modifiers == .command, key == "\r" || key == "\u{3}" {
-            onSave?()
+        let candidate = NotionMeetingNotesShortcut(event: event)
+        if saveShortcut.matchesKeyPress(keyCode: candidate.keyCode, modifiers: candidate.modifiers) {
+            if !event.isARepeat { onSave?() }
             return true
         }
-        if modifiers.isEmpty, key == "\u{1B}" {
+        if candidate.modifiers == 0, event.charactersIgnoringModifiers == "\u{1B}" {
             onClose?()
             return true
         }

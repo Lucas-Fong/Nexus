@@ -844,6 +844,7 @@ struct UsageCardView: View {
             if quickCaptureModel.isExpanded {
                 QuickCaptureComposer(
                     model: quickCaptureModel,
+                    saveShortcut: preferences.quickCaptureSaveShortcut,
                     activateEditor: onActivateQuickCapture,
                     onClose: onCloseQuickCapture,
                     onSettings: onOpenQuickCaptureSettings
@@ -872,7 +873,6 @@ struct UsageCardView: View {
         }
         .buttonStyle(.plain)
         .onHover(perform: quickCaptureModel.rowHovered)
-        .onDisappear { quickCaptureModel.rowHovered(false) }
         .help(quickCaptureModel.isExpanded ? "收起速记" : "打开速记（\(preferences.quickCaptureShortcut.compactDisplayName)）")
         .accessibilityLabel("速记")
         .accessibilityValue(quickCaptureModel.isExpanded ? "已展开" : "已收起")
@@ -1016,26 +1016,16 @@ struct UsageCardView: View {
             .accessibilityLabel("添加 Codex 附件")
             .help("添加附件，也可从 Finder 拖入或复制后粘贴")
 
-            ZStack(alignment: .leading) {
-                if codexDispatchModel.draft.isEmpty {
-                    Text("给 Codex 发消息…")
-                        .foregroundStyle(cardForeground.opacity(colorScheme == .dark ? 0.4 : 0.28))
-                        .lineLimit(1)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-                CodexMessageTextField(
-                    text: $codexDispatchModel.draft,
-                    isFocused: $codexComposerFocused,
-                    fontSize: fontSize,
-                    textColor: NSColor(cardForeground),
-                    attachFiles: codexDispatchModel.addAttachments,
-                    submit: submitCodexDraft
-                )
-                .frame(height: fontSize + 7)
-                .onDisappear { codexComposerFocused = false }
-            }
-            .font(.system(size: fontSize))
+            CodexMessageTextField(
+                text: $codexDispatchModel.draft,
+                isFocused: $codexComposerFocused,
+                fontSize: fontSize,
+                textColor: NSColor(cardForeground),
+                attachFiles: codexDispatchModel.addAttachments,
+                submit: submitCodexDraft
+            )
+            .frame(height: fontSize + 7)
+            .onDisappear { codexComposerFocused = false }
             .frame(maxWidth: .infinity, alignment: .leading)
             codexComposerAction
         }
@@ -1311,7 +1301,7 @@ struct UsageCardView: View {
                 TextField(
                     "",
                     text: $draft,
-                    prompt: Text("添加任务…")
+                    prompt: composerFocused ? nil : Text("添加任务…")
                         .foregroundColor(cardForeground.opacity(colorScheme == .dark ? 0.4 : 0.28))
                 )
                     .textFieldStyle(.plain)

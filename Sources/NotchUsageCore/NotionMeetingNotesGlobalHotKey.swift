@@ -15,6 +15,10 @@ public struct NotionMeetingNotesShortcut: Codable, Equatable, Sendable {
         keyCode: UInt32(kVK_ANSI_N),
         modifiers: UInt32(controlKey | optionKey | shiftKey)
     )
+    public static let quickCaptureSaveDefault = NotionMeetingNotesShortcut(
+        keyCode: UInt32(kVK_Return),
+        modifiers: UInt32(cmdKey)
+    )
 
     private static let allowedModifiers = UInt32(cmdKey | optionKey | controlKey | shiftKey)
     private static let modifierKeyCodes: Set<UInt32> = [
@@ -40,6 +44,12 @@ public struct NotionMeetingNotesShortcut: Codable, Equatable, Sendable {
         keyCode <= 127 &&
             !Self.modifierKeyCodes.contains(keyCode) &&
             modifiers != 0
+    }
+
+    public func matchesKeyPress(keyCode: UInt32, modifiers: UInt32) -> Bool {
+        guard isValid, self.modifiers == modifiers else { return false }
+        let returnKeys = [UInt32(kVK_Return), UInt32(kVK_ANSI_KeypadEnter)]
+        return self.keyCode == keyCode || (returnKeys.contains(self.keyCode) && returnKeys.contains(keyCode))
     }
 
     public var displayName: String {
@@ -126,7 +136,7 @@ public struct NotionMeetingNotesShortcut: Codable, Equatable, Sendable {
             UInt32(kVK_ANSI_0): "0", UInt32(kVK_ANSI_1): "1", UInt32(kVK_ANSI_2): "2",
             UInt32(kVK_ANSI_3): "3", UInt32(kVK_ANSI_4): "4", UInt32(kVK_ANSI_5): "5",
             UInt32(kVK_ANSI_6): "6", UInt32(kVK_ANSI_7): "7", UInt32(kVK_ANSI_8): "8",
-            UInt32(kVK_ANSI_9): "9", UInt32(kVK_Return): "Return", UInt32(kVK_Tab): "Tab",
+            UInt32(kVK_ANSI_9): "9", UInt32(kVK_Return): "Return", UInt32(kVK_ANSI_KeypadEnter): "Enter", UInt32(kVK_Tab): "Tab",
             UInt32(kVK_Space): "Space", UInt32(kVK_Escape): "Escape", UInt32(kVK_Delete): "Delete",
             UInt32(kVK_ForwardDelete): "Forward Delete", UInt32(kVK_LeftArrow): "←",
             UInt32(kVK_RightArrow): "→", UInt32(kVK_UpArrow): "↑", UInt32(kVK_DownArrow): "↓"
@@ -136,7 +146,7 @@ public struct NotionMeetingNotesShortcut: Codable, Equatable, Sendable {
 
     private static func compactKeyName(for keyCode: UInt32) -> String {
         let compactNames: [UInt32: String] = [
-            UInt32(kVK_Return): "↩", UInt32(kVK_Tab): "⇥", UInt32(kVK_Space): "␣",
+            UInt32(kVK_Return): "↩", UInt32(kVK_ANSI_KeypadEnter): "⌤", UInt32(kVK_Tab): "⇥", UInt32(kVK_Space): "␣",
             UInt32(kVK_Escape): "⎋", UInt32(kVK_Delete): "⌫", UInt32(kVK_ForwardDelete): "⌦",
             UInt32(kVK_LeftArrow): "←", UInt32(kVK_RightArrow): "→",
             UInt32(kVK_UpArrow): "↑", UInt32(kVK_DownArrow): "↓"

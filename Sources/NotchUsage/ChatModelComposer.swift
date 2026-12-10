@@ -46,7 +46,10 @@ struct ChatModelComposer: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            TextField(model.modelName == nil ? unavailablePlaceholder : inputPlaceholder, text: $model.draft)
+            TextField(
+                "", text: $model.draft,
+                prompt: isFocused ? nil : Text(model.modelName == nil ? unavailablePlaceholder : inputPlaceholder)
+            )
                 .textFieldStyle(.plain)
                 .font(.system(size: fontSize.points(13)))
                 .disabled(model.modelName == nil)

@@ -131,6 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     )
     private lazy var quickCaptureModel = QuickCaptureModel(
         loadTargets: { [service = quickCaptureService] in service.targets() },
+        activateFromHover: { [weak self] in self?.overlay.activateChatComposer() ?? false },
         saveNote: { [service = quickCaptureService] note, destination in
             try await service.save(note, to: destination)
         }
@@ -239,7 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.openPopupWorkspaceSettings()
         }
         overlay.onDismissed = { [weak self] in
-            self?.quickCaptureModel.collapse()
+            self?.quickCaptureModel.collapse(suppressHover: false)
         }
         refreshOverlayLayout()
         rebuildCardContent(cardHeight: layout.cardHeight)
@@ -599,7 +600,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openPopupWorkspaceSettings(section: .display)
             return
         }
-        quickCaptureModel.expand(focusEditor: true)
+        quickCaptureModel.expand()
     }
 
     private func closeQuickCapture() {
