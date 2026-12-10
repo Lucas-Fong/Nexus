@@ -24,11 +24,11 @@ enum PopupWorkspaceSettingsNavigationTests {
             [.display, .appearance, .support],
             [.codex, .chatModel, .workBuddy, .muse],
             [.tickTick, .calendar, .notion, .feishu, .flomo, .cubox],
-            [.collection, .notes]
+            [.collection, .notes, .quickCapture]
         ]
         TestCase.expectEqual(
             PopupWorkspaceSettingsSection.sections(in: .featureEntries).map(\.rawValue),
-            ["网页收藏", "笔记与会议纪要"]
+            ["网页收藏", "笔记与会议纪要", "速记"]
         )
         TestCase.expectEqual(groups.map(\.rawValue), ["公共设置", "AI 平台", "工具", "功能入口"])
         TestCase.expectEqual(groups.map { PopupWorkspaceSettingsSection.sections(in: $0) }, expectedSections)

@@ -448,15 +448,15 @@ struct UsageCardView: View {
                     .accessibilityLabel(refreshLabel)
                 }
                 Button(action: onOpenQuickCapture) {
-                    Image(systemName: "square.and.pencil")
+                    Text("速记")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(cardForeground.opacity(0.78))
-                        .frame(width: NotchCardLayout.headerActionWidth, height: NotchCardLayout.headerHeight)
+                        .foregroundStyle(cardForeground)
+                        .frame(width: NotchCardLayout.quickCaptureActionWidth, height: NotchCardLayout.headerHeight)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("快速记录")
-                .accessibilityLabel("快速记录")
+                .help("打开速记（\(preferences.quickCaptureShortcut.compactDisplayName)）")
+                .accessibilityLabel("速记")
                 workspaceStatusIndicator
                 configurationButton
             }

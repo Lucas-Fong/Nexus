@@ -49,6 +49,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
     public var notesProvider: WorkspaceNotesProvider
     public var notionMeetingNotesShortcut: NotionMeetingNotesShortcut
     public var notionNoteShortcut: NotionMeetingNotesShortcut
+    public var quickCaptureShortcut: NotionMeetingNotesShortcut
     public var appearance: WorkspaceAppearance
     public var fontSizes: [String: WorkspaceFontSize] = [:]
     public var codexDefaultDirectoryPath: String?
@@ -85,6 +86,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         notesProvider: WorkspaceNotesProvider = .notion,
         notionMeetingNotesShortcut: NotionMeetingNotesShortcut = .default,
         notionNoteShortcut: NotionMeetingNotesShortcut = .noteDefault,
+        quickCaptureShortcut: NotionMeetingNotesShortcut = .quickCaptureDefault,
         appearance: WorkspaceAppearance = .system,
         codexDefaultDirectoryPath: String? = nil,
         codexDefaultModel: String? = nil,
@@ -115,6 +117,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         self.notesProvider = notesProvider
         self.notionMeetingNotesShortcut = notionMeetingNotesShortcut
         self.notionNoteShortcut = notionNoteShortcut
+        self.quickCaptureShortcut = quickCaptureShortcut
         self.appearance = appearance
         self.codexDefaultDirectoryPath = codexDefaultDirectoryPath
         self.codexDefaultModel = codexDefaultModel
@@ -148,6 +151,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         case notionMeetingNotesShortcut
         case notesProvider
         case notionNoteShortcut
+        case quickCaptureShortcut
         case appearance
         case fontSizes
         case codexDefaultDirectoryPath
@@ -191,6 +195,8 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         notesProvider = (try? container.decode(WorkspaceNotesProvider.self, forKey: .notesProvider)) ?? .notion
         notionMeetingNotesShortcut = try container.decodeIfPresent(NotionMeetingNotesShortcut.self, forKey: .notionMeetingNotesShortcut) ?? .default
         notionNoteShortcut = try container.decodeIfPresent(NotionMeetingNotesShortcut.self, forKey: .notionNoteShortcut) ?? .noteDefault
+        let savedQuickCaptureShortcut = try? container.decode(NotionMeetingNotesShortcut.self, forKey: .quickCaptureShortcut)
+        quickCaptureShortcut = savedQuickCaptureShortcut.flatMap { $0.isValid ? $0 : nil } ?? .quickCaptureDefault
         appearance = try container.decode(WorkspaceAppearance.self, forKey: .appearance)
         let savedFontSizes = (try? container.decode([String: String].self, forKey: .fontSizes)) ?? [:]
         fontSizes = savedFontSizes.compactMapValues(WorkspaceFontSize.init(rawValue:))
@@ -245,6 +251,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         try container.encode(notesProvider, forKey: .notesProvider)
         try container.encode(notionMeetingNotesShortcut, forKey: .notionMeetingNotesShortcut)
         try container.encode(notionNoteShortcut, forKey: .notionNoteShortcut)
+        try container.encode(quickCaptureShortcut, forKey: .quickCaptureShortcut)
         try container.encode(appearance, forKey: .appearance)
         if !fontSizes.isEmpty { try container.encode(fontSizes, forKey: .fontSizes) }
         try container.encodeIfPresent(codexDefaultDirectoryPath, forKey: .codexDefaultDirectoryPath)

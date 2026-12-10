@@ -7,7 +7,13 @@ enum QuickCaptureDestination: String, CaseIterable, Identifiable {
     case notion = "Notion"
     case feishu = "飞书"
 
+    static let preferenceKey = "quickCaptureDestination"
+
     var id: Self { self }
+
+    static var preferred: Self {
+        UserDefaults.standard.string(forKey: preferenceKey).flatMap(Self.init(rawValue:)) ?? .flomo
+    }
 
     var settings: PopupWorkspaceSettingsSection {
         switch self {
@@ -25,11 +31,10 @@ enum QuickCaptureResult {
 
 @MainActor
 private final class QuickCaptureModel: ObservableObject {
-    private let preferenceKey = "quickCaptureDestination"
-
-    @Published var destination: QuickCaptureDestination {
+    @Published var destination = QuickCaptureDestination.preferred {
         didSet {
-            UserDefaults.standard.set(destination.rawValue, forKey: preferenceKey)
+            guard oldValue != destination else { return }
+            UserDefaults.standard.set(destination.rawValue, forKey: QuickCaptureDestination.preferenceKey)
             notice = nil
             documentURL = nil
         }
@@ -48,11 +53,6 @@ private final class QuickCaptureModel: ObservableObject {
     @Published var notice: String?
     @Published var documentURL: URL?
     @Published var wasSaved = false
-
-    init() {
-        destination = UserDefaults.standard.string(forKey: preferenceKey)
-            .flatMap(QuickCaptureDestination.init(rawValue:)) ?? .flomo
-    }
 
     var tooLong: Bool { draft.utf16.count > QuickCaptureNote.maximumLength }
     var canSave: Bool {
@@ -80,7 +80,7 @@ final class QuickCaptureWindowController: NSWindowController, NSWindowDelegate {
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered, defer: false
         )
-        panel.title = "快速记录"
+        panel.title = "速记"
         panel.contentMinSize = NSSize(width: 420, height: 280)
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
@@ -122,6 +122,10 @@ final class QuickCaptureWindowController: NSWindowController, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         model.targets = loadTargets()
+        let preferred = QuickCaptureDestination.preferred
+        if !model.isSaving, preferred != model.destination {
+            model.destination = preferred
+        }
     }
 
     private func save() {

@@ -10,7 +10,7 @@ struct FlomoConfigurationView: View {
     var body: some View {
         GroupBox("记录 API") {
             VStack(alignment: .leading, spacing: 12) {
-                Text(isConfigured ? "已保存记录 API。可在快速记录中选择 Flomo。" : "粘贴 Flomo 网页版提供的记录 API 链接。")
+                Text(isConfigured ? "已保存记录 API。可在速记中选择 Flomo。" : "粘贴 Flomo 网页版提供的记录 API 链接。")
                 Text("记录 API 需要 Flomo PRO 或 MAX 会员权限。")
                     .font(.callout)
                     .foregroundStyle(.secondary)

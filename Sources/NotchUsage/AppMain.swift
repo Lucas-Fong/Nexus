@@ -1,5 +1,4 @@
 import AppKit
-import Carbon.HIToolbox
 import Combine
 import SwiftUI
 import UniformTypeIdentifiers
@@ -126,9 +125,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let flomoConfigurationStore = FileFlomoConfigurationStore()
     private let quickCaptureHotKey = NotionMeetingNotesGlobalHotKey(identifier: 3)
     private var quickCaptureHotKeyActive = false
-    private static let quickCaptureShortcut = NotionMeetingNotesShortcut(
-        keyCode: UInt32(kVK_ANSI_N), modifiers: UInt32(controlKey | optionKey | shiftKey)
-    )
     private lazy var quickCaptureService = QuickCaptureService(
         flomoStore: flomoConfigurationStore, notionStore: notionMeetingNotesConfigurationStore,
         feishuStore: feishuConfigurationStore, feishuClient: feishuClient
@@ -203,6 +199,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private weak var notionMeetingNotesMenuItem: NSMenuItem?
     private weak var notionNoteMenuItem: NSMenuItem?
+    private weak var quickCaptureAppMenuItem: NSMenuItem?
+    private weak var quickCaptureStatusMenuItem: NSMenuItem?
     private var refreshTimer: Timer?
     private var cliCalendarTimer: Timer?
     private var calendarWakeObserver: AnyCancellable?
@@ -248,9 +246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         _ = registerNotionMeetingNotesHotKey(workspacePreferences.notionMeetingNotesShortcut)
         _ = registerNotionNoteHotKey(workspacePreferences.notionNoteShortcut)
-        quickCaptureHotKeyActive = quickCaptureHotKey.start(shortcut: Self.quickCaptureShortcut) { [weak self] in
-            self?.openQuickCapture()
-        }
+        _ = registerQuickCaptureHotKey(workspacePreferences.quickCaptureShortcut)
         configureApplicationMenu()
         configureStatusItem()
         if LaunchPresentationPolicy.shouldOpenSettings(
@@ -323,7 +319,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let mainMenu = NSMenu()
         let application = NSMenuItem()
         let menu = NSMenu(title: "Nexus")
-        addQuickCaptureItem(to: menu)
+        quickCaptureAppMenuItem = addQuickCaptureItem(to: menu)
         let settings = menu.addItem(
             withTitle: "配置弹出工作台…",
             action: #selector(openPopupWorkspaceSettingsFromMenu),
@@ -357,6 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             notionMeetingNotesMenuItem = nil
             notionNoteMenuItem = nil
+            quickCaptureStatusMenuItem = nil
             return
         }
         guard statusItem == nil else {
@@ -388,7 +385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notionNoteMenuItem = openNote
         updateNotionNoteMenuShortcut()
 
-        addQuickCaptureItem(to: menu)
+        quickCaptureStatusMenuItem = addQuickCaptureItem(to: menu)
 
         let openCodex = menu.addItem(withTitle: "打开 Codex", action: #selector(openCodex), keyEquivalent: "")
         openCodex.isEnabled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex") != nil
@@ -402,11 +399,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = item
     }
 
-    private func addQuickCaptureItem(to menu: NSMenu) {
-        let item = menu.addItem(withTitle: "快速记录…", action: #selector(openQuickCapture), keyEquivalent: "")
+    private func addQuickCaptureItem(to menu: NSMenu) -> NSMenuItem {
+        let item = menu.addItem(withTitle: "速记…", action: #selector(openQuickCapture), keyEquivalent: "")
         item.target = self
+        updateQuickCaptureMenuShortcut(item)
+        return item
+    }
+
+    private func updateQuickCaptureMenuShortcut(_ item: NSMenuItem?) {
+        guard let item else { return }
         if quickCaptureHotKeyActive {
-            applyMenuShortcut(Self.quickCaptureShortcut, to: item)
+            applyMenuShortcut(workspacePreferences.quickCaptureShortcut, to: item)
+        } else {
+            item.keyEquivalent = ""
         }
     }
 
@@ -643,6 +648,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onNoteShortcutChanged: { [weak self] shortcut in
                 self?.updateNotionNoteShortcut(shortcut) ?? false
             },
+            onQuickCaptureShortcutChanged: { [weak self] shortcut in
+                self?.updateQuickCaptureShortcut(shortcut) ?? false
+            },
+            quickCaptureService: quickCaptureService,
+            onOpenQuickCapture: { [weak self] in self?.openQuickCapture() },
             onMeetingNotesConfigurationChanged: { [weak self] in
                 self?.refreshNotionConnectionStatus()
                 self?.prewarmNotionPageCreationMetadata()
@@ -684,6 +694,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notionNoteGlobalHotKey.start(shortcut: shortcut) { [weak self] in
             Task { @MainActor in self?.createNotionNote() }
         }
+    }
+
+    private func registerQuickCaptureHotKey(_ shortcut: NotionMeetingNotesShortcut) -> Bool {
+        quickCaptureHotKeyActive = quickCaptureHotKey.start(shortcut: shortcut) { [weak self] in
+            Task { @MainActor in self?.openQuickCapture() }
+        }
+        return quickCaptureHotKeyActive
+    }
+
+    private func updateQuickCaptureShortcut(_ shortcut: NotionMeetingNotesShortcut) -> Bool {
+        defer {
+            updateQuickCaptureMenuShortcut(quickCaptureAppMenuItem)
+            updateQuickCaptureMenuShortcut(quickCaptureStatusMenuItem)
+        }
+        let previous = workspacePreferences.quickCaptureShortcut
+        guard registerQuickCaptureHotKey(shortcut) else {
+            _ = registerQuickCaptureHotKey(previous)
+            return false
+        }
+        var preferences = workspacePreferences
+        preferences.quickCaptureShortcut = shortcut
+        updateWorkspacePreferences(preferences)
+        return true
     }
 
     private func prewarmNotionPageCreationMetadata() {

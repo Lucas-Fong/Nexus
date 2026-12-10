@@ -11,6 +11,11 @@ public struct NotionMeetingNotesShortcut: Codable, Equatable, Sendable {
         modifiers: UInt32(controlKey | optionKey)
     )
 
+    public static let quickCaptureDefault = NotionMeetingNotesShortcut(
+        keyCode: UInt32(kVK_ANSI_N),
+        modifiers: UInt32(controlKey | optionKey | shiftKey)
+    )
+
     private static let allowedModifiers = UInt32(cmdKey | optionKey | controlKey | shiftKey)
     private static let modifierKeyCodes: Set<UInt32> = [
         UInt32(kVK_Command),

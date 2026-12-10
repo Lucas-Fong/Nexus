@@ -158,6 +158,9 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
         onConfigureTickTick: @escaping () -> Void,
         onMeetingNotesShortcutChanged: @escaping (NotionMeetingNotesShortcut) -> Bool,
         onNoteShortcutChanged: @escaping (NotionMeetingNotesShortcut) -> Bool,
+        onQuickCaptureShortcutChanged: @escaping (NotionMeetingNotesShortcut) -> Bool,
+        quickCaptureService: QuickCaptureService,
+        onOpenQuickCapture: @escaping () -> Void,
         onMeetingNotesConfigurationChanged: @escaping () -> Void,
         onNotionCollectionConfigurationChanged: @escaping () -> Void,
         collectionDestinationStore: any CollectionDestinationStoring,
@@ -193,6 +196,9 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
             onConfigureTickTick: onConfigureTickTick,
             onMeetingNotesShortcutChanged: onMeetingNotesShortcutChanged,
             onNoteShortcutChanged: onNoteShortcutChanged,
+            onQuickCaptureShortcutChanged: onQuickCaptureShortcutChanged,
+            quickCaptureService: quickCaptureService,
+            onOpenQuickCapture: onOpenQuickCapture,
             onMeetingNotesConfigurationChanged: onMeetingNotesConfigurationChanged,
             onNotionCollectionConfigurationChanged: onNotionCollectionConfigurationChanged,
             collectionDestinationStore: collectionDestinationStore,
@@ -263,6 +269,9 @@ private struct PopupWorkspaceSettingsView: View {
     let onConfigureTickTick: () -> Void
     let onMeetingNotesShortcutChanged: (NotionMeetingNotesShortcut) -> Bool
     let onNoteShortcutChanged: (NotionMeetingNotesShortcut) -> Bool
+    let onQuickCaptureShortcutChanged: (NotionMeetingNotesShortcut) -> Bool
+    let quickCaptureService: QuickCaptureService
+    let onOpenQuickCapture: () -> Void
     let onMeetingNotesConfigurationChanged: () -> Void
     let onNotionCollectionConfigurationChanged: () -> Void
     let collectionDestinationStore: any CollectionDestinationStoring
@@ -403,6 +412,14 @@ private struct PopupWorkspaceSettingsView: View {
                 hasFeishuNotesFolder: (try? feishuConfigurationStore.load())?.noteDocumentsEnabled ?? false,
                 onMeetingShortcutChanged: onMeetingNotesShortcutChanged,
                 onNoteShortcutChanged: onNoteShortcutChanged
+            )
+        case .quickCapture:
+            QuickCaptureSettingsView(
+                targets: quickCaptureService.targets(),
+                shortcut: model.preferences.quickCaptureShortcut,
+                onChangeShortcut: onQuickCaptureShortcutChanged,
+                onOpenService: { model.selectedSection = $0 },
+                onOpenQuickCapture: onOpenQuickCapture
             )
         case .notion:
             NotionMeetingNotesConfigurationView(

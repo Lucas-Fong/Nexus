@@ -99,6 +99,21 @@ enum PopupWorkspacePreferencesTests {
             try store.save(updated)
             TestCase.expectEqual(try store.load(), updated)
         }
+        TestCase.run("旧版设置沿用速记默认快捷键，用户选的新快捷键可读回") {
+            let initialData = try JSONEncoder().encode(PopupWorkspacePreferences.default)
+            var legacy = try JSONSerialization.jsonObject(with: initialData) as? [String: Any] ?? [:]
+            legacy.removeValue(forKey: "quickCaptureShortcut")
+            let legacyData = try JSONSerialization.data(withJSONObject: legacy)
+            var preferences = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: legacyData)
+            TestCase.expectEqual(preferences.quickCaptureShortcut.compactDisplayName, "⌃⌥⇧N")
+            let chosen = NotionMeetingNotesShortcut(keyCode: UInt32(kVK_ANSI_J), modifiers: UInt32(controlKey | shiftKey))
+            preferences.quickCaptureShortcut = chosen
+            let (defaults, suiteName) = makeDefaults()
+            defer { removeDefaults(defaults, suiteName: suiteName) }
+            let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+            try store.save(preferences)
+            TestCase.expectEqual(try store.load().quickCaptureShortcut, chosen)
+        }
         TestCase.run("workspace settings default and persist Codex task composer visibility") {
             codexComposerVisibilityDefaultsAndRoundTrips()
         }
