@@ -49,7 +49,8 @@ struct QuickCaptureService {
             }
             let document = try await feishuClient.createQuickCaptureDocument(note, configuration: configuration)
             if document.contentAdded { return .saved(document.url) }
-            return .incomplete(document.url, "飞书文档已创建。正文写入未确认，请打开文档检查。")
+            let contents = note.images.isEmpty ? "正文" : "正文或图片"
+            return .incomplete(document.url, "飞书文档已创建。\(contents)写入未确认，请打开文档检查。")
         }
     }
 

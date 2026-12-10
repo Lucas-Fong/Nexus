@@ -7,6 +7,7 @@ public enum FlomoQuickCaptureError: LocalizedError, Equatable, Sendable {
     case http(Int)
     case serviceRejected(Int)
     case unconfirmed
+    case imagesUnsupported
 
     public var errorDescription: String? {
         switch self {
@@ -16,6 +17,8 @@ public enum FlomoQuickCaptureError: LocalizedError, Equatable, Sendable {
             "Flomo 未能验证记录 API。请从 Flomo 网页版重新复制专属链接。"
         case .membershipRequired:
             "这个 Flomo 账号暂无记录 API 权限。此功能需要 PRO 或 MAX 会员。"
+        case .imagesUnsupported:
+            "Flomo 记录 API 仅支持文字。要保存图片，请在速记设置中选择 Notion 或飞书。"
         case let .http(status) where (400..<500).contains(status):
             "Flomo 拒绝了请求（HTTP \(status)）。请在「工具 → Flomo」检查记录 API。"
         case let .serviceRejected(code):
@@ -93,6 +96,7 @@ public struct FlomoQuickCaptureClient: Sendable {
     }
 
     public func save(_ note: QuickCaptureNote, to webhook: URL) async throws {
+        guard note.images.isEmpty else { throw FlomoQuickCaptureError.imagesUnsupported }
         guard let url = Self.webhookURL(from: webhook.absoluteString) else { throw FlomoQuickCaptureError.invalidWebhook }
         var request = URLRequest(url: url, timeoutInterval: 20)
         request.httpMethod = "POST"

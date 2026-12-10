@@ -10,6 +10,21 @@ enum QuickCaptureTests {
             TestCase.expectEqual(note.text, "  第一行\n\n第二行 😀 #灵感  ")
         }
 
+        TestCase.run("速记允许纯图片，并校验图片格式及张数") {
+            let image = try QuickCaptureImage(data: png)
+            let note = try QuickCaptureNote("", images: [image])
+            TestCase.expectEqual(note.title, "图片速记")
+            TestCase.expectEqual(note.images.first?.mimeType, "image/png")
+            do {
+                _ = try QuickCaptureImage(data: Data("not an image".utf8))
+                TestCase.expectEqual("拒绝", "非图片被接收")
+            } catch QuickCaptureImage.ValidationError.unsupportedFormat {}
+            do {
+                _ = try QuickCaptureNote("正文", images: Array(repeating: image, count: QuickCaptureNote.maximumImages + 1))
+                TestCase.expectEqual("拒绝", "超出张数仍被接收")
+            } catch QuickCaptureNote.ValidationError.tooManyImages {}
+        }
+
         await TestCase.run("Flomo 仅向官方记录地址提交正文，并检查业务状态") {
             let note = try QuickCaptureNote("中文\n#灵感")
             let transport = QuickCaptureFixture([(#"{"code":0}"#, 200), (#"{"code":1,"message":"private"}"#, 200)])
@@ -17,6 +32,10 @@ enum QuickCaptureTests {
                 try await transport.sendResponse(request)
             }
             let endpoint = URL(string: "https://flomoapp.com/iwh/M0000/example/")!
+            do {
+                try await client.save(QuickCaptureNote("中文", images: [QuickCaptureImage(data: png)]), to: endpoint)
+                TestCase.expectEqual("拒绝", "图片被静默丢弃")
+            } catch FlomoQuickCaptureError.imagesUnsupported {}
             try await client.save(note, to: endpoint)
             do {
                 try await client.save(note, to: endpoint)
@@ -128,7 +147,72 @@ enum QuickCaptureTests {
             let elements = (children?.first?["text"] as? [String: [[String: Any]]])?["elements"]
             TestCase.expectEqual(elements?.first?["text_run"] as? [String: String], ["content": "灵感\n第二段"])
         }
+
+        await TestCase.run("Notion 速记上传图片原始数据并把图片块随正文写入页面") {
+            let id = "b1db1f57-62b5-47d7-99e7-e2a4a954cec2"
+            let pending = #"{"object":"file_upload","id":"\#(id)","status":"pending"}"#
+            let configuration = NotionMeetingNotesConfiguration(
+                token: "test-token", dataSourceID: "0e1f5c13-8b6b-4d43-8059-0f6ebf92228e",
+                dataSourceTitle: "笔记库", titleProperty: "名称"
+            )
+            let note = try QuickCaptureNote("配图笔记", images: [QuickCaptureImage(data: png)])
+            let transport = QuickCaptureFixture([
+                (pending, 200),
+                (#"{"object":"file_upload","id":"\#(id)","status":"uploaded"}"#, 200),
+                (#"{"object":"page","url":"https://www.notion.so/4a51685d39204318b4d02078e937add1"}"#, 200)
+            ])
+            _ = try await NotionNotePageCreator(transport: transport).createQuickCapturePage(note, configuration: configuration)
+            let requests = await transport.requests
+            TestCase.expectEqual(requests.map { $0.url?.path }, ["/v1/file_uploads", "/v1/file_uploads/\(id)/send", "/v1/pages"])
+            guard requests.count == 3 else { return }
+            TestCase.expectEqual(try body(requests[0])["content_type"] as? String, "image/png")
+            TestCase.expectEqual(requests[1].httpBody?.range(of: png) != nil, true)
+            let children = try body(requests[2])["children"] as? [[String: Any]]
+            TestCase.expectEqual(children?.compactMap { $0["type"] as? String }, ["paragraph", "image"])
+            let image = children?.last?["image"] as? [String: Any]
+            TestCase.expectEqual(image?["file_upload"] as? [String: String], ["id": id])
+
+            let failed = QuickCaptureFixture([(pending, 200), (pending, 200)])
+            do {
+                _ = try await NotionNotePageCreator(transport: failed).createQuickCapturePage(note, configuration: configuration)
+                TestCase.expectEqual("拒绝", "上传未完成却创建页面")
+            } catch NotionMeetingNotesPageCreationError.malformedResponse {}
+            TestCase.expectEqual(await failed.requests.count, 2)
+        }
+
+        await TestCase.run("飞书纯图片速记上传数据到对应图片块并写入素材 token") {
+            let transport = QuickCaptureFixture([
+                (#"{"code":0,"tenant_access_token":"test-token"}"#, 200),
+                (#"{"code":0,"data":{"document":{"document_id":"docTest"}}}"#, 200),
+                (#"{"code":0,"data":{"children":[{"block_id":"blockImage"}]}}"#, 200),
+                (#"{"code":0,"data":{"file_token":"imageToken"}}"#, 200),
+                (#"{"code":0,"data":{"block":{"block_id":"blockImage"}}}"#, 200)
+            ])
+            let configuration = FeishuConfiguration(
+                appID: "cli_example", appSecret: "test-secret", tableURL: "",
+                folderURL: "https://team.feishu.cn/drive/folder/fldNotes"
+            )
+            let client = FeishuClient { request in try await transport.sendResponse(request) }
+            let result = try await client.createQuickCaptureDocument(
+                QuickCaptureNote("", images: [QuickCaptureImage(data: png)]), configuration: configuration
+            )
+            TestCase.expectEqual(result.contentAdded, true)
+            let requests = await transport.requests
+            TestCase.expectEqual(requests.count, 5)
+            guard requests.count == 5 else { return }
+            let children = try body(requests[2])["children"] as? [[String: Any]]
+            TestCase.expectEqual(children?.compactMap { $0["block_type"] as? Int }, [27])
+            TestCase.expectEqual(requests[3].url?.path, "/open-apis/drive/v1/medias/upload_all")
+            TestCase.expectEqual(requests[3].httpBody?.range(of: png) != nil, true)
+            TestCase.expectEqual(requests[4].httpMethod, "PATCH")
+            TestCase.expectEqual(requests[4].url?.lastPathComponent, "blockImage")
+            TestCase.expectEqual(try body(requests[4])["replace_image"] as? [String: String], ["token": "imageToken"])
+        }
     }
+
+    private static let png = Data(base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg=="
+    )!
 
     private static func body(_ request: URLRequest) throws -> [String: Any] {
         guard let data = request.httpBody,

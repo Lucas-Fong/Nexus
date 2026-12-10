@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import NotchUsageCore
+import UniformTypeIdentifiers
 
 enum QuickCaptureDestination: String, CaseIterable, Identifiable {
     case flomo = "Flomo"
@@ -35,6 +36,7 @@ final class QuickCaptureModel: ObservableObject {
     @Published private(set) var isExpanded = false
     @Published private(set) var focusRequest: UUID?
     @Published private(set) var destination: QuickCaptureDestination
+    @Published private(set) var images: [QuickCaptureImage] = []
     @Published var draft = "" {
         didSet {
             if wasSaved {
@@ -66,11 +68,17 @@ final class QuickCaptureModel: ObservableObject {
     }
 
     var tooLong: Bool { draft.utf16.count > QuickCaptureNote.maximumLength }
-    var hasNotice: Bool { notice != nil || tooLong }
+    var imageDestinationUnsupported: Bool { destination == .flomo && !images.isEmpty }
+    var visibleNotice: String? {
+        if tooLong { return "最多 \(QuickCaptureNote.maximumLength) 字符" }
+        if imageDestinationUnsupported { return FlomoQuickCaptureError.imagesUnsupported.errorDescription }
+        return notice
+    }
+    var hasNotice: Bool { visibleNotice != nil }
     var hasConfiguredDestination: Bool { targets[destination] != nil }
     var canSave: Bool {
-        !isSaving && hasConfiguredDestination && !tooLong &&
-            !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !isSaving && hasConfiguredDestination && !tooLong && !imageDestinationUnsupported &&
+            (!images.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     func rowHovered(_ hovering: Bool) {
@@ -108,9 +116,54 @@ final class QuickCaptureModel: ObservableObject {
         focusRequest = nil
     }
 
+    func pasteImages(from pasteboard: NSPasteboard) -> Bool {
+        guard !isSaving else { return false }
+        let imageTypes = [UTType.png, .jpeg, .gif, .webP, .tiff].map { NSPasteboard.PasteboardType($0.identifier) }
+        var handled = false
+        var issue: String?
+        var added: [QuickCaptureImage] = []
+        for item in pasteboard.pasteboardItems ?? [] {
+            let fileURL = item.string(forType: .fileURL).flatMap(URL.init(string:))
+            let imageType = imageTypes.first(where: item.types.contains)
+            guard fileURL?.isFileURL == true || imageType != nil else { continue }
+            handled = true
+            guard images.count + added.count < QuickCaptureNote.maximumImages else {
+                issue = "一条速记最多添加 \(QuickCaptureNote.maximumImages) 张图片。"
+                break
+            }
+            do {
+                if let fileURL, fileURL.isFileURL {
+                    added.append(try QuickCaptureImage(contentsOf: fileURL))
+                } else if let imageType, let data = item.data(forType: imageType) {
+                    added.append(try QuickCaptureImage(data: data))
+                } else {
+                    issue = "未能读取剪贴板里的图片。"
+                }
+            } catch let error as QuickCaptureImage.ValidationError {
+                issue = error.errorDescription
+            } catch {
+                issue = "未能读取剪贴板里的图片。"
+            }
+        }
+        if handled {
+            if wasSaved { documentURL = nil }
+            wasSaved = false
+            notice = issue
+            images.append(contentsOf: added)
+        }
+        return handled
+    }
+
+    func removeImage(_ id: UUID) {
+        guard !isSaving else { return }
+        images.removeAll { $0.id == id }
+        if documentURL == nil { notice = nil }
+    }
+
     func save() {
         let editor = NSApp.keyWindow?.firstResponder as? QuickCaptureTextView
-        guard !isSaving, editor?.hasMarkedText() != true, let note = try? QuickCaptureNote(draft) else { return }
+        guard !isSaving, !imageDestinationUnsupported, editor?.hasMarkedText() != true,
+              let note = try? QuickCaptureNote(draft, images: images) else { return }
         refreshTargets()
         guard hasConfiguredDestination else { return }
         let destination = self.destination
@@ -124,6 +177,7 @@ final class QuickCaptureModel: ObservableObject {
                 switch try await saveNote(note, destination) {
                 case let .saved(url):
                     draft = ""
+                    images = []
                     notice = "已保存至 \(destination.rawValue)"
                     documentURL = url
                     wasSaved = true
@@ -154,7 +208,8 @@ struct QuickCaptureComposer: View {
             ZStack(alignment: .topLeading) {
                 QuickCaptureEditor(
                     text: $model.draft, isEditable: !model.isSaving, focusRequest: model.focusRequest,
-                    activate: activateEditor, onSave: model.save, onClose: onClose
+                    activate: activateEditor, onSave: model.save, onClose: onClose,
+                    onPasteImages: model.pasteImages(from:)
                 )
                 if model.draft.isEmpty {
                     Text("现在的想法是…")
@@ -175,8 +230,7 @@ struct QuickCaptureComposer: View {
                     .allowsHitTesting(false)
             }
 
-            if model.hasNotice {
-                let notice = model.tooLong ? "最多 \(QuickCaptureNote.maximumLength) 字符" : model.notice ?? ""
+            if let notice = model.visibleNotice {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Label(notice, systemImage: model.wasSaved ? "checkmark.circle" : "exclamationmark.circle")
                         .foregroundStyle(model.wasSaved ? Color.secondary : Color.orange)
@@ -192,12 +246,23 @@ struct QuickCaptureComposer: View {
                 .frame(height: NotchCardLayout.quickCaptureNoticeHeight, alignment: .leading)
             }
 
-            HStack {
-                if !model.hasConfiguredDestination {
+            HStack(spacing: 8) {
+                if !model.images.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 5) {
+                            ForEach(Array(model.images.enumerated()), id: \.element.id) { index, image in
+                                imageThumbnail(image, number: index + 1)
+                            }
+                        }
+                    }
+                    .accessibilityLabel("图片附件")
+                }
+                if !model.hasConfiguredDestination || model.imageDestinationUnsupported {
                     Button("配置保存去向", action: onSettings)
                         .buttonStyle(.link)
+                        .fixedSize()
                 }
-                Spacer()
+                if model.images.isEmpty { Spacer(minLength: 0) }
                 Button(action: model.save) {
                     if model.isSaving {
                         ProgressView().controlSize(.small)
@@ -213,6 +278,34 @@ struct QuickCaptureComposer: View {
             .frame(height: NotchCardLayout.quickCaptureToolbarHeight)
         }
     }
+
+    private func imageThumbnail(_ image: QuickCaptureImage, number: Int) -> some View {
+        HStack(spacing: 4) {
+            if let preview = NSImage(data: image.data) {
+                Image(nsImage: preview)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 25, height: 22)
+                    .clipShape(.rect(cornerRadius: 3))
+                    .accessibilityLabel("图片 \(number)")
+            }
+            Button {
+                model.removeImage(image.id)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 15, height: NotchCardLayout.quickCaptureToolbarHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(model.isSaving)
+            .help("移除图片 \(number)")
+            .accessibilityLabel("移除图片 \(number)")
+        }
+        .padding(.horizontal, 3)
+        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 5))
+    }
 }
 
 private struct QuickCaptureEditor: NSViewRepresentable {
@@ -222,6 +315,7 @@ private struct QuickCaptureEditor: NSViewRepresentable {
     let activate: () -> Bool
     let onSave: () -> Void
     let onClose: () -> Void
+    let onPasteImages: (NSPasteboard) -> Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
 
@@ -247,6 +341,7 @@ private struct QuickCaptureEditor: NSViewRepresentable {
         editor.activate = activate
         editor.onSave = onSave
         editor.onClose = onClose
+        editor.onPasteImages = onPasteImages
         editor.isEditable = isEditable
         if !editor.hasMarkedText(), editor.string != text { editor.string = text }
         guard context.coordinator.focusRequest != focusRequest else { return }
@@ -276,6 +371,7 @@ final class QuickCaptureTextView: NSTextView {
     var activate: (() -> Bool)?
     var onSave: (() -> Void)?
     var onClose: (() -> Void)?
+    var onPasteImages: ((NSPasteboard) -> Bool)?
 
     override func mouseDown(with event: NSEvent) {
         guard activate?() != false else { return }
@@ -299,5 +395,11 @@ final class QuickCaptureTextView: NSTextView {
 
     override func keyDown(with event: NSEvent) {
         if !handleQuickCaptureKey(event) { super.keyDown(with: event) }
+    }
+
+    override func paste(_ sender: Any?) {
+        guard isEditable else { return }
+        if !hasMarkedText(), onPasteImages?(.general) == true { return }
+        super.paste(sender)
     }
 }
