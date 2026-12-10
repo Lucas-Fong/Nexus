@@ -356,19 +356,11 @@ private struct QuickCaptureEditor: NSViewRepresentable {
         editor.onPasteImages = onPasteImages
         editor.isEditable = isEditable
         if !editor.hasMarkedText(), editor.string != text { editor.string = text }
-        guard context.coordinator.focusRequest != focusRequest else { return }
-        context.coordinator.focusRequest = focusRequest
-        guard focusRequest != nil else { return }
-        DispatchQueue.main.async { [weak editor, weak coordinator = context.coordinator] in
-            guard coordinator?.focusRequest == focusRequest,
-                  let editor, let window = editor.window, window.isKeyWindow else { return }
-            window.makeFirstResponder(editor)
-        }
+        editor.requestFocus(focusRequest)
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var text: Binding<String>
-        var focusRequest: UUID?
 
         init(text: Binding<String>) { self.text = text }
 
@@ -386,6 +378,44 @@ final class QuickCaptureTextView: NSTextView {
     var onClose: (() -> Void)?
     var onPasteImages: ((NSPasteboard) -> Bool)?
     var saveShortcut = NotionMeetingNotesShortcut.quickCaptureSaveDefault
+    private var requestedFocus: UUID?
+    private var appliedFocus: UUID?
+
+    func requestFocus(_ request: UUID?) {
+        guard requestedFocus != request else { return }
+        requestedFocus = request
+        applyPendingFocus()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if let window {
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: window)
+        }
+        super.viewWillMove(toWindow: newWindow)
+        if let newWindow {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(windowBecameKey(_:)), name: NSWindow.didBecomeKeyNotification, object: newWindow
+            )
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyPendingFocus()
+    }
+
+    @objc private func windowBecameKey(_ notification: Notification) {
+        applyPendingFocus()
+    }
+
+    private func applyPendingFocus() {
+        guard let request = requestedFocus, request != appliedFocus else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, requestedFocus == request, appliedFocus != request,
+                  let window, window.isKeyWindow, window.makeFirstResponder(self) else { return }
+            appliedFocus = request
+        }
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
