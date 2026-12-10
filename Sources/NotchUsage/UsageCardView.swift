@@ -117,7 +117,7 @@ struct UsageCardView: View {
     let onOpenQuickCapture: () -> Void
     let onCloseQuickCapture: () -> Void
     let onActivateQuickCapture: () -> Bool
-    let onOpenQuickCaptureSettings: (PopupWorkspaceSettingsSection) -> Void
+    let onOpenQuickCaptureSettings: () -> Void
     let onOpenCalendarSettings: () -> Void
     let onRefreshCalendar: () -> Void
     let onOpenCalendarEvent: (WorkspaceCalendarEvent, WorkspaceCalendarProvider) -> Void
@@ -171,7 +171,7 @@ struct UsageCardView: View {
         onOpenQuickCapture: @escaping () -> Void = {},
         onCloseQuickCapture: @escaping () -> Void = {},
         onActivateQuickCapture: @escaping () -> Bool = { true },
-        onOpenQuickCaptureSettings: @escaping (PopupWorkspaceSettingsSection) -> Void = { _ in },
+        onOpenQuickCaptureSettings: @escaping () -> Void = {},
         onOpenCalendarSettings: @escaping () -> Void = {},
         onRefreshCalendar: @escaping () -> Void = {},
         onOpenCalendarEvent: @escaping (WorkspaceCalendarEvent, WorkspaceCalendarProvider) -> Void = { _, _ in },

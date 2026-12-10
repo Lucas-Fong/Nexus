@@ -11,10 +11,6 @@ enum QuickCaptureDestination: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
-    static var preferred: Self {
-        UserDefaults.standard.string(forKey: preferenceKey).flatMap(Self.init(rawValue:)) ?? .flomo
-    }
-
     var settings: PopupWorkspaceSettingsSection {
         switch self {
         case .flomo: .flomo
@@ -31,20 +27,14 @@ enum QuickCaptureResult {
 
 @MainActor
 final class QuickCaptureModel: ObservableObject {
+    private let defaults: UserDefaults
     private let loadTargets: () -> [QuickCaptureDestination: String]
     private let saveNote: (QuickCaptureNote, QuickCaptureDestination) async throws -> QuickCaptureResult
     private let hover = HoverVisibilityMachine()
 
     @Published private(set) var isExpanded = false
     @Published private(set) var focusRequest: UUID?
-    @Published var destination = QuickCaptureDestination.preferred {
-        didSet {
-            guard oldValue != destination else { return }
-            UserDefaults.standard.set(destination.rawValue, forKey: QuickCaptureDestination.preferenceKey)
-            notice = nil
-            documentURL = nil
-        }
-    }
+    @Published private(set) var destination: QuickCaptureDestination
     @Published var draft = "" {
         didSet {
             if wasSaved {
@@ -54,18 +44,22 @@ final class QuickCaptureModel: ObservableObject {
             }
         }
     }
-    @Published var targets: [QuickCaptureDestination: String] = [:]
+    @Published private(set) var targets: [QuickCaptureDestination: String] = [:]
     @Published var isSaving = false
     @Published var notice: String?
     @Published var documentURL: URL?
     @Published var wasSaved = false
 
     init(
+        defaults: UserDefaults = .standard,
         loadTargets: @escaping () -> [QuickCaptureDestination: String],
         saveNote: @escaping (QuickCaptureNote, QuickCaptureDestination) async throws -> QuickCaptureResult
     ) {
+        self.defaults = defaults
         self.loadTargets = loadTargets
         self.saveNote = saveNote
+        destination = defaults.string(forKey: QuickCaptureDestination.preferenceKey)
+            .flatMap(QuickCaptureDestination.init(rawValue:)) ?? .flomo
         hover.onVisibilityChanged = { [weak self] isVisible in
             if isVisible { self?.expand(focusEditor: false) }
         }
@@ -73,8 +67,9 @@ final class QuickCaptureModel: ObservableObject {
 
     var tooLong: Bool { draft.utf16.count > QuickCaptureNote.maximumLength }
     var hasNotice: Bool { notice != nil || tooLong }
+    var hasConfiguredDestination: Bool { targets[destination] != nil }
     var canSave: Bool {
-        !isSaving && targets[destination] != nil && !tooLong &&
+        !isSaving && hasConfiguredDestination && !tooLong &&
             !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -86,11 +81,22 @@ final class QuickCaptureModel: ObservableObject {
         }
     }
 
+    func setDestination(_ destination: QuickCaptureDestination) {
+        guard self.destination != destination else { return }
+        defaults.set(destination.rawValue, forKey: QuickCaptureDestination.preferenceKey)
+        self.destination = destination
+        notice = nil
+        documentURL = nil
+        wasSaved = false
+    }
+
+    func refreshTargets() {
+        targets = loadTargets()
+    }
+
     func expand(focusEditor: Bool) {
         hover.dismiss()
-        targets = loadTargets()
-        let preferred = QuickCaptureDestination.preferred
-        if !isSaving, preferred != destination { destination = preferred }
+        refreshTargets()
         isExpanded = true
         if focusEditor { focusRequest = UUID() }
     }
@@ -104,7 +110,9 @@ final class QuickCaptureModel: ObservableObject {
 
     func save() {
         let editor = NSApp.keyWindow?.firstResponder as? QuickCaptureTextView
-        guard canSave, editor?.hasMarkedText() != true, let note = try? QuickCaptureNote(draft) else { return }
+        guard !isSaving, editor?.hasMarkedText() != true, let note = try? QuickCaptureNote(draft) else { return }
+        refreshTargets()
+        guard hasConfiguredDestination else { return }
         let destination = self.destination
         isSaving = true
         notice = nil
@@ -139,7 +147,7 @@ struct QuickCaptureComposer: View {
     @ObservedObject var model: QuickCaptureModel
     let activateEditor: () -> Bool
     let onClose: () -> Void
-    let onSettings: (PopupWorkspaceSettingsSection) -> Void
+    let onSettings: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: NotchCardLayout.composerSpacing) {
@@ -184,27 +192,12 @@ struct QuickCaptureComposer: View {
                 .frame(height: NotchCardLayout.quickCaptureNoticeHeight, alignment: .leading)
             }
 
-            HStack(spacing: 10) {
-                Picker("保存到", selection: $model.destination) {
-                    ForEach(QuickCaptureDestination.allCases) { destination in
-                        Text(destination.rawValue).tag(destination)
-                    }
-                }
-                .fixedSize()
-                .disabled(model.isSaving)
-
-                if let target = model.targets[model.destination] {
-                    Text(target)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(target)
-                } else {
-                    Button("去配置") { onSettings(model.destination.settings) }
+            HStack {
+                if !model.hasConfiguredDestination {
+                    Button("配置保存去向", action: onSettings)
                         .buttonStyle(.link)
                 }
-                Spacer(minLength: 4)
+                Spacer()
                 Button(action: model.save) {
                     if model.isSaving {
                         ProgressView().controlSize(.small)

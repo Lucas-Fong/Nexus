@@ -661,7 +661,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onQuickCaptureShortcutChanged: { [weak self] shortcut in
                 self?.updateQuickCaptureShortcut(shortcut) ?? false
             },
-            quickCaptureService: quickCaptureService,
+            quickCaptureModel: quickCaptureModel,
             onOpenQuickCapture: { [weak self] in self?.openQuickCapture() },
             onMeetingNotesConfigurationChanged: { [weak self] in
                 self?.refreshNotionConnectionStatus()
@@ -1751,9 +1751,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onOpenQuickCapture: { [weak self] in self?.openQuickCapture() },
                 onCloseQuickCapture: { [weak self] in self?.closeQuickCapture() },
                 onActivateQuickCapture: { [weak self] in self?.overlay.showCardForEditing() ?? false },
-                onOpenQuickCaptureSettings: { [weak self] section in
+                onOpenQuickCaptureSettings: { [weak self] in
                     self?.overlay.dismissCardAfterAction()
-                    self?.openPopupWorkspaceSettings(section: section)
+                    self?.openPopupWorkspaceSettings(section: .quickCapture)
                 },
                 onOpenCalendarSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .calendar) },
                 onRefreshCalendar: { [weak self] in self?.refreshWorkspaceCalendar(force: true) },

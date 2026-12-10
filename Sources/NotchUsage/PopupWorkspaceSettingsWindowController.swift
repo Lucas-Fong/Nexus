@@ -159,7 +159,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
         onMeetingNotesShortcutChanged: @escaping (NotionMeetingNotesShortcut) -> Bool,
         onNoteShortcutChanged: @escaping (NotionMeetingNotesShortcut) -> Bool,
         onQuickCaptureShortcutChanged: @escaping (NotionMeetingNotesShortcut) -> Bool,
-        quickCaptureService: QuickCaptureService,
+        quickCaptureModel: QuickCaptureModel,
         onOpenQuickCapture: @escaping () -> Void,
         onMeetingNotesConfigurationChanged: @escaping () -> Void,
         onNotionCollectionConfigurationChanged: @escaping () -> Void,
@@ -197,7 +197,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
             onMeetingNotesShortcutChanged: onMeetingNotesShortcutChanged,
             onNoteShortcutChanged: onNoteShortcutChanged,
             onQuickCaptureShortcutChanged: onQuickCaptureShortcutChanged,
-            quickCaptureService: quickCaptureService,
+            quickCaptureModel: quickCaptureModel,
             onOpenQuickCapture: onOpenQuickCapture,
             onMeetingNotesConfigurationChanged: onMeetingNotesConfigurationChanged,
             onNotionCollectionConfigurationChanged: onNotionCollectionConfigurationChanged,
@@ -270,7 +270,7 @@ private struct PopupWorkspaceSettingsView: View {
     let onMeetingNotesShortcutChanged: (NotionMeetingNotesShortcut) -> Bool
     let onNoteShortcutChanged: (NotionMeetingNotesShortcut) -> Bool
     let onQuickCaptureShortcutChanged: (NotionMeetingNotesShortcut) -> Bool
-    let quickCaptureService: QuickCaptureService
+    let quickCaptureModel: QuickCaptureModel
     let onOpenQuickCapture: () -> Void
     let onMeetingNotesConfigurationChanged: () -> Void
     let onNotionCollectionConfigurationChanged: () -> Void
@@ -415,7 +415,7 @@ private struct PopupWorkspaceSettingsView: View {
             )
         case .quickCapture:
             QuickCaptureSettingsView(
-                targets: quickCaptureService.targets(),
+                captureModel: quickCaptureModel,
                 shortcut: model.preferences.quickCaptureShortcut,
                 onChangeShortcut: onQuickCaptureShortcutChanged,
                 onOpenService: { model.selectedSection = $0 },

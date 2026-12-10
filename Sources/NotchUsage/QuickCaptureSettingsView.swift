@@ -2,36 +2,37 @@ import SwiftUI
 import NotchUsageCore
 
 struct QuickCaptureSettingsView: View {
-    let targets: [QuickCaptureDestination: String]
+    @ObservedObject var captureModel: QuickCaptureModel
     let shortcut: NotionMeetingNotesShortcut
     let onChangeShortcut: (NotionMeetingNotesShortcut) -> Bool
     let onOpenService: (PopupWorkspaceSettingsSection) -> Void
     let onOpenQuickCapture: () -> Void
 
-    @AppStorage(QuickCaptureDestination.preferenceKey) private var destination: QuickCaptureDestination = .flomo
     @State private var shortcutConflict = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             GroupBox("保存去向") {
                 VStack(alignment: .leading, spacing: 8) {
-                    Picker("打开时保存到", selection: $destination) {
+                    Picker("保存到", selection: Binding<QuickCaptureDestination>(
+                        get: { captureModel.destination },
+                        set: { captureModel.setDestination($0) }
+                    )) {
                         ForEach(QuickCaptureDestination.allCases) { target in
                             Text(target.rawValue).tag(target)
                         }
                     }
                     .pickerStyle(.segmented)
                     HStack {
-                        Text(targets[destination] ?? "尚未配置保存去向")
+                        Text(captureModel.targets[captureModel.destination] ?? "尚未配置保存去向")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
                         Spacer()
-                        Button("配置 \(destination.rawValue)") { onOpenService(destination.settings) }
+                        Button("配置 \(captureModel.destination.rawValue)") {
+                            onOpenService(captureModel.destination.settings)
+                        }
                     }
-                    Text("在工作台的速记切换去向时，这里会同步更新。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 4)
@@ -56,6 +57,7 @@ struct QuickCaptureSettingsView: View {
             Button("打开速记", action: onOpenQuickCapture)
                 .buttonStyle(.borderedProminent)
         }
+        .onAppear(perform: captureModel.refreshTargets)
     }
 
     private func updateShortcut(_ candidate: NotionMeetingNotesShortcut) {
