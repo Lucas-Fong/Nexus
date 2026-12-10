@@ -395,7 +395,6 @@ struct UsageCardView: View {
                 switch section {
                 case .aiChat: aiChatSection
                 case .tickTick: tickTickSection
-                case .notion: notionSection
                 case .calendar: calendarSection
                 case .quickCapture: quickCaptureSection
                 }
@@ -423,11 +422,9 @@ struct UsageCardView: View {
         let fontSize: WorkspaceFontSize = switch section {
         case .aiChat, .quickCapture: .standard
         case .tickTick: tickTickFontSize
-        case .notion: notionFontSize
         case .calendar: calendarFontSize
         }
         let title = switch section {
-        case .notion: preferences.notesProvider.title
         case .quickCapture: "工作台"
         default: section.title
         }
@@ -496,13 +493,11 @@ struct UsageCardView: View {
                 return sources.map { ($0.settingsSection.rawValue, chatStatus($0)) }
             case .tickTick:
                 return [(section.title, tickTickStatus)]
-            case .notion:
-                return [(preferences.notesProvider.title, notionStatus)]
             case .calendar:
                 let title = usesLocalCalendar ? "本地日历" : "企业微信日历"
                 return [(title, calendarStatus)]
             case .quickCapture:
-                return []
+                return preferences.showsWorkspaceNoteActions ? [(preferences.notesProvider.title, notionStatus)] : []
             }
         }
         let summary = WorkspaceStatus.summary(of: statuses.map(\.status.state))
@@ -821,28 +816,30 @@ struct UsageCardView: View {
 
     private var quickCaptureSection: some View {
         VStack(alignment: .leading, spacing: NotchCardLayout.cardSectionSpacing) {
-            Button(action: quickCaptureModel.isExpanded ? onCloseQuickCapture : onOpenQuickCapture) {
-                HStack(spacing: 8) {
-                    Label("速记", systemImage: "square.and.pencil")
-                        .font(.system(size: 12, weight: .medium))
-                    Spacer(minLength: 8)
-                    Image(systemName: quickCaptureModel.isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.secondary)
+            HStack(spacing: 4) {
+                quickCaptureButton
+                if preferences.showsWorkspaceNoteActions {
+                    workspaceNoteButton(
+                        "笔记", shortcut: preferences.notionNoteShortcut, action: onCreateNotionNote
+                    )
+                    workspaceNoteButton(
+                        "会议纪要", shortcut: preferences.notionMeetingNotesShortcut, action: onCreateNotionMeetingRecord
+                    )
+                    Spacer(minLength: 0)
+                    Button(action: onCollectClipboard) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.system(size: 13))
+                            .frame(width: 32, height: NotchCardLayout.quickCaptureRowHeight)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("识别剪贴板中的链接、文字或图片")
+                    .help("公开网页链接用于收藏。待办识别会把文字发给已配置的模型，图片原图在本机处理。")
+                } else {
+                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 10)
-                .frame(maxWidth: .infinity)
-                .frame(height: NotchCardLayout.quickCaptureRowHeight)
-                .background(cardForeground.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .onHover(perform: quickCaptureModel.rowHovered)
-            .onDisappear { quickCaptureModel.rowHovered(false) }
-            .help(quickCaptureModel.isExpanded ? "收起速记" : "打开速记（\(preferences.quickCaptureShortcut.compactDisplayName)）")
-            .accessibilityLabel("速记")
-            .accessibilityValue(quickCaptureModel.isExpanded ? "已展开" : "已收起")
-            .accessibilityIdentifier("workspace-quick-capture")
+            .frame(height: NotchCardLayout.quickCaptureRowHeight)
 
             if quickCaptureModel.isExpanded {
                 QuickCaptureComposer(
@@ -852,87 +849,51 @@ struct UsageCardView: View {
                     onSettings: onOpenQuickCaptureSettings
                 )
             }
+            if preferences.showsWorkspaceNoteActions, collectionStatusModel.state.showsBottomStatus {
+                collectionStatus
+            }
         }
         .id(WorkspaceCardSection.quickCapture)
     }
 
-    private var notionSection: some View {
-        VStack(alignment: .leading, spacing: NotchCardLayout.cardSectionSpacing) {
-            ForEach(
-                NotionQuickSectionLayout.rows(hasCollectionStatus: collectionStatusModel.state.showsBottomStatus),
-                id: \.self
-            ) { row in
-                switch row {
-                case .quickActions: notionQuickNoteFooter
-                case .collectionStatus: collectionStatus
-                }
+    private var quickCaptureButton: some View {
+        Button(action: quickCaptureModel.isExpanded ? onCloseQuickCapture : onOpenQuickCapture) {
+            HStack(spacing: 5) {
+                Label("速记", systemImage: "square.and.pencil")
+                    .font(.system(size: 12, weight: .medium))
+                Image(systemName: quickCaptureModel.isExpanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
             }
+            .padding(.horizontal, 8)
+            .frame(height: NotchCardLayout.quickCaptureRowHeight)
+            .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 5))
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .onHover(perform: quickCaptureModel.rowHovered)
+        .onDisappear { quickCaptureModel.rowHovered(false) }
+        .help(quickCaptureModel.isExpanded ? "收起速记" : "打开速记（\(preferences.quickCaptureShortcut.compactDisplayName)）")
+        .accessibilityLabel("速记")
+        .accessibilityValue(quickCaptureModel.isExpanded ? "已展开" : "已收起")
+        .accessibilityIdentifier("workspace-quick-capture")
     }
 
-    private var notionQuickNoteFooter: some View {
-        HStack(spacing: 6) {
-            Button {
-                onCreateNotionMeetingRecord()
-                onActionTriggered()
-            } label: {
-                notionQuickActionLabel(
-                    target: .meetingRecord,
-                    symbolName: NotionDataSourceTemplatePurpose.meetingRecord.cardSymbolName,
-                    shortcut: preferences.notionMeetingNotesShortcut
-                )
-            }
-            .buttonStyle(.borderedProminent)
-            .frame(maxWidth: .infinity)
-            .help("在\(preferences.notesProvider.title)中创建会议纪要")
-
-            Button {
-                onCreateNotionNote()
-                onActionTriggered()
-            } label: {
-                notionQuickActionLabel(
-                    target: .note,
-                    symbolName: NotionDataSourceTemplatePurpose.newTask.cardSymbolName,
-                    shortcut: preferences.notionNoteShortcut
-                )
-            }
-            .buttonStyle(.borderedProminent)
-            .frame(maxWidth: .infinity)
-            .help("在\(preferences.notesProvider.title)中创建笔记")
-
-            Button(action: onCollectClipboard) {
-                Image(systemName: "doc.on.clipboard")
-            }
-            .buttonStyle(.borderedProminent)
-            .frame(width: 32)
-            .accessibilityLabel("识别剪贴板中的链接、文字或图片")
-            .help("公开网页链接用于收藏。待办识别会把文字发给已配置的模型，图片原图在本机处理。")
-        }
-        .font(.system(size: notionFontSize.points(12), weight: .medium))
-        .frame(maxWidth: .infinity, minHeight: NotchCardLayout.notionQuickNoteButtonHeight)
-    }
-
-    private func notionQuickActionLabel(
-        target: NotionQuickActionShortcutTarget,
-        symbolName: String,
-        shortcut: NotionMeetingNotesShortcut
+    private func workspaceNoteButton(
+        _ title: String, shortcut: NotionMeetingNotesShortcut, action: @escaping () -> Void
     ) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: symbolName)
-            Text(target.cardActionTitle)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Spacer(minLength: 2)
-            Text(shortcut.compactDisplayName)
-                .font(.system(size: notionFontSize.points(9), weight: .semibold, design: .rounded))
-                .monospaced()
-                .lineLimit(1)
-                .foregroundStyle(cardForeground.opacity(0.72))
-                .padding(.horizontal, 4)
-                .padding(.vertical, 1)
-                .background(cardForeground.opacity(0.12), in: Capsule())
+        Button {
+            action()
+            onActionTriggered()
+        } label: {
+            Text(title)
+                .font(.system(size: notionFontSize.points(12), weight: .medium))
+                .padding(.horizontal, 8)
+                .frame(height: NotchCardLayout.quickCaptureRowHeight)
+                .contentShape(Rectangle())
         }
-        .frame(maxWidth: .infinity, minHeight: NotchCardLayout.notionQuickNoteFooterHeight)
+        .buttonStyle(.plain)
+        .help("在\(preferences.notesProvider.title)中新建\(title)（\(shortcut.compactDisplayName)）")
     }
 
     private var museInput: some View {

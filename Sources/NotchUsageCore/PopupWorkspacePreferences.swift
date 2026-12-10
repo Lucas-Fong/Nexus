@@ -215,7 +215,8 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         weComCalendarSourceID = savedCalendarProvider == nil ? nil
             : try container.decodeIfPresent(String.self, forKey: .weComCalendarSourceID)
         weComCLICalendarSourceID = try container.decodeIfPresent(String.self, forKey: .weComCLICalendarSourceID)
-        let legacyOrder = ((try? container.decode([String].self, forKey: .applicationOrder)) ?? [])
+        let storedLegacyOrder = (try? container.decode([String].self, forKey: .applicationOrder)) ?? []
+        let legacyOrder = storedLegacyOrder
             .map { $0 == "dsh" ? "chatModel" : $0 }
             .completingOrder(with: ["codex", "chatModel", "workBuddy", "tickTick", "notion", "muse"])
         let storedConversations = try? container.decode([String].self, forKey: .conversationOrder)
@@ -223,11 +224,16 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
             .compactMap(WorkspaceTranscriptSource.init(rawValue:))
             .completingOrder(with: WorkspaceTranscriptSource.allCases)
         if let storedSections = try? container.decode([String].self, forKey: .sectionOrder) {
-            sectionOrder = storedSections.compactMap(WorkspaceCardSection.init(rawValue:))
-                .completingOrder(with: WorkspaceCardSection.allCases)
+            let hasQuickCapturePosition = storedSections.contains(WorkspaceCardSection.quickCapture.rawValue)
+            sectionOrder = storedSections.compactMap { value -> WorkspaceCardSection? in
+                if value == "notion", !hasQuickCapturePosition { return .quickCapture }
+                return WorkspaceCardSection(rawValue: value)
+            }.completingOrder(with: WorkspaceCardSection.allCases)
         } else {
             sectionOrder = WorkspaceCardSection.allCases
-            sectionOrder = migratedSectionOrder(from: legacyOrder)
+            if !storedLegacyOrder.isEmpty {
+                sectionOrder = migratedSectionOrder(from: legacyOrder)
+            }
         }
     }
 
@@ -307,6 +313,10 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         normalized.quickAddEnabled
     }
 
+    public var showsWorkspaceNoteActions: Bool {
+        codexUsageEnabled || notesProvider == .feishu
+    }
+
     public mutating func useWorkspaceOrder(from preferences: Self) {
         sectionOrder = preferences.sectionOrder
         conversationOrder = preferences.conversationOrder
@@ -337,7 +347,9 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         }
         let anchor = firstVisibleAI ?? legacyOrder.first { WorkspaceTranscriptSource(rawValue: $0) != nil }
         return legacyOrder.compactMap { value in
-            value == anchor ? .aiChat : WorkspaceCardSection(rawValue: value)
+            if value == anchor { return .aiChat }
+            if value == "notion" { return .quickCapture }
+            return WorkspaceCardSection(rawValue: value)
         }.completingOrder(with: WorkspaceCardSection.allCases)
     }
 }

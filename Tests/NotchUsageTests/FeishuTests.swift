@@ -238,7 +238,7 @@ enum FeishuTests {
             preferences.codexUsageEnabled = false
             let roundTrip = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: JSONEncoder().encode(preferences))
             TestCase.expectEqual(roundTrip.notesProvider, .feishu)
-            TestCase.expectEqual(roundTrip.workspaceCardSections.contains(.notion), true)
+            TestCase.expectEqual(roundTrip.showsWorkspaceNoteActions, true)
         }
 
         await TestCase.run("飞书验证连接只读目标文件夹，创建云文档后返回可打开的链接") {

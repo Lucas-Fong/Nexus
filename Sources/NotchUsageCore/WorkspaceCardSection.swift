@@ -1,7 +1,6 @@
 public enum WorkspaceCardSection: String, CaseIterable, Identifiable, Sendable {
     case aiChat
     case tickTick
-    case notion
     case calendar
     case quickCapture
 
@@ -11,9 +10,8 @@ public enum WorkspaceCardSection: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .aiChat: "AI 对话"
         case .tickTick: "滴答清单"
-        case .notion: "Notion"
         case .calendar: "日历"
-        case .quickCapture: "速记"
+        case .quickCapture: "快捷入口"
         }
     }
 
@@ -21,7 +19,6 @@ public enum WorkspaceCardSection: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .aiChat: preferences.codexUsageEnabled || !preferences.visibleConversationSources.isEmpty
         case .tickTick: preferences.tickTickTasksEnabled
-        case .notion: preferences.codexUsageEnabled || preferences.notesProvider == .feishu
         case .calendar: preferences.calendarEnabled
         case .quickCapture: true
         }

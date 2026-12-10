@@ -29,9 +29,6 @@ public struct NotchCardLayout: Equatable, Sendable {
     public static let aiChatSpacing: CGFloat = 5
     public static let aiChatSectionHeight = aiChatTabsHeight + composerHeight + aiChatToolbarHeight + aiChatSpacing * 2
     public static let codexAttachmentRowHeight: CGFloat = 24
-    public static let notionQuickNoteFooterHeight: CGFloat = 20
-    // The native button includes vertical chrome around its 20pt label.
-    public static let notionQuickNoteButtonHeight: CGFloat = 28
     public static let quickCaptureRowHeight: CGFloat = 28
     public static let quickCaptureEditorHeight: CGFloat = 96
     public static let quickCaptureToolbarHeight: CGFloat = 28
@@ -111,16 +108,16 @@ public struct NotchCardLayout: Equatable, Sendable {
                 return height + summaryHeight + spacing + attachmentHeight + (hasTabs ? Self.aiChatSectionHeight : 0)
             case .tickTick:
                 return height + taskHeight
-            case .notion:
-                return height + Self.notionQuickNoteButtonHeight + (hasCollectionStatus ? Self.collectionStatusHeight : 0)
             case .calendar:
                 return height + Self.calendarViewportHeight(eventCount: calendarEventCount, fontSize: preferences.fontSize(for: .calendar))
             case .quickCapture:
-                guard quickCaptureExpanded else { return height + Self.quickCaptureRowHeight }
+                let statusHeight = hasCollectionStatus && preferences.showsWorkspaceNoteActions ? Self.collectionStatusHeight : 0
+                let collapsedHeight = height + Self.quickCaptureRowHeight + statusHeight
+                guard quickCaptureExpanded else { return collapsedHeight }
                 let editorHeight = Self.cardSectionSpacing + Self.quickCaptureEditorHeight
                     + Self.composerSpacing + Self.quickCaptureToolbarHeight
                 let warningHeight = quickCaptureHasWarning ? Self.composerSpacing + Self.quickCaptureWarningHeight : 0
-                return height + Self.quickCaptureRowHeight + editorHeight + warningHeight
+                return collapsedHeight + editorHeight + warningHeight
             }
         }
 

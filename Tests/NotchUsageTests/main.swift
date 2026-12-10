@@ -247,7 +247,6 @@ Task { @MainActor in
     CollectionDestinationTests.run()
     NotionCollectionConfigurationTests.run()
     NotionConnectionStatusTests.run()
-    NotionQuickSectionLayoutTests.run()
     PicGoGitHubConfigurationTests.run()
     await NotionCLIAuthorizerTests.run()
     await NotionDataSourceDiscovererTests.run()
