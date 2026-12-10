@@ -1550,7 +1550,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             calendarEventCount: WorkspaceCalendarEvent.upcoming(in: events).count,
             showsCodexAttachmentRow: activeChat == .codex && codexDispatchModel.showsAttachmentRow,
             quickCaptureExpanded: quickCaptureModel.isExpanded,
-            quickCaptureHasNotice: quickCaptureModel.hasNotice
+            quickCaptureHasWarning: quickCaptureModel.warning != nil
         )
     }
 

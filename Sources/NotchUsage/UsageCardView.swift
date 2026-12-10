@@ -295,7 +295,7 @@ struct UsageCardView: View {
             calendarEventCount: calendarAgenda.count,
             showsCodexAttachmentRow: selectedConversation == .codex && codexDispatchModel.showsAttachmentRow,
             quickCaptureExpanded: quickCaptureModel.isExpanded,
-            quickCaptureHasNotice: quickCaptureModel.hasNotice
+            quickCaptureHasWarning: quickCaptureModel.warning != nil
         )
     }
 

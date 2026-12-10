@@ -69,12 +69,12 @@ final class QuickCaptureModel: ObservableObject {
 
     var tooLong: Bool { draft.utf16.count > QuickCaptureNote.maximumLength }
     var imageDestinationUnsupported: Bool { destination == .flomo && !images.isEmpty }
-    var visibleNotice: String? {
+    var saveConfirmation: String? { wasSaved ? notice : nil }
+    var warning: String? {
         if tooLong { return "最多 \(QuickCaptureNote.maximumLength) 字符" }
         if imageDestinationUnsupported { return FlomoQuickCaptureError.imagesUnsupported.errorDescription }
-        return notice
+        return wasSaved ? nil : notice
     }
-    var hasNotice: Bool { visibleNotice != nil }
     var hasConfiguredDestination: Bool { targets[destination] != nil }
     var canSave: Bool {
         !isSaving && hasConfiguredDestination && !tooLong && !imageDestinationUnsupported &&
@@ -230,24 +230,29 @@ struct QuickCaptureComposer: View {
                     .allowsHitTesting(false)
             }
 
-            if let notice = model.visibleNotice {
+            if let warning = model.warning {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Label(notice, systemImage: model.wasSaved ? "checkmark.circle" : "exclamationmark.circle")
-                        .foregroundStyle(model.wasSaved ? Color.secondary : Color.orange)
+                    Label(warning, systemImage: "exclamationmark.circle")
+                        .foregroundStyle(.orange)
                         .lineLimit(3)
-                        .help(notice)
-                    if let url = model.documentURL {
-                        Link("打开", destination: url)
-                            .accessibilityLabel("打开已创建的文档")
-                            .fixedSize()
-                    }
+                        .help(warning)
+                    documentLink
                 }
                 .font(.caption)
-                .frame(height: NotchCardLayout.quickCaptureNoticeHeight, alignment: .leading)
+                .frame(height: NotchCardLayout.quickCaptureWarningHeight, alignment: .leading)
             }
 
             HStack(spacing: 8) {
-                if !model.images.isEmpty {
+                if let confirmation = model.saveConfirmation {
+                    HStack(spacing: 8) {
+                        Label(confirmation, systemImage: "checkmark.circle")
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .help(confirmation)
+                        documentLink
+                    }
+                    .font(.caption)
+                } else if !model.images.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 5) {
                             ForEach(Array(model.images.enumerated()), id: \.element.id) { index, image in
@@ -276,6 +281,15 @@ struct QuickCaptureComposer: View {
                 .accessibilityLabel(model.isSaving ? "正在保存" : "保存")
             }
             .frame(height: NotchCardLayout.quickCaptureToolbarHeight)
+        }
+    }
+
+    @ViewBuilder
+    private var documentLink: some View {
+        if let url = model.documentURL {
+            Link("打开", destination: url)
+                .accessibilityLabel("打开已创建的文档")
+                .fixedSize()
         }
     }
 

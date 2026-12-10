@@ -34,7 +34,7 @@ public struct NotchCardLayout: Equatable, Sendable {
     public static let quickCaptureRowHeight: CGFloat = 28
     public static let quickCaptureEditorHeight: CGFloat = 96
     public static let quickCaptureToolbarHeight: CGFloat = 28
-    public static let quickCaptureNoticeHeight: CGFloat = 42
+    public static let quickCaptureWarningHeight: CGFloat = 42
     public static let collectionStatusContentHeight: CGFloat = 18
     public static let collectionStatusHeight = collectionStatusContentHeight + cardSectionSpacing
     public static let verticalPadding = contentPadding * 2
@@ -75,7 +75,7 @@ public struct NotchCardLayout: Equatable, Sendable {
         calendarEventCount: Int = 0,
         showsCodexAttachmentRow: Bool = false,
         quickCaptureExpanded: Bool = false,
-        quickCaptureHasNotice: Bool = false
+        quickCaptureHasWarning: Bool = false
     ) -> NotchCardLayout {
         let preferences = preferences.normalized
         let sections = preferences.workspaceCardSections
@@ -114,8 +114,8 @@ public struct NotchCardLayout: Equatable, Sendable {
                 guard quickCaptureExpanded else { return height + Self.quickCaptureRowHeight }
                 let editorHeight = Self.cardSectionSpacing + Self.quickCaptureEditorHeight
                     + Self.composerSpacing + Self.quickCaptureToolbarHeight
-                let noticeHeight = quickCaptureHasNotice ? Self.composerSpacing + Self.quickCaptureNoticeHeight : 0
-                return height + Self.quickCaptureRowHeight + editorHeight + noticeHeight
+                let warningHeight = quickCaptureHasWarning ? Self.composerSpacing + Self.quickCaptureWarningHeight : 0
+                return height + Self.quickCaptureRowHeight + editorHeight + warningHeight
             }
         }
 
