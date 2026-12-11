@@ -55,6 +55,12 @@ public struct NaviDesktopTranscript: Equatable, Sendable {
         return .init(turns: turns, isGenerating: generating, activity: activity)
     }
 
+    public static func isComposerHint(_ text: String) -> Bool {
+        let hint = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return hint == "说事、贴原话、拖文件都行；输入 / 可调用 Skill；输入@可引用材料"
+            || hint == "继续补充内容，或输入 / 调用 Skill…"
+    }
+
     public static func isStopLabel(_ label: String) -> Bool {
         label.hasPrefix("停止本轮整理") || label == "停止生成" || label == "停止回复"
     }

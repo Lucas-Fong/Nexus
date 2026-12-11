@@ -3,6 +3,11 @@ import NotchUsageCore
 @MainActor
 enum NaviDesktopTranscriptTests {
     static func run() {
+        TestCase.run("Navi distinguishes the composer placeholder from a user draft") {
+            TestCase.expectEqual(NaviDesktopTranscript.isComposerHint("说事、贴原话、拖文件都行；输入 / 可调用 Skill；输入@可引用材料"), true)
+            TestCase.expectEqual(NaviDesktopTranscript.isComposerHint("继续补充内容，或输入 / 调用 Skill…"), true)
+            TestCase.expectEqual(NaviDesktopTranscript.isComposerHint("继续补充刚刚的消息"), false)
+        }
         TestCase.run("Navi reports the actual installation and permission requirements before sending") {
             TestCase.expectEqual(NaviDesktopAvailability(installed: false, trusted: false, running: false), .notInstalled)
             TestCase.expectEqual(NaviDesktopAvailability(installed: true, trusted: false, running: true), .authorizationRequired)
