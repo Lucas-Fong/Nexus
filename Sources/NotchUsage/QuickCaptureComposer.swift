@@ -239,6 +239,7 @@ struct QuickCaptureComposer: View {
             }
 
             HStack(spacing: 8) {
+                destinationMenu
                 if let confirmation = model.saveConfirmation {
                     HStack(spacing: 8) {
                         Label(confirmation, systemImage: "checkmark.circle")
@@ -258,11 +259,6 @@ struct QuickCaptureComposer: View {
                     }
                     .accessibilityLabel("图片附件")
                 }
-                if !model.hasConfiguredDestination || model.imageDestinationUnsupported {
-                    Button("配置保存去向", action: onSettings)
-                        .buttonStyle(.link)
-                        .fixedSize()
-                }
                 if model.images.isEmpty { Spacer(minLength: 0) }
                 Button(action: model.save) {
                     if model.isSaving {
@@ -278,6 +274,35 @@ struct QuickCaptureComposer: View {
             }
             .frame(height: NotchCardLayout.quickCaptureToolbarHeight)
         }
+    }
+
+    private var destinationMenu: some View {
+        Menu {
+            Picker("保存去向", selection: Binding(
+                get: { model.destination },
+                set: { model.setDestination($0) }
+            )) {
+                ForEach(QuickCaptureDestination.allCases) { destination in
+                    let suffix = model.targets[destination] == nil ? " · 未配置" : ""
+                    Text(destination.rawValue + suffix).tag(destination)
+                }
+            }
+            .pickerStyle(.inline)
+            if !model.hasConfiguredDestination {
+                Divider()
+                Button("打开速记设置…", action: onSettings)
+            }
+        } label: {
+            Text(model.hasConfiguredDestination
+                ? "保存到 \(model.destination.rawValue)"
+                : "\(model.destination.rawValue) 未配置")
+                .font(.caption)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .disabled(model.isSaving)
+        .accessibilityIdentifier("quick-capture-destination")
+        .help(model.targets[model.destination] ?? "选择保存去向")
     }
 
     @ViewBuilder
