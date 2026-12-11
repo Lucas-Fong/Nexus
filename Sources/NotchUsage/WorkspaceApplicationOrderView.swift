@@ -48,6 +48,7 @@ private struct WorkspaceApplicationDragSession: Sendable {
 }
 
 struct WorkspaceApplicationOrderView: View {
+    @Environment(\.workspaceAccent) private var workspaceAccent
     typealias PreferenceChange = @MainActor @Sendable (inout PopupWorkspacePreferences) -> Void
 
     let preferences: PopupWorkspacePreferences
@@ -149,7 +150,7 @@ struct WorkspaceApplicationOrderView: View {
         .buttonStyle(.borderless)
         .padding(.horizontal, 10)
         .frame(height: rowHeight)
-        .background(dropTarget == row ? Color.accentColor.opacity(0.12) : Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+        .background(dropTarget == row ? workspaceAccent.opacity(0.12) : Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
         .onDrag {
             let session = WorkspaceApplicationDragSession(row: row)

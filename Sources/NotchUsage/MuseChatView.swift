@@ -2,6 +2,7 @@ import NotchUsageCore
 import SwiftUI
 
 struct MuseChatView: View {
+    @Environment(\.workspaceAccent) private var workspaceAccent
     @ObservedObject var model: MuseChatModel
     @Binding var selectsText: Bool
     let foreground: Color
@@ -53,7 +54,7 @@ struct MuseChatView: View {
                             }
                         }
                         .padding(7)
-                        .background(message.role == .user ? Color.accentColor.opacity(0.15) : Color.primary.opacity(0.06),
+                        .background(message.role == .user ? workspaceAccent.opacity(0.15) : Color.primary.opacity(0.06),
                                     in: RoundedRectangle(cornerRadius: 7))
                         .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
                     }
@@ -69,6 +70,8 @@ struct MuseChatView: View {
 }
 
 struct MuseComposer: View {
+    @Environment(\.workspaceAccent) private var workspaceAccent
+    @Environment(\.workspaceControlFill) private var workspaceControlFill
     @ObservedObject var model: MuseChatModel
     @FocusState.Binding var isFocused: Bool
     let fontSize: WorkspaceFontSize
@@ -107,7 +110,7 @@ struct MuseComposer: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(model.canSend ? Color.white : Color.secondary)
                     .frame(width: 24, height: 24)
-                    .background(model.canSend ? Color.accentColor : Color.primary.opacity(0.05), in: Circle())
+                    .background(model.canSend ? workspaceControlFill : Color.primary.opacity(0.05), in: Circle())
             }
             .buttonStyle(.plain)
             .disabled(!model.canSend)
@@ -119,7 +122,7 @@ struct MuseComposer: View {
         .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 11))
         .overlay {
             RoundedRectangle(cornerRadius: 11)
-                .strokeBorder(isFocused ? Color.accentColor.opacity(0.55) : Color.clear)
+                .strokeBorder(isFocused ? workspaceAccent.opacity(0.55) : Color.clear)
                 .allowsHitTesting(false)
         }
         .onAppear(perform: model.connectOnFirstUse)

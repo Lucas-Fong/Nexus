@@ -250,6 +250,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
 }
 
 private struct PopupWorkspaceSettingsView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var model: PopupWorkspaceSettingsModel
     let museChatModel: MuseChatModel
     let dshChatModel: DSHChatModel
@@ -276,6 +277,10 @@ private struct PopupWorkspaceSettingsView: View {
     let onDisconnect: () -> Void
     let onDownloadErrorLog: () -> Void
     let onQuit: () -> Void
+
+    private var paletteColors: WorkspacePaletteColors? {
+        model.preferences.palette.colors(for: colorScheme)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -309,6 +314,8 @@ private struct PopupWorkspaceSettingsView: View {
             .padding(16)
         }
         .frame(minWidth: 700, minHeight: 500)
+        .background(paletteColors?.surface ?? .clear)
+        .workspacePalette(paletteColors)
     }
 
     private var sidebar: some View {
@@ -331,7 +338,7 @@ private struct PopupWorkspaceSettingsView: View {
         }
         .frame(width: 190)
         .frame(maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(paletteColors?.sidebar ?? Color(nsColor: .controlBackgroundColor))
     }
 
     private func sectionButton(_ section: PopupWorkspaceSettingsSection) -> some View {
@@ -348,7 +355,7 @@ private struct PopupWorkspaceSettingsView: View {
                 .background {
                     if model.selectedSection == section {
                         RoundedRectangle(cornerRadius: 7)
-                            .fill(Color.accentColor.opacity(0.18))
+                            .fill((paletteColors?.accent ?? .accentColor).opacity(0.18))
                     }
                 }
                 .contentShape(Rectangle())
@@ -670,9 +677,9 @@ private struct PopupWorkspaceSettingsView: View {
 
     @ViewBuilder
     private var appearanceSection: some View {
-        GroupBox("主题") {
+        GroupBox("明暗模式") {
             VStack(alignment: .leading, spacing: 10) {
-                Picker("主题", selection: appearanceBinding) {
+                Picker("明暗模式", selection: appearanceBinding) {
                     Text("跟随电脑").tag(WorkspaceAppearance.system)
                     Text("深色").tag(WorkspaceAppearance.dark)
                     Text("浅色").tag(WorkspaceAppearance.light)
@@ -681,6 +688,14 @@ private struct PopupWorkspaceSettingsView: View {
                 .pickerStyle(.segmented)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
+        }
+        GroupBox("配色") {
+            HStack(spacing: 8) {
+                ForEach(WorkspacePalette.allCases, id: \.self) { palette in
+                    paletteButton(palette)
+                }
+            }
             .padding(.vertical, 4)
         }
         GroupBox("工作台字号") {
@@ -705,6 +720,44 @@ private struct PopupWorkspaceSettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(4)
         }
+    }
+
+    private func paletteButton(_ palette: WorkspacePalette) -> some View {
+        let colors = palette.colors(for: colorScheme)
+        let accent = colors?.accent ?? .accentColor
+        let isSelected = palette == model.preferences.palette
+        let shape = RoundedRectangle(cornerRadius: 8)
+        return Button {
+            if !isSelected { updatePreferences { $0.palette = palette } }
+        } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Circle()
+                        .fill(accent)
+                        .frame(width: 12, height: 12)
+                    Spacer(minLength: 4)
+                    if isSelected {
+                        Image(systemName: "checkmark")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(accent)
+                    }
+                }
+                Text(palette.title)
+                    .font(.callout.weight(isSelected ? .semibold : .regular))
+                    .foregroundStyle(.primary)
+            }
+            .padding(9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(colors?.sidebar ?? Color(nsColor: .controlBackgroundColor), in: shape)
+            .overlay {
+                shape.strokeBorder(isSelected ? accent : Color.primary.opacity(0.15), lineWidth: isSelected ? 1.5 : 1)
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(palette.title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("nexus-palette-\(palette.rawValue)")
     }
 
     private func fontSizeBinding(for application: WorkspaceFontApplication) -> Binding<WorkspaceFontSize> {

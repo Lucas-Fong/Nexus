@@ -21,6 +21,13 @@ public enum WorkspaceAppearance: String, Codable, CaseIterable, Sendable {
     }
 }
 
+public enum WorkspacePalette: String, Codable, CaseIterable, Sendable {
+    case classic
+    case mistBlue
+    case softMoss
+    case mutedLavender
+}
+
 public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
     public static let `default` = PopupWorkspacePreferences()
 
@@ -52,6 +59,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
     public var notionMeetingNotesShortcut: NotionMeetingNotesShortcut
     public var notionNoteShortcut: NotionMeetingNotesShortcut
     public var appearance: WorkspaceAppearance
+    public var palette: WorkspacePalette
     public var fontSizes: [String: WorkspaceFontSize] = [:]
     public var codexDefaultDirectoryPath: String?
     public var codexDefaultModel: String?
@@ -90,6 +98,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         notionMeetingNotesShortcut: NotionMeetingNotesShortcut = .default,
         notionNoteShortcut: NotionMeetingNotesShortcut = .noteDefault,
         appearance: WorkspaceAppearance = .system,
+        palette: WorkspacePalette = .classic,
         codexDefaultDirectoryPath: String? = nil,
         codexDefaultModel: String? = nil,
         workBuddyDefaultModel: String? = nil,
@@ -122,6 +131,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         self.notionMeetingNotesShortcut = notionMeetingNotesShortcut
         self.notionNoteShortcut = notionNoteShortcut
         self.appearance = appearance
+        self.palette = palette
         self.codexDefaultDirectoryPath = codexDefaultDirectoryPath
         self.codexDefaultModel = codexDefaultModel
         self.workBuddyDefaultModel = workBuddyDefaultModel
@@ -158,6 +168,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         case notesProvider
         case notionNoteShortcut
         case appearance
+        case palette
         case fontSizes
         case codexDefaultDirectoryPath
         case codexDefaultModel
@@ -203,6 +214,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         notionMeetingNotesShortcut = try container.decodeIfPresent(NotionMeetingNotesShortcut.self, forKey: .notionMeetingNotesShortcut) ?? .default
         notionNoteShortcut = try container.decodeIfPresent(NotionMeetingNotesShortcut.self, forKey: .notionNoteShortcut) ?? .noteDefault
         appearance = try container.decode(WorkspaceAppearance.self, forKey: .appearance)
+        palette = (try? container.decode(WorkspacePalette.self, forKey: .palette)) ?? .classic
         let savedFontSizes = (try? container.decode([String: String].self, forKey: .fontSizes)) ?? [:]
         fontSizes = savedFontSizes.compactMapValues(WorkspaceFontSize.init(rawValue:))
         codexDefaultDirectoryPath = try container.decodeIfPresent(String.self, forKey: .codexDefaultDirectoryPath)
@@ -259,6 +271,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         try container.encode(notionMeetingNotesShortcut, forKey: .notionMeetingNotesShortcut)
         try container.encode(notionNoteShortcut, forKey: .notionNoteShortcut)
         try container.encode(appearance, forKey: .appearance)
+        try container.encode(palette, forKey: .palette)
         if !fontSizes.isEmpty { try container.encode(fontSizes, forKey: .fontSizes) }
         try container.encodeIfPresent(codexDefaultDirectoryPath, forKey: .codexDefaultDirectoryPath)
         try container.encodeIfPresent(codexDefaultModel, forKey: .codexDefaultModel)

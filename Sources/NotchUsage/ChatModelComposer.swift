@@ -34,6 +34,7 @@ final class ChatModelDispatchModel: ObservableObject {
 }
 
 struct ChatModelComposer: View {
+    @Environment(\.workspaceControlFill) private var workspaceControlFill
     @ObservedObject var model: ChatModelDispatchModel
     @FocusState.Binding var isFocused: Bool
     let onSend: (String) -> Bool
@@ -75,7 +76,7 @@ struct ChatModelComposer: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(canSend ? Color.white : Color.secondary)
                         .frame(width: 24, height: 24)
-                        .background(canSend ? Color.accentColor : Color.primary.opacity(0.05), in: Circle())
+                        .background(canSend ? workspaceControlFill : Color.primary.opacity(0.05), in: Circle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!canSend)

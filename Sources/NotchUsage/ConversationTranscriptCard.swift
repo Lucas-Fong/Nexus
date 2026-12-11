@@ -13,6 +13,7 @@ final class ConversationTranscriptModel: ObservableObject {
 }
 
 struct ConversationTranscriptCard: View {
+    @Environment(\.workspaceAccent) private var workspaceAccent
     let title: String
     let turns: [ChatModelTurn]
     let status: WorkspaceStatusDetail
@@ -91,7 +92,7 @@ struct ConversationTranscriptCard: View {
                             }
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 7)
-                                .background(Color.accentColor.opacity(0.17), in: RoundedRectangle(cornerRadius: 8))
+                                .background(workspaceAccent.opacity(0.17), in: RoundedRectangle(cornerRadius: 8))
                                 .frame(maxWidth: .infinity, alignment: .trailing)
                             if !turn.reply.isEmpty {
                                 CodexReplyView(reply: turn.reply, fontSize: fontSize)

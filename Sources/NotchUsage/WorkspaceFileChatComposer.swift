@@ -4,6 +4,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct WorkspaceFileChatComposer: View {
+    @Environment(\.workspaceAccent) private var workspaceAccent
+    @Environment(\.workspaceControlFill) private var workspaceControlFill
     let title: String
     let placeholder: String
     let foreground: Color
@@ -38,7 +40,7 @@ struct WorkspaceFileChatComposer: View {
         .onDisappear { isFocused = false }
         .overlay {
             RoundedRectangle(cornerRadius: 11)
-                .strokeBorder(Color.accentColor.opacity(dropTargeted ? 0.85 : 0), lineWidth: 1.5)
+                .strokeBorder(workspaceAccent.opacity(dropTargeted ? 0.85 : 0), lineWidth: 1.5)
                 .allowsHitTesting(false)
         }
     }
@@ -69,7 +71,7 @@ struct WorkspaceFileChatComposer: View {
                     .font(.system(size: isSending ? 10 : 12, weight: .semibold))
                     .foregroundStyle(canSend && !isSending ? .white : foreground.opacity(isSending ? 0.7 : 0.25))
                     .frame(width: 24, height: 24)
-                    .background(canSend && !isSending ? Color.accentColor : foreground.opacity(0.08), in: Circle())
+                    .background(canSend && !isSending ? workspaceControlFill : foreground.opacity(0.08), in: Circle())
                     .contentShape(Circle())
             }
             .disabled(isSending ? isStopping : !canSend)
@@ -82,7 +84,7 @@ struct WorkspaceFileChatComposer: View {
         .background(foreground.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
         .overlay {
             RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(Color.accentColor.opacity(isFocused ? 0.65 : 0), lineWidth: 1)
+                .strokeBorder(workspaceAccent.opacity(isFocused ? 0.65 : 0), lineWidth: 1)
                 .allowsHitTesting(false)
         }
     }

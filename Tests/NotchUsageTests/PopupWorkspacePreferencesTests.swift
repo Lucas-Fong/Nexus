@@ -28,6 +28,36 @@ enum PopupWorkspacePreferencesTests {
         TestCase.run("workspace preferences default without changing existing connection settings") {
             defaultPreferencesDoNotChangeExistingConnectionSettings()
         }
+        TestCase.run("workspace palettes persist independently and old or unknown values use classic") {
+            let (defaults, suiteName) = makeDefaults()
+            defer { removeDefaults(defaults, suiteName: suiteName) }
+            let key = "popup-workspace-palette-test"
+            let data = try JSONEncoder().encode(PopupWorkspacePreferences.default)
+            var settings = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+            settings["appearance"] = "dark"
+            settings["codexUsageEnabled"] = false
+            let storedPalettes: [(String?, String)] = [
+                (nil, "classic"),
+                ("mistBlue", "mistBlue"),
+                ("softMoss", "softMoss"),
+                ("mutedLavender", "mutedLavender"),
+                ("future-palette", "classic"),
+            ]
+            for (stored, expected) in storedPalettes {
+                settings["palette"] = stored
+                defaults.set(try JSONSerialization.data(withJSONObject: settings), forKey: key)
+                let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults, key: key)
+                var preferences = try store.load()
+                TestCase.expectEqual(preferences.appearance, .dark)
+                TestCase.expectEqual(preferences.codexUsageEnabled, false)
+                preferences.appearance = .light
+                try store.save(preferences)
+                let reloaded = try store.load()
+                TestCase.expectEqual(reloaded.appearance, .light)
+                let saved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(reloaded)) as? [String: Any]
+                TestCase.expectEqual(saved?["palette"] as? String, expected)
+            }
+        }
         TestCase.run("workspace font sizes migrate older settings and save per application") {
             let encoded = try JSONEncoder().encode(PopupWorkspacePreferences.default)
             var settings = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] ?? [:]

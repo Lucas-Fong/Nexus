@@ -271,8 +271,16 @@ struct UsageCardView: View {
         colorScheme == .dark ? .white : .primary
     }
 
+    private var paletteColors: WorkspacePaletteColors? {
+        preferences.palette.colors(for: colorScheme)
+    }
+
+    private var workspaceAccent: Color {
+        paletteColors?.accent ?? .accentColor
+    }
+
     private var cardBackground: Color {
-        colorScheme == .dark ? .black.opacity(0.9) : .white.opacity(0.96)
+        paletteColors?.surface ?? (colorScheme == .dark ? .black.opacity(0.9) : .white.opacity(0.96))
     }
 
     private var visibleTranscript: WorkspaceTranscriptSource? {
@@ -306,6 +314,7 @@ struct UsageCardView: View {
                 }
             }
         }
+        .workspacePalette(paletteColors)
         .onAppear(perform: reportCardHeight)
         .onChange(of: cardLayout.cardHeight, perform: onCardHeightChanged)
         .onChange(of: chatModelDispatchModel.isSending) { noteReplyCompletion($0, from: .chatModel) }
@@ -755,7 +764,7 @@ struct UsageCardView: View {
         } label: {
             Image(systemName: isExpanded ? "text.bubble.fill" : "text.bubble")
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isExpanded ? Color.accentColor : cardForeground.opacity(0.75))
+                .foregroundStyle(isExpanded ? workspaceAccent : cardForeground.opacity(0.75))
                 .frame(width: 24, height: NotchCardLayout.aiChatToolbarHeight)
                 .contentShape(Rectangle())
         }
@@ -964,7 +973,7 @@ struct UsageCardView: View {
                 model: museChatModel,
                 selectsText: $transcriptModel.selectsText,
                 foreground: cardForeground,
-                background: colorScheme == .dark ? Color.black : Color.white,
+                background: paletteColors?.surface ?? (colorScheme == .dark ? .black : .white),
                 status: chatStatus(.muse),
                 fontSize: fontSize,
                 onClose: { onTranscriptVisibilityChanged(nil) },
@@ -1391,7 +1400,7 @@ struct UsageCardView: View {
         )
         .overlay {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(focused ? Color.accentColor.opacity(0.35) : .clear, lineWidth: 1)
+                .stroke(focused ? workspaceAccent.opacity(0.35) : .clear, lineWidth: 1)
                 .allowsHitTesting(false)
         }
     }
