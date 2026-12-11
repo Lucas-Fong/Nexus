@@ -17,6 +17,16 @@ enum PopupWorkspaceSettingsNavigationTests {
             TestCase.expectEqual(PopupWorkspaceSettingsSection.permissions.sidebarGroup, .common)
             TestCase.expectEqual(PopupWorkspaceSettingsSection.permissions.rawValue, "应用权限")
         }
+        TestCase.run("CodeBuddy 入口显示 CLI 名称与品牌图标") {
+            TestCase.expectEqual(PopupWorkspaceSettingsSection.workBuddy.rawValue, "CodeBuddy")
+            let icon = PopupWorkspaceSettingsSection.workBuddy.sidebarIcon
+            let resourceName: String? = if case let .application(application) = icon {
+                application.bundledIconResourceName
+            } else {
+                nil
+            }
+            TestCase.expectEqual(resourceName, "codebuddy")
+        }
         TestCase.run("对话模型是独立的应用设置入口") {
             chatModelIsAnIndependentApplicationSetting()
         }
@@ -45,7 +55,6 @@ enum PopupWorkspaceSettingsNavigationTests {
         TestCase.expectEqual(PopupWorkspaceSettingsSection.codex.sidebarIcon, .application(.codex))
         TestCase.expectEqual(PopupWorkspaceSettingsSection.dsh.sidebarIcon, .application(.dsh))
         TestCase.expectEqual(PopupWorkspaceSettingsSection.chatModel.sidebarIcon, .system("sparkles"))
-        TestCase.expectEqual(PopupWorkspaceSettingsSection.workBuddy.sidebarIcon, .application(.workBuddy))
         let museIconResource: String? = if case let .application(application) = PopupWorkspaceSettingsSection.muse.sidebarIcon {
             application.bundledIconResourceName
         } else {
@@ -62,7 +71,7 @@ enum PopupWorkspaceSettingsNavigationTests {
     private static func connectedApplicationsUseBundledIconAssets() {
         TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.codex.bundledIconResourceName, "codex")
         TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.dsh.bundledIconResourceName, "dsh")
-        TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.workBuddy.bundledIconResourceName, "workbuddy")
+        TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.codeBuddy.bundledIconResourceName, "codebuddy")
         TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.tickTick.bundledIconResourceName, "ticktick")
         TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.notion.bundledIconResourceName, "notion")
         let cuboxIconResource: String? = if case let .application(application) = PopupWorkspaceSettingsSection.cubox.sidebarIcon {

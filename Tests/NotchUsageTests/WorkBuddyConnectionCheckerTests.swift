@@ -40,7 +40,7 @@ enum WorkBuddyConnectionCheckerTests {
 
             TestCase.expectEqual(
                 await checker.check(),
-                .unavailable(message: "未找到 WorkBuddy CLI")
+                .unavailable(message: "未找到 CodeBuddy CLI")
             )
         }
     }

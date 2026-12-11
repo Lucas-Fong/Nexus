@@ -12,7 +12,7 @@ public enum PopupWorkspaceSettingsSidebarGroup: String, CaseIterable, Identifiab
 public enum PopupWorkspaceSettingsConnectedApplication: String, Equatable, Sendable {
     case codex
     case dsh
-    case workBuddy
+    case codeBuddy
     case muse
     case navi
     case tickTick
@@ -25,7 +25,7 @@ public enum PopupWorkspaceSettingsConnectedApplication: String, Equatable, Senda
         switch self {
         case .codex: "codex"
         case .dsh: "dsh"
-        case .workBuddy: "workbuddy"
+        case .codeBuddy: "codebuddy"
         case .muse: "muse"
         case .navi: "navi"
         case .tickTick: "ticktick"
@@ -49,8 +49,8 @@ public enum PopupWorkspaceSettingsSidebarIcon: Equatable, Sendable {
             "terminal"
         case .application(.codex):
             "chevron.left.forwardslash.chevron.right"
-        case .application(.workBuddy):
-            "person.2"
+        case .application(.codeBuddy):
+            "terminal"
         case .application(.muse), .application(.navi):
             "bubble.left.and.bubble.right"
         case .application(.tickTick):
@@ -74,7 +74,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
     case support = "支持"
     case codex = "Codex"
     case chatModel = "对话模型"
-    case workBuddy = "WorkBuddy"
+    case workBuddy = "CodeBuddy"
     case muse = "Muse"
     case dsh = "DeepSeek Harness"
     case navi = "Navi"
@@ -118,7 +118,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .dsh: .application(.dsh)
         case .muse: .application(.muse)
         case .navi: .application(.navi)
-        case .workBuddy: .application(.workBuddy)
+        case .workBuddy: .application(.codeBuddy)
         case .tickTick: .application(.tickTick)
         case .calendar: .system("calendar")
         case .collection: .system("bookmark")
@@ -146,7 +146,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .dsh: "设置本机 DSH、测试连接并管理工作台对话入口。"
         case .muse: "连接个人版 Muse 的主聊天，设置刘海工作台显示。"
         case .navi: "在刘海工作台使用本机 Navi 对话。"
-        case .workBuddy: "检测本机 WorkBuddy CLI，设置工作台状态显示。"
+        case .workBuddy: "检测本机 CodeBuddy CLI，设置默认模型和工作台显示。"
         case .tickTick: "管理 Open API 连接、默认清单和工作台任务。"
         case .calendar: "选择 macOS 本地日历或企业微信，在工作台查看下一场日程。"
         case .collection: "开启网页收藏并选择保存去向。"

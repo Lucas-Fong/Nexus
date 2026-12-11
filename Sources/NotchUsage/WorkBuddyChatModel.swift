@@ -25,7 +25,7 @@ final class WorkBuddyCardModel: ObservableObject {
         if conversation.isStopping { return "正在停止…" }
         if let error = conversation.errorMessage { return error }
         if conversation.isSending {
-            return conversation.turns.last?.reply.isEmpty == false ? "WorkBuddy 正在回复…" : "正在等待 WorkBuddy 回复…"
+            return conversation.turns.last?.reply.isEmpty == false ? "CodeBuddy 正在回复…" : "正在等待 CodeBuddy 回复…"
         }
         if let turn = conversation.turns.last, turn.completed {
             return turn.reply.isEmpty ? "已完成，未返回文本" : "可以继续追问"
@@ -42,7 +42,7 @@ final class WorkBuddyCardModel: ObservableObject {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         } catch {
-            conversation.errorMessage = "无法创建 WorkBuddy 对话目录"
+            conversation.errorMessage = "无法创建 CodeBuddy 对话目录"
             return false
         }
 
@@ -85,7 +85,7 @@ final class WorkBuddyCardModel: ObservableObject {
                 }
             } catch {
                 conversation.errorMessage = (error as? WorkBuddyChatError)?.errorDescription
-                    ?? "WorkBuddy 回复中断，可以重试"
+                    ?? "CodeBuddy 回复中断，可以重试"
             }
         }
         return true
