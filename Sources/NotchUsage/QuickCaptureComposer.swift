@@ -204,6 +204,8 @@ final class QuickCaptureModel: ObservableObject {
 }
 
 struct QuickCaptureComposer: View {
+    private static let removeButtonOverhang: CGFloat = 3
+
     @ObservedObject var model: QuickCaptureModel
     let saveShortcut: NotionMeetingNotesShortcut
     let activateEditor: () -> Bool
@@ -255,6 +257,7 @@ struct QuickCaptureComposer: View {
                                 imageThumbnail(image, number: index + 1)
                             }
                         }
+                        .padding(.trailing, Self.removeButtonOverhang)
                     }
                     .accessibilityLabel("图片附件")
                 }
@@ -308,16 +311,18 @@ struct QuickCaptureComposer: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 7, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.black.opacity(0.8))
                     .frame(width: 14, height: 14)
-                    .background(.black.opacity(0.75), in: Circle())
+                    .background(Color(white: 0.72), in: Circle())
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(model.isSaving)
             .help("移除图片 \(number)")
             .accessibilityLabel("移除图片 \(number)")
+            .offset(x: Self.removeButtonOverhang, y: -Self.removeButtonOverhang)
         }
+        .padding(.vertical, Self.removeButtonOverhang)
     }
 }
 
