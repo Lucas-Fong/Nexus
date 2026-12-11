@@ -359,6 +359,10 @@ private struct PopupWorkspaceSettingsView: View {
         switch model.selectedSection {
         case .display:
             displaySection
+        case .permissions:
+            WorkspacePermissionSettingsView(localCalendar: localCalendarModel) { section in
+                model.selectedSection = section
+            }
         case .codex:
             codexSettingsSection
         case .chatModel:
@@ -369,9 +373,11 @@ private struct PopupWorkspaceSettingsView: View {
         case .muse:
             MuseSettingsView(model: museChatModel, showsComposer: preferenceBinding(\.museComposerEnabled))
         case .navi:
-            NaviSettingsView(preferences: model.preferences) { enabled in
-                updatePreferences { $0.setNaviComposerEnabled(enabled) }
-            }
+            NaviSettingsView(
+                preferences: model.preferences,
+                onChange: { enabled in updatePreferences { $0.setNaviComposerEnabled(enabled) } },
+                openPermissions: { model.selectedSection = .permissions }
+            )
         case .workBuddy:
             workBuddySettingsSection
         case .tickTick:
@@ -393,7 +399,8 @@ private struct PopupWorkspaceSettingsView: View {
                     }
                 ),
                 weComSourceID: calendarSourceBinding(\.weComCalendarSourceID),
-                weComCLISourceID: calendarSourceBinding(\.weComCLICalendarSourceID)
+                weComCLISourceID: calendarSourceBinding(\.weComCLICalendarSourceID),
+                openPermissions: { model.selectedSection = .permissions }
             )
         case .collection:
             collectionSettingsSection

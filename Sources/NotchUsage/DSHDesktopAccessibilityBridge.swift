@@ -21,11 +21,6 @@ final class DSHDesktopAccessibilityBridge: DSHDesktopAutomation {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: DSHDesktopAccessibilityLabels.bundleIdentifier) != nil
     }
 
-    static func requestAccessibilityPermission() {
-        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
-    }
-
     func isAccessibilityTrusted() -> Bool {
         Self.isAccessibilityTrusted()
     }

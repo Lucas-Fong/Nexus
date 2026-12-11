@@ -1,5 +1,4 @@
 import AppKit
-import ApplicationServices
 import SwiftUI
 import NotchUsageCore
 
@@ -139,6 +138,7 @@ final class NaviConversation: ObservableObject {
 struct NaviSettingsView: View {
     let preferences: PopupWorkspacePreferences
     let onChange: (Bool) -> Void
+    let openPermissions: () -> Void
     @State private var availability = NaviDesktopBridge.availability()
     @State private var connectionResult: String?
     @State private var checking = false
@@ -153,10 +153,7 @@ struct NaviSettingsView: View {
                     .foregroundStyle(.secondary)
             }
             if availability == .authorizationRequired {
-                Button("授权辅助功能") { NaviDesktopBridge.requestPermission() }
-                Text("请允许当前安装的 Nexus。可以在访达中定位这个应用。")
-                    .foregroundStyle(.secondary)
-                Button("在访达定位 Nexus") { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
+                Button("打开应用权限", action: openPermissions)
             }
             Button(checking ? "正在检查连接…" : "检查连接") {
                 Task { await checkConnection() }
@@ -170,8 +167,11 @@ struct NaviSettingsView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            availability = NaviDesktopBridge.availability()
-            connectionResult = nil
+            let current = NaviDesktopBridge.availability()
+            if current != availability {
+                availability = current
+                connectionResult = nil
+            }
         }
     }
 

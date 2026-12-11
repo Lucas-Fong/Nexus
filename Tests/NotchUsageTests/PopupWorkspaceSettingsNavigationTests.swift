@@ -13,6 +13,10 @@ enum PopupWorkspaceSettingsNavigationTests {
         TestCase.run("连接类应用使用固定的随包图标资源") {
             connectedApplicationsUseBundledIconAssets()
         }
+        TestCase.run("应用权限可从公共设置独立打开") {
+            TestCase.expectEqual(PopupWorkspaceSettingsSection.permissions.sidebarGroup, .common)
+            TestCase.expectEqual(PopupWorkspaceSettingsSection.permissions.rawValue, "应用权限")
+        }
         TestCase.run("对话模型是独立的应用设置入口") {
             chatModelIsAnIndependentApplicationSetting()
         }
@@ -21,7 +25,7 @@ enum PopupWorkspaceSettingsNavigationTests {
     private static func sectionsAreGroupedByResponsibility() {
         let groups = PopupWorkspaceSettingsSidebarGroup.allCases
         let expectedSections: [[PopupWorkspaceSettingsSection]] = [
-            [.display, .appearance, .support],
+            [.display, .appearance, .permissions, .support],
             [.codex, .chatModel, .workBuddy, .muse, .navi],
             [.tickTick, .calendar, .notion, .feishu, .cubox],
             [.collection, .notes]

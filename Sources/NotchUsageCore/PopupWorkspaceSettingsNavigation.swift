@@ -62,6 +62,7 @@ public enum PopupWorkspaceSettingsSidebarIcon: Equatable, Sendable {
 public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, Sendable {
     case display = "显示"
     case appearance = "外观"
+    case permissions = "应用权限"
     case support = "支持"
     case codex = "Codex"
     case chatModel = "对话模型"
@@ -80,7 +81,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
 
     public var sidebarGroup: PopupWorkspaceSettingsSidebarGroup {
         switch self {
-        case .display, .appearance, .support:
+        case .display, .appearance, .permissions, .support:
             .common
         case .codex, .chatModel, .workBuddy, .muse, .navi:
             .aiPlatforms
@@ -99,6 +100,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         switch self {
         case .display: .system("rectangle.on.rectangle")
         case .appearance: .system("paintpalette")
+        case .permissions: .system("hand.raised")
         case .support: .system("lifepreserver")
         case .codex: .application(.codex)
         case .chatModel: .system("sparkles")
@@ -123,6 +125,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         switch self {
         case .display: "设置工作台入口和菜单栏图标，调整应用显示顺序。"
         case .appearance: "设置主题和各应用在工作台中的字号。"
+        case .permissions: "查看 Nexus 的权限状态，按需逐项申请。"
         case .support: "下载当前运行期间的脱敏错误日志。"
         case .codex: "检查 Codex 本地状态，设置额度显示和新任务工作目录。"
         case .chatModel: "选择 DeepSeek、OpenAI（GPT）或配置兼容接口。"

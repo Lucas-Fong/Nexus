@@ -9,7 +9,7 @@ enum NaviDesktopError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .permission: "请在「系统设置 → 隐私与安全性 → 辅助功能」允许 Nexus"
+        case .permission: "请在 Nexus 的「应用权限」里申请辅助功能"
         case .notRunning: "请打开 Navi 并登录，再回到 Nexus"
         case .noChat: "Navi 的聊天控件暂不可用。请检查 Navi 是否已登录并显示主窗口"
         case .busy: "Navi 正在处理另一轮。请等它完成，再回到 Nexus 发送"
@@ -56,11 +56,6 @@ actor NaviDesktopBridge {
     func checkConnection() async throws {
         let pid = try await naviPID()
         _ = try chat(pid)
-    }
-
-    static func requestPermission() {
-        let options = ["AXTrustedCheckOptionPrompt": true]
-        _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
     }
 
     func send(_ prompt: String, after anchor: Anchor?) async throws -> Anchor {

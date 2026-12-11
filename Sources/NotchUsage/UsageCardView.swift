@@ -133,6 +133,7 @@ struct UsageCardView: View {
     let onOpenChatModelSettings: () -> Void
     let onOpenMuseSettings: () -> Void
     let onOpenNaviSettings: () -> Void
+    let onOpenPermissionSettings: () -> Void
     let onActionTriggered: () -> Void
     let onComposerFocusChanged: (Bool) -> Void
     let onActivateChatComposer: () -> Bool
@@ -185,6 +186,7 @@ struct UsageCardView: View {
         onOpenChatModelSettings: @escaping () -> Void = {},
         onOpenMuseSettings: @escaping () -> Void = {},
         onOpenNaviSettings: @escaping () -> Void = {},
+        onOpenPermissionSettings: @escaping () -> Void = {},
         onActionTriggered: @escaping () -> Void = {},
         onComposerFocusChanged: @escaping (Bool) -> Void = { _ in },
         onActivateChatComposer: @escaping () -> Bool = { true },
@@ -226,6 +228,7 @@ struct UsageCardView: View {
         self.onOpenChatModelSettings = onOpenChatModelSettings
         self.onOpenMuseSettings = onOpenMuseSettings
         self.onOpenNaviSettings = onOpenNaviSettings
+        self.onOpenPermissionSettings = onOpenPermissionSettings
         self.onActionTriggered = onActionTriggered
         self.onComposerFocusChanged = onComposerFocusChanged
         self.onActivateChatComposer = onActivateChatComposer
@@ -755,10 +758,17 @@ struct UsageCardView: View {
                 }
                 .fixedSize()
                 .disabled(naviModel.isSending)
-                Button(action: onOpenNaviSettings) {
-                    Label("Navi 设置", systemImage: "gearshape")
+                if naviConversation.availability == .authorizationRequired {
+                    Button(action: onOpenPermissionSettings) {
+                        Label("应用权限", systemImage: "hand.raised")
+                    }
+                    .fixedSize()
+                } else {
+                    Button(action: onOpenNaviSettings) {
+                        Label("Navi 设置", systemImage: "gearshape")
+                    }
+                    .fixedSize()
                 }
-                .fixedSize()
             }
             chatRecordButton(source)
             if source == .codex { openCodexButton }

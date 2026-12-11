@@ -1703,6 +1703,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onOpenChatModelSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .chatModel) },
                 onOpenMuseSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .muse) },
                 onOpenNaviSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .navi) },
+                onOpenPermissionSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .permissions) },
                 onActionTriggered: { [weak self] in self?.overlay.dismissCardAfterAction() },
                 onComposerFocusChanged: { [weak self] isFocused in self?.overlay.setComposerFocused(isFocused) },
                 onActivateChatComposer: { [weak self] in self?.overlay.activateChatComposer() ?? false },
