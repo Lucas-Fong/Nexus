@@ -21,6 +21,10 @@ final class DSHDesktopAccessibilityBridge: DSHDesktopAutomation {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: DSHDesktopAccessibilityLabels.bundleIdentifier) != nil
     }
 
+    static func requestAccessibilityPermission() {
+        NotificationCenter.default.post(name: AppDelegate.permissionSettingsRequested, object: nil)
+    }
+
     func isAccessibilityTrusted() -> Bool {
         Self.isAccessibilityTrusted()
     }

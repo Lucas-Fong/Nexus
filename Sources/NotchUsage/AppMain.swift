@@ -83,6 +83,8 @@ struct NotchUsageApp {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    static let permissionSettingsRequested = Notification.Name("NexusPermissionSettingsRequested")
+
     private let usageStore = UsageStore(fetcher: CodexUsageClient())
     private let workBuddyConnectionChecker = WorkBuddyConnectionChecker()
     private let usageCardModel = UsageCardModel()
@@ -209,6 +211,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         terminateOtherInstances()
         configureApplicationMenu()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(openWorkspacePermissionSettings(_:)),
+            name: Self.permissionSettingsRequested, object: nil
+        )
         let layout = currentCardLayout
         overlay.onCardContentTopInsetChanged = { [weak self] inset in
             guard let model = self?.usageCardModel, model.topInset != inset else { return }
@@ -553,6 +559,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
         return NSWorkspace.shared.open(url)
+    }
+
+    @objc private func openWorkspacePermissionSettings(_ notification: Notification) {
+        openPopupWorkspaceSettings(section: .permissions)
     }
 
     @objc private func openPopupWorkspaceSettingsFromMenu() {
