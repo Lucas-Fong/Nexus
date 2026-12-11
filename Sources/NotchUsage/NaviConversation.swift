@@ -1,0 +1,164 @@
+import AppKit
+import ApplicationServices
+import SwiftUI
+import NotchUsageCore
+
+@MainActor
+final class NaviConversation {
+    let model = ChatModelDispatchModel()
+    private let desktop = NaviDesktopBridge()
+    private var anchor: NaviDesktopBridge.Anchor?
+    private var task: Task<Void, Never>?
+    private var needsSendReview = false
+
+    init() {
+        model.modelName = "Navi"
+    }
+
+    func send(_ prompt: String) -> Bool {
+        guard !model.isSending, !needsSendReview else { return false }
+
+        model.errorMessage = nil
+        model.activityMessage = "正在发送给 Navi…"
+        model.isSending = true
+        model.turns.append(ChatModelTurn(prompt: prompt))
+        task = Task {
+            var confirmed = false
+            defer {
+                model.isSending = false
+                model.isStopping = false
+                model.activityMessage = nil
+                task = nil
+            }
+
+            do {
+                let turn = try await desktop.send(prompt, after: anchor)
+                anchor = turn
+                confirmed = true
+                try await follow(turn)
+            } catch {
+                model.errorMessage = error.localizedDescription
+                if !confirmed {
+                    if case NaviDesktopError.notConfirmed = error {
+                        needsSendReview = true
+                    } else {
+                        model.turns.removeLast()
+                    }
+                    if model.draft.isEmpty { model.draft = prompt }
+                }
+            }
+        }
+        return true
+    }
+
+    func stop() {
+        guard model.isSending else { return }
+        model.isStopping = true
+        model.activityMessage = "正在停止 Navi…"
+    }
+
+    func newConversation() {
+        guard !model.isSending else { return }
+        anchor = nil
+        needsSendReview = false
+        model.turns = []
+        model.errorMessage = nil
+        model.activityMessage = nil
+    }
+
+    private func follow(_ turn: NaviDesktopBridge.Anchor) async throws {
+        let clock = ContinuousClock()
+        var latestChange = clock.now
+        var stopSentAt: ContinuousClock.Instant?
+        var lastActivity: String?
+        let position = model.turns.count - 1
+        while !Task.isCancelled {
+            do {
+                let snapshot = try await desktop.snapshot(for: turn)
+                let reply = snapshot.turns.last?.reply ?? ""
+                if !reply.isEmpty, model.turns[position].reply != reply {
+                    model.turns[position].reply = reply
+                    latestChange = clock.now
+                }
+
+                if !snapshot.isGenerating && !reply.isEmpty {
+                    model.turns[position].completed = true
+                    return
+                }
+
+                if model.isStopping, stopSentAt == nil, snapshot.isGenerating {
+                    do {
+                        try await desktop.stop(turn)
+                        stopSentAt = clock.now
+                    } catch {
+                        model.isStopping = false
+                        model.errorMessage = error.localizedDescription
+                    }
+                }
+                if let stopSentAt, clock.now - stopSentAt > .seconds(10) {
+                    throw NaviReplyError.stopUnconfirmed
+                }
+                if snapshot.activity != lastActivity {
+                    lastActivity = snapshot.activity
+                    latestChange = clock.now
+                }
+                if !model.isStopping {
+                    model.activityMessage = snapshot.activity ?? "Navi 正在回复…"
+                }
+            } catch NaviDesktopError.noChat {
+                // The WebView can briefly replace its accessibility tree while rendering.
+            }
+
+            if clock.now - latestChange > .seconds(180) { throw NaviReplyError.timedOut }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+    }
+
+    private enum NaviReplyError: LocalizedError {
+        case timedOut, stopUnconfirmed
+
+        var errorDescription: String? {
+            switch self {
+            case .timedOut: "长时间未读到 Navi 回复。请查看 Navi 当前会话"
+            case .stopUnconfirmed: "Navi 尚未确认停止。请查看 Navi 当前会话"
+            }
+        }
+    }
+}
+
+struct NaviSettingsView: View {
+    let preferences: PopupWorkspacePreferences
+    let onChange: (Bool) -> Void
+    @State private var trusted = AXIsProcessTrusted()
+
+    private var installed: Bool {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: NaviDesktopBridge.bundleIdentifier) != nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle("在刘海浮层显示 Navi", isOn: Binding(get: { preferences.naviComposerEnabled }, set: { onChange($0) }))
+            Text(installed ? "通过本机已登录的 Navi 收发消息。" : "请先安装并登录 Navi 桌面端。")
+                .foregroundStyle(.secondary)
+            if preferences.naviComposerEnabled && !preferences.visibleConversationSources.contains(.navi) {
+                Text("在「显示 → 应用顺序」中将 Navi 移到前面。")
+                    .foregroundStyle(.secondary)
+            }
+            if trusted {
+                Label("辅助功能已授权", systemImage: "checkmark.circle")
+                    .foregroundStyle(.secondary)
+            } else {
+                Button("授权辅助功能") {
+                    NaviDesktopBridge.requestPermission()
+                    trusted = AXIsProcessTrusted()
+                }
+                Text("在「系统设置 → 隐私与安全性 → 辅助功能」允许 Nexus。")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            trusted = AXIsProcessTrusted()
+        }
+    }
+}

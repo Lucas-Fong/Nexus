@@ -1,0 +1,36 @@
+import NotchUsageCore
+
+@MainActor
+enum NaviDesktopTranscriptTests {
+    static func run() {
+        TestCase.run("Navi reads the latest reply while the stop control is visible") {
+            let snapshot = NaviDesktopTranscript.parse([
+                text("已完成的提问"), text("刚刚"), button("复制用户消息"),
+                group([text("Navi 第一轮答复"), button("复制 Markdown"), text("1 分钟前")]),
+                text("请继续"), text("刚刚"), button("复制用户消息"),
+                button("Navi 正在处理"), group([text("Navi 这是已生成的文字")]),
+                button("添加资料"), .init(role: "AXTextArea", text: "继续补充内容…"),
+                button("停止本轮整理（ESC）")
+            ])
+            TestCase.expectEqual(snapshot.turns.map(\.prompt), ["已完成的提问", "请继续"])
+            TestCase.expectEqual(snapshot.turns.map(\.reply), ["第一轮答复", "这是已生成的文字"])
+            TestCase.expectEqual(snapshot.isGenerating, true)
+            TestCase.expectEqual(snapshot.matches(turnCount: 2, latestPrompt: "请继续"), true)
+            TestCase.expectEqual(snapshot.matches(turnCount: 2, latestPrompt: "另一段对话"), false)
+        }
+
+        TestCase.run("Stopping Navi preserves the turn for a follow-up") {
+            let stopped = NaviDesktopTranscript.parse([
+                group([text("请继续")]), text("刚刚"), button("复制用户消息"),
+                group([text("Navi 已停止本轮处理。")]), button("发送")
+            ])
+            TestCase.expectEqual(stopped.turns.last?.prompt, "请继续")
+            TestCase.expectEqual(stopped.turns.last?.wasStopped, true)
+            TestCase.expectEqual(stopped.isGenerating, false)
+        }
+    }
+
+    private static func text(_ value: String) -> NaviDesktopNode { .init(role: "AXStaticText", text: value) }
+    private static func button(_ value: String) -> NaviDesktopNode { .init(role: "AXButton", text: value) }
+    private static func group(_ nodes: [NaviDesktopNode]) -> NaviDesktopNode { .init(role: "AXGroup", children: nodes) }
+}

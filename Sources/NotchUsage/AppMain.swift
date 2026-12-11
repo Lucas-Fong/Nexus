@@ -95,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let transcriptModel = ConversationTranscriptModel()
     private let chatModelDispatchModel = ChatModelDispatchModel()
     private let museChatModel = MuseChatModel()
+    private let naviConversation = NaviConversation()
     private let collectionStatusModel = CollectionStatusModel()
     private let notionConnectionCardModel = NotionConnectionCardModel()
     private var cardHostingView: FirstMouseHostingView<UsageCardView>?
@@ -1643,6 +1644,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .chatModel: !chatModelDispatchModel.turns.isEmpty
             case .workBuddy: !workBuddyCardModel.conversation.turns.isEmpty
             case .muse: !museChatModel.transcript.messages.isEmpty
+            case .navi: !naviConversation.model.turns.isEmpty
             }
             guard hasMessages else { return false }
             transcriptModel.selectsText = true
@@ -1656,6 +1658,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 transcriptModel: transcriptModel,
                 chatModelDispatchModel: chatModelDispatchModel,
                 museChatModel: museChatModel,
+                naviConversation: naviConversation,
                 collectionStatusModel: collectionStatusModel,
                 notionConnectionModel: notionConnectionCardModel,
                 localCalendarModel: localCalendarModel,
@@ -1699,6 +1702,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onNewChatModelConversation: { [weak self] in self?.resetChatModelConversation() },
                 onOpenChatModelSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .chatModel) },
                 onOpenMuseSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .muse) },
+                onOpenNaviSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .navi) },
                 onActionTriggered: { [weak self] in self?.overlay.dismissCardAfterAction() },
                 onComposerFocusChanged: { [weak self] isFocused in self?.overlay.setComposerFocused(isFocused) },
                 onActivateChatComposer: { [weak self] in self?.overlay.activateChatComposer() ?? false },

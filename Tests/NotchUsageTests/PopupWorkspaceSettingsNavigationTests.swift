@@ -22,7 +22,7 @@ enum PopupWorkspaceSettingsNavigationTests {
         let groups = PopupWorkspaceSettingsSidebarGroup.allCases
         let expectedSections: [[PopupWorkspaceSettingsSection]] = [
             [.display, .appearance, .support],
-            [.codex, .chatModel, .workBuddy, .muse],
+            [.codex, .chatModel, .workBuddy, .muse, .navi],
             [.tickTick, .calendar, .notion, .feishu, .cubox],
             [.collection, .notes]
         ]

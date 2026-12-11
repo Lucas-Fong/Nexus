@@ -105,6 +105,8 @@ struct UsageCardView: View {
     @ObservedObject var codexDispatchModel: CodexDispatchModel
     @ObservedObject var chatModelDispatchModel: ChatModelDispatchModel
     @ObservedObject var museChatModel: MuseChatModel
+    @ObservedObject var naviModel: ChatModelDispatchModel
+    private let naviConversation: NaviConversation
     @ObservedObject var collectionStatusModel: CollectionStatusModel
     @ObservedObject var notionConnectionModel: NotionConnectionCardModel
     @ObservedObject var localCalendarModel: LocalCalendarModel
@@ -130,6 +132,7 @@ struct UsageCardView: View {
     let onNewChatModelConversation: () -> Void
     let onOpenChatModelSettings: () -> Void
     let onOpenMuseSettings: () -> Void
+    let onOpenNaviSettings: () -> Void
     let onActionTriggered: () -> Void
     let onComposerFocusChanged: (Bool) -> Void
     let onActivateChatComposer: () -> Bool
@@ -146,6 +149,7 @@ struct UsageCardView: View {
     @FocusState private var chatModelComposerFocused: Bool
     @FocusState private var workBuddyComposerFocused: Bool
     @FocusState private var museComposerFocused: Bool
+    @FocusState private var naviComposerFocused: Bool
 
     init(
         model: UsageCardModel,
@@ -155,6 +159,7 @@ struct UsageCardView: View {
         transcriptModel: ConversationTranscriptModel = ConversationTranscriptModel(),
         chatModelDispatchModel: ChatModelDispatchModel = ChatModelDispatchModel(),
         museChatModel: MuseChatModel = MuseChatModel(),
+        naviConversation: NaviConversation = NaviConversation(),
         collectionStatusModel: CollectionStatusModel = CollectionStatusModel(),
         notionConnectionModel: NotionConnectionCardModel = NotionConnectionCardModel(),
         localCalendarModel: LocalCalendarModel = LocalCalendarModel(),
@@ -179,6 +184,7 @@ struct UsageCardView: View {
         onNewChatModelConversation: @escaping () -> Void = {},
         onOpenChatModelSettings: @escaping () -> Void = {},
         onOpenMuseSettings: @escaping () -> Void = {},
+        onOpenNaviSettings: @escaping () -> Void = {},
         onActionTriggered: @escaping () -> Void = {},
         onComposerFocusChanged: @escaping (Bool) -> Void = { _ in },
         onActivateChatComposer: @escaping () -> Bool = { true },
@@ -193,6 +199,8 @@ struct UsageCardView: View {
         self.transcriptModel = transcriptModel
         self.chatModelDispatchModel = chatModelDispatchModel
         self.museChatModel = museChatModel
+        self.naviConversation = naviConversation
+        self.naviModel = naviConversation.model
         self.collectionStatusModel = collectionStatusModel
         self.notionConnectionModel = notionConnectionModel
         self.localCalendarModel = localCalendarModel
@@ -217,6 +225,7 @@ struct UsageCardView: View {
         self.onNewChatModelConversation = onNewChatModelConversation
         self.onOpenChatModelSettings = onOpenChatModelSettings
         self.onOpenMuseSettings = onOpenMuseSettings
+        self.onOpenNaviSettings = onOpenNaviSettings
         self.onActionTriggered = onActionTriggered
         self.onComposerFocusChanged = onComposerFocusChanged
         self.onActivateChatComposer = onActivateChatComposer
@@ -327,6 +336,7 @@ struct UsageCardView: View {
         .onChange(of: codexDispatchModel.isSending) { noteReplyCompletion($0, from: .codex) }
         .onChange(of: workBuddyConversation.isSending) { noteReplyCompletion($0, from: .workBuddy) }
         .onChange(of: museChatModel.isResponding) { noteReplyCompletion($0, from: .muse) }
+        .onChange(of: naviModel.isSending) { noteReplyCompletion($0, from: .navi) }
         .onChange(of: calendarEvents) { _ in calendarNow = .now }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { time in
             if preferences.calendarEnabled { calendarNow = time }
@@ -390,7 +400,7 @@ struct UsageCardView: View {
     }
 
     private var hasFocusedComposer: Bool {
-        composerFocused || codexComposerFocused || chatModelComposerFocused || workBuddyComposerFocused || museComposerFocused
+        composerFocused || codexComposerFocused || chatModelComposerFocused || workBuddyComposerFocused || museComposerFocused || naviComposerFocused
     }
 
     private func workspaceHeader(_ section: WorkspaceCardSection) -> some View {
@@ -576,6 +586,7 @@ struct UsageCardView: View {
                 case .chatModel: chatModelComposer
                 case .workBuddy: workBuddyComposer
                 case .muse: museInput
+                case .navi: naviInput
                 }
             }
             .task(id: chatComposerFocusRequest) { await focusRequestedChatComposer(source) }
@@ -615,6 +626,9 @@ struct UsageCardView: View {
         case .muse:
             state = museStatus
             detail = museChatModel.status
+        case .navi:
+            state = naviModel.errorMessage == nil ? .ready : .error
+            detail = naviModel.errorMessage ?? naviModel.activityMessage ?? "使用本机 Navi 对话"
         }
         if state != .error, isResponding(source) { return .init(state: .busy, detail: detail) }
         if state == .ready, transcriptModel.unreadSources.contains(source) {
@@ -629,6 +643,7 @@ struct UsageCardView: View {
         case .chatModel: chatModelDispatchModel.isSending
         case .workBuddy: workBuddyConversation.isSending
         case .muse: museChatModel.isResponding
+        case .navi: naviModel.isSending
         }
     }
 
@@ -638,6 +653,7 @@ struct UsageCardView: View {
         case .chatModel: !chatModelDispatchModel.turns.isEmpty
         case .workBuddy: !workBuddyConversation.turns.isEmpty
         case .muse: !museChatModel.transcript.messages.isEmpty
+        case .navi: !naviModel.turns.isEmpty
         }
     }
 
@@ -653,6 +669,7 @@ struct UsageCardView: View {
         chatModelComposerFocused = false
         workBuddyComposerFocused = false
         museComposerFocused = false
+        naviComposerFocused = false
         transcriptModel.selectedChat = source
         transcriptModel.unreadSources.remove(source)
         onTranscriptVisibilityChanged(showTranscript ? source : nil)
@@ -673,6 +690,7 @@ struct UsageCardView: View {
         case .chatModel: chatModelComposerFocused = true
         case .workBuddy: workBuddyComposerFocused = true
         case .muse: museComposerFocused = true
+        case .navi: naviComposerFocused = true
         }
     }
 
@@ -727,6 +745,20 @@ struct UsageCardView: View {
                 }
             case .muse:
                 EmptyView()
+            case .navi:
+                Button {
+                    naviConversation.newConversation()
+                    onTranscriptVisibilityChanged(nil)
+                    chatComposerFocusRequest = .navi
+                } label: {
+                    Label("新对话", systemImage: "square.and.pencil")
+                }
+                .fixedSize()
+                .disabled(naviModel.isSending)
+                Button(action: onOpenNaviSettings) {
+                    Label("Navi 设置", systemImage: "gearshape")
+                }
+                .fixedSize()
             }
             chatRecordButton(source)
             if source == .codex { openCodexButton }
@@ -869,6 +901,23 @@ struct UsageCardView: View {
         }
     }
 
+    private var naviInput: some View {
+        ChatModelComposer(
+            model: naviModel,
+            isFocused: $naviComposerFocused,
+            onSend: { prompt in
+                guard naviConversation.send(prompt) else { return false }
+                onTranscriptVisibilityChanged(.navi)
+                return true
+            },
+            onStop: naviConversation.stop,
+            title: "Navi",
+            fontSize: preferences.fontSize(for: .navi),
+            inputPlaceholder: "给 Navi 发消息…",
+            unavailablePlaceholder: "请打开并登录 Navi"
+        )
+    }
+
     @ViewBuilder
     private func transcriptCard(_ source: WorkspaceTranscriptSource) -> some View {
         let fontSize = preferences.fontSize(for: source.fontApplication)
@@ -890,6 +939,7 @@ struct UsageCardView: View {
             case .chatModel: chatModelDispatchModel.turns
             case .workBuddy: workBuddyConversation.turns
             case .muse: []
+            case .navi: naviModel.turns
             }
             ConversationTranscriptCard(
                 title: source.settingsSection.rawValue,
@@ -905,6 +955,7 @@ struct UsageCardView: View {
                     codexComposerFocused = false
                     chatModelComposerFocused = false
                     workBuddyComposerFocused = false
+                    naviComposerFocused = false
                 }
             )
             .id(source)

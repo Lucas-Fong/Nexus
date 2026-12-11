@@ -65,6 +65,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
     case chatModel = "对话模型"
     case workBuddy = "WorkBuddy"
     case muse = "Muse"
+    case navi = "Navi"
     case tickTick = "滴答清单"
     case calendar = "日历"
     case notion = "Notion"
@@ -79,7 +80,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         switch self {
         case .display, .appearance, .support:
             .common
-        case .codex, .chatModel, .workBuddy, .muse:
+        case .codex, .chatModel, .workBuddy, .muse, .navi:
             .aiPlatforms
         case .tickTick, .calendar, .notion, .feishu, .cubox:
             .tools
@@ -100,6 +101,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .codex: .application(.codex)
         case .chatModel: .system("sparkles")
         case .muse: .application(.muse)
+        case .navi: .system("bubble.left.and.bubble.right")
         case .workBuddy: .application(.workBuddy)
         case .tickTick: .application(.tickTick)
         case .calendar: .system("calendar")
@@ -123,6 +125,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .codex: "检查 Codex 本地状态，设置额度显示和新任务工作目录。"
         case .chatModel: "选择 DeepSeek、OpenAI（GPT）或配置兼容接口。"
         case .muse: "连接个人版 Muse 的主聊天，设置刘海工作台显示。"
+        case .navi: "在刘海工作台使用本机 Navi 对话。"
         case .workBuddy: "检测本机 WorkBuddy CLI，设置工作台状态显示。"
         case .tickTick: "管理 Open API 连接、默认清单和工作台任务。"
         case .calendar: "选择 macOS 本地日历或企业微信，在工作台查看下一场日程。"

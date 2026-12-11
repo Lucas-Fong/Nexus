@@ -22,6 +22,7 @@ final class ChatModelDispatchModel: ObservableObject {
     @Published var isSending = false
     @Published var isStopping = false
     @Published var errorMessage: String?
+    @Published var activityMessage: String?
     @Published var turns: [ChatModelTurn] = []
 
     var history: [ChatModelMessage] {

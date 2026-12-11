@@ -368,6 +368,10 @@ private struct PopupWorkspaceSettingsView: View {
             )
         case .muse:
             MuseSettingsView(model: museChatModel, showsComposer: preferenceBinding(\.museComposerEnabled))
+        case .navi:
+            NaviSettingsView(preferences: model.preferences) { enabled in
+                updatePreferences { $0.setNaviComposerEnabled(enabled) }
+            }
         case .workBuddy:
             workBuddySettingsSection
         case .tickTick:
