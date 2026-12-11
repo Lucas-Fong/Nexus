@@ -21,7 +21,6 @@ struct WorkspaceFileChatComposer: View {
     let stop: () -> Void
 
     @State private var dropTargeted = false
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: NotchCardLayout.aiChatSpacing) {
@@ -57,22 +56,12 @@ struct WorkspaceFileChatComposer: View {
             .accessibilityLabel("添加 \(title) 附件")
             .help("添加附件，也可从 Finder 拖入或复制后粘贴")
 
-            ZStack(alignment: .leading) {
-                if text.isEmpty {
-                    Text(placeholder)
-                        .font(.system(size: points))
-                        .foregroundStyle(foreground.opacity(colorScheme == .dark ? 0.4 : 0.28))
-                        .lineLimit(1)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-                WorkspaceChatTextField(
-                    text: $text, isFocused: $isFocused, title: title, isEnabled: inputEnabled,
-                    fontSize: points, textColor: NSColor(foreground),
-                    attachFiles: { attachments.add($0) }, submit: send
-                )
-                .frame(height: points + 7)
-            }
+            WorkspaceChatTextField(
+                text: $text, isFocused: $isFocused, title: title, placeholder: placeholder,
+                isEnabled: inputEnabled, fontSize: points, textColor: NSColor(foreground),
+                attachFiles: { attachments.add($0) }, submit: send
+            )
+            .frame(height: points + 7)
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Button(action: isSending ? stop : send) {

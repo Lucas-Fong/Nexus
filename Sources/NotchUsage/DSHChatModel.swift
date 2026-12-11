@@ -40,8 +40,8 @@ final class DSHChatModel: ObservableObject {
     private func updateExecutableAvailability() {
         let available = configuration.resolvedExecutable != nil
         conversation.modelName = available ? "DSH" : nil
-        connectionState = .unconfigured
-        connectionDetail = available ? "已找到 DSH CLI，尚未测试模型回复" : "尚未找到可执行的 DSH CLI"
+        connectionState = available ? .ready : .unconfigured
+        connectionDetail = available ? "可以发送消息，尚未验证模型回复" : "尚未找到可执行的 DSH CLI"
     }
 
     func send(_ prompt: String, attachments: [URL]) -> Bool {

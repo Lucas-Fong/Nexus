@@ -5,6 +5,7 @@ struct WorkspaceChatTextField: NSViewRepresentable {
     @Binding var text: String
     @Binding var isFocused: Bool
     let title: String
+    let placeholder: String
     let isEnabled: Bool
     let fontSize: CGFloat
     let textColor: NSColor
@@ -38,6 +39,7 @@ struct WorkspaceChatTextField: NSViewRepresentable {
         coordinator.requestedFocus = isFocused
         (field.cell as? WorkspaceChatMessageFieldCell)?.editor.attachFiles = attachFiles
         field.isEnabled = isEnabled
+        if field.placeholderString != placeholder { field.placeholderString = placeholder }
         let font = NSFont.systemFont(ofSize: fontSize)
         if field.font != font { field.font = font }
         if field.textColor != textColor { field.textColor = textColor }
