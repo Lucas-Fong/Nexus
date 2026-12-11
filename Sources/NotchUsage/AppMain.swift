@@ -95,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let transcriptModel = ConversationTranscriptModel()
     private let chatModelDispatchModel = ChatModelDispatchModel()
     private let museChatModel = MuseChatModel()
+    private let dshChatModel = DSHChatModel()
     private let collectionStatusModel = CollectionStatusModel()
     private let notionConnectionCardModel = NotionConnectionCardModel()
     private var cardHostingView: FirstMouseHostingView<UsageCardView>?
@@ -274,6 +275,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         weComCLICalendarModel.cancelAuthorization()
         stopChatModelReply()
         museChatModel.shutdown()
+        dshChatModel.stop()
+        dshChatModel.finishConnectionTest()
         cancelTaskRecognition()
         notionMeetingNotesGlobalHotKey.stop()
         notionNoteGlobalHotKey.stop()
@@ -575,6 +578,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = PopupWorkspaceSettingsWindowController(
             initialPreferences: workspacePreferences,
             museChatModel: museChatModel,
+            dshChatModel: dshChatModel,
             localCalendarModel: localCalendarModel,
             weComCalendarModel: weComCalendarModel,
             weComCLICalendarModel: weComCLICalendarModel,
@@ -1643,6 +1647,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .chatModel: !chatModelDispatchModel.turns.isEmpty
             case .workBuddy: !workBuddyCardModel.conversation.turns.isEmpty
             case .muse: !museChatModel.transcript.messages.isEmpty
+            case .dsh: !dshChatModel.conversation.turns.isEmpty
             }
             guard hasMessages else { return false }
             transcriptModel.selectsText = true
@@ -1656,6 +1661,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 transcriptModel: transcriptModel,
                 chatModelDispatchModel: chatModelDispatchModel,
                 museChatModel: museChatModel,
+                dshChatModel: dshChatModel,
                 collectionStatusModel: collectionStatusModel,
                 notionConnectionModel: notionConnectionCardModel,
                 localCalendarModel: localCalendarModel,
@@ -1698,6 +1704,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onStopChatModel: { [weak self] in self?.stopChatModelReply() },
                 onNewChatModelConversation: { [weak self] in self?.resetChatModelConversation() },
                 onOpenChatModelSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .chatModel) },
+                onOpenDSHSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .dsh) },
                 onOpenMuseSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .muse) },
                 onActionTriggered: { [weak self] in self?.overlay.dismissCardAfterAction() },
                 onComposerFocusChanged: { [weak self] isFocused in self?.overlay.setComposerFocused(isFocused) },

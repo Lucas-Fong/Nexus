@@ -77,6 +77,14 @@ Lucas 确认验收并同意推送到 `main` 后，才在发布提交的 `Resourc
 
 配置保存在 `~/Library/Application Support/Nexus/ChatModel/configuration.json`，文件权限为 `0600`。密钥和令牌保存后会隐藏，可用设置页的「清除配置」删除。
 
+## 在 Nexus 与 DeepSeek Harness 对话
+
+1. 在本机安装 DeepSeek Harness，并在 Harness 的模型设置中保存官方 API 通道的凭证。
+2. 打开「配置弹出工作台 → AI 平台 → DeepSeek Harness」。Nexus 自动查找 DSH CLI，也可以手动指定路径和默认工作目录。点击「测试连接」，以模型实际回复确认连接。
+3. 开启「在弹出工作台显示 DSH」，然后在弹出工作台切到「DSH」发消息。回复会流式显示，支持停止、同会话追问与新对话。入口纳入「显示」中的 AI 排序，工作台展示启用后的前三个入口。
+
+DSH 对话通过本机 `headless` CLI 在只读工作区运行，使用 Harness 已保存的凭证。也可以在 Nexus 设置中单独保存官方 API Key，此时 Nexus 把它存入本机权限为 `0600` 的配置目录文件。
+
 ## 在 Nexus 与 Muse 对话
 
 安装 [社区 muse-cli](https://pypi.org/project/muse-cli/) 后，按其登录说明授权个人 Muse 网页会话。Nexus 调用本机 CLI 的 JSON 行接口。已随 Nexus 验证的版本是 `muse-cli 0.3.16`。

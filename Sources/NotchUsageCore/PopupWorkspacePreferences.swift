@@ -39,6 +39,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
     public var codexUsageEnabled: Bool
     public var codexComposerEnabled: Bool
     public var museComposerEnabled: Bool
+    public private(set) var dshChatEnabled: Bool
     public var chatModelComposerEnabled: Bool
     public var workBuddyStatusEnabled: Bool
     public var tickTickTasksEnabled: Bool
@@ -75,6 +76,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         codexUsageEnabled: Bool = true,
         codexComposerEnabled: Bool = true,
         museComposerEnabled: Bool = false,
+        dshChatEnabled: Bool = false,
         chatModelComposerEnabled: Bool = true,
         workBuddyStatusEnabled: Bool = true,
         tickTickTasksEnabled: Bool = true,
@@ -105,6 +107,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         self.codexUsageEnabled = codexUsageEnabled
         self.codexComposerEnabled = codexComposerEnabled
         self.museComposerEnabled = museComposerEnabled
+        self.dshChatEnabled = dshChatEnabled
         self.chatModelComposerEnabled = chatModelComposerEnabled
         self.workBuddyStatusEnabled = workBuddyStatusEnabled
         self.tickTickTasksEnabled = tickTickTasksEnabled
@@ -126,6 +129,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         self.weComCLICalendarSourceID = weComCLICalendarSourceID
         sectionOrder = WorkspaceCardSection.allCases
         conversationOrder = WorkspaceTranscriptSource.allCases
+        setDSHChatEnabled(dshChatEnabled)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -137,6 +141,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         case codexUsageEnabled
         case codexComposerEnabled
         case museComposerEnabled
+        case dshChatEnabled
         case chatModelComposerEnabled
         case legacyDSHComposerEnabled = "dshComposerEnabled"
         case workBuddyStatusEnabled
@@ -177,6 +182,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         codexUsageEnabled = try container.decode(Bool.self, forKey: .codexUsageEnabled)
         codexComposerEnabled = try container.decodeIfPresent(Bool.self, forKey: .codexComposerEnabled) ?? true
         museComposerEnabled = try container.decodeIfPresent(Bool.self, forKey: .museComposerEnabled) ?? false
+        dshChatEnabled = try container.decodeIfPresent(Bool.self, forKey: .dshChatEnabled) ?? false
         chatModelComposerEnabled = try container.decodeIfPresent(Bool.self, forKey: .chatModelComposerEnabled)
             ?? container.decodeIfPresent(Bool.self, forKey: .legacyDSHComposerEnabled) ?? true
         workBuddyStatusEnabled = try container.decodeIfPresent(Bool.self, forKey: .workBuddyStatusEnabled) ?? true
@@ -235,6 +241,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         try container.encode(codexUsageEnabled, forKey: .codexUsageEnabled)
         try container.encode(codexComposerEnabled, forKey: .codexComposerEnabled)
         try container.encode(museComposerEnabled, forKey: .museComposerEnabled)
+        try container.encode(dshChatEnabled, forKey: .dshChatEnabled)
         try container.encode(chatModelComposerEnabled, forKey: .chatModelComposerEnabled)
         try container.encode(workBuddyStatusEnabled, forKey: .workBuddyStatusEnabled)
         try container.encode(tickTickTasksEnabled, forKey: .tickTickTasksEnabled)
@@ -311,6 +318,14 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
 
     public mutating func moveSection(_ section: WorkspaceCardSection, relativeTo target: WorkspaceCardSection, after: Bool) {
         sectionOrder.moveOrderItem(section, relativeTo: target, after: after)
+    }
+
+    public mutating func setDSHChatEnabled(_ enabled: Bool) {
+        dshChatEnabled = enabled
+        let visible = visibleConversationSources
+        if enabled, !visible.contains(.dsh), let last = visible.last {
+            moveConversation(.dsh, relativeTo: last, after: false)
+        }
     }
 
     public mutating func moveConversation(_ source: WorkspaceTranscriptSource, by offset: Int) {

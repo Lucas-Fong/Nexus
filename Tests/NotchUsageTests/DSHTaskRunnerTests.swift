@@ -48,7 +48,7 @@ enum DSHTaskRunnerTests {
         TestCase.run("DSH provider 缺少 API Key 时显示配置引导") {
             TestCase.expectEqual(
                 DSHErrorPresentation.message(for: "llm-deepseek: no API key for provider route 'deepseek-official'"),
-                "未配置 DeepSeek API Key，请前往设置 > DSH · DeepSeek Harness 保存。"
+                "DSH 未获得 DeepSeek API Key。请在 Harness 的模型设置保存，或在 Nexus 的 DeepSeek Harness 设置补充。"
             )
         }
         TestCase.run("DSH 默认工作目录跟随当前 DSH 工作区") {
@@ -260,6 +260,9 @@ enum DSHTaskRunnerTests {
         await TestCase.run("DSH 任务执行器传入任务并回传完成事件") {
             try await runnerPassesTaskAndEmitsFinalEvent()
         }
+        await TestCase.run("DSH 背景对话使用 Harness 自身的凭证，并传入同一个会话 ID") {
+            try await runnerResumesWithoutNexusKey()
+        }
         await TestCase.run("DSH 进程未返回终态时不能被标记为完成") {
             try await runnerWithoutFinalEventIsNotSuccessful()
         }
@@ -311,6 +314,51 @@ enum DSHTaskRunnerTests {
         TestCase.expectEqual(events.values.contains(.session(id: "test-session")), true)
         TestCase.expectEqual(events.values.contains(.text("收到")), true)
         TestCase.expectEqual(events.values.contains(.final(text: "完成", ok: true, error: nil)), true)
+    }
+
+    private static func runnerResumesWithoutNexusKey() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NexusDSHResume-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let script = directory.appendingPathComponent("dsh")
+        let source = """
+        #!/bin/sh
+        [ "$1" = "--profile" ] && [ "$2" = "headless" ] && [ "$3" = "--patch" ] || exit 11
+        /usr/bin/grep -qx -- '- id: credentials' "$4" || exit 12
+        /usr/bin/grep -qx -- '  disabled: false' "$4" || exit 13
+        shift 4
+        [ "$*" = "--json --permission-mode read-only --approval-policy never --session-id session-test -- --继续" ] || exit 14
+        printf '%s\\n' '{"type":"session","sessionId":"session-test"}'
+        printf '%s\\n' '{"type":"text","delta":"继续"}'
+        printf '%s\\n' '{"type":"final","text":"继续完成","reason":{"kind":"completed"}}'
+        """
+        try source.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+
+        let events = DSHEventBox()
+        let runner = DSHTaskRunner()
+        defer { runner.cancel() }
+        try runner.run(
+            task: "--继续",
+            configuration: DSHConfiguration(executablePath: script.path, workingDirectory: directory.path, apiKeyFile: ""),
+            permissionMode: .readOnly,
+            sessionID: "session-test",
+            useHarnessCredentials: true
+        ) { event in
+            events.append(event)
+        }
+
+        let deadline = Date().addingTimeInterval(2)
+        while Date() < deadline, !events.containsFinal {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        TestCase.expectEqual(events.values, [
+            .session(id: "session-test"),
+            .text("继续"),
+            .final(text: "继续完成", ok: true, error: nil)
+        ])
     }
 
     private static func runnerWithoutFinalEventIsNotSuccessful() async throws {

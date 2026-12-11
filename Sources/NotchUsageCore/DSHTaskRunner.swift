@@ -80,17 +80,22 @@ public final class DSHTaskRunner: @unchecked Sendable {
         let output: Pipe
         let eventHandler: EventHandler
         let cancelOnToolCall: Bool
+        let credentialsPatch: URL?
         var lineBuffer = Data()
-        var sawFinal = false
+        var terminalEvent: DSHEvent?
         var didTerminate = false
         var didReachEOF = false
         var didDrainOutput = false
         var didFinish = false
 
-        init(process: Process, output: Pipe, cancelOnToolCall: Bool, eventHandler: @escaping EventHandler) {
+        init(
+            process: Process, output: Pipe, cancelOnToolCall: Bool,
+            credentialsPatch: URL?, eventHandler: @escaping EventHandler
+        ) {
             self.process = process
             self.output = output
             self.cancelOnToolCall = cancelOnToolCall
+            self.credentialsPatch = credentialsPatch
             self.eventHandler = eventHandler
         }
     }
@@ -110,17 +115,27 @@ public final class DSHTaskRunner: @unchecked Sendable {
         configuration: DSHConfiguration,
         permissionMode: DSHPermissionMode? = nil,
         cancelOnToolCall: Bool = false,
+        sessionID: String? = nil,
+        useHarnessCredentials: Bool = false,
         onEvent: @escaping EventHandler
     ) throws {
         let task = task.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !task.isEmpty else { throw DSHRunnerError.emptyTask }
         guard let executable = configuration.resolvedExecutable else { throw DSHRunnerError.executableNotFound }
-        guard configuration.hasAPIKey() else { throw DSHRunnerError.apiKeyUnavailable }
+        guard useHarnessCredentials || configuration.hasAPIKey() else { throw DSHRunnerError.apiKeyUnavailable }
         cancel()
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = configuration.arguments(task: task, permissionMode: permissionMode)
+        let credentialsPatch: URL?
+        do {
+            credentialsPatch = useHarnessCredentials ? try Self.makeCredentialsPatch() : nil
+        } catch {
+            throw DSHRunnerError.launchFailed(error.localizedDescription)
+        }
+        process.arguments = configuration.arguments(
+            task: task, permissionMode: permissionMode, sessionID: sessionID, profilePatch: credentialsPatch
+        )
         process.currentDirectoryURL = URL(fileURLWithPath: configuration.resolvedWorkingDirectory)
         process.environment = configuration.environment()
 
@@ -131,6 +146,7 @@ public final class DSHTaskRunner: @unchecked Sendable {
             process: process,
             output: output,
             cancelOnToolCall: cancelOnToolCall,
+            credentialsPatch: credentialsPatch,
             eventHandler: onEvent
         )
         lock.lock()
@@ -158,6 +174,7 @@ public final class DSHTaskRunner: @unchecked Sendable {
             if !isCurrentRun, process.isRunning { process.terminate() }
         } catch {
             output.fileHandleForReading.readabilityHandler = nil
+            Self.removeCredentialsPatch(credentialsPatch)
             lock.lock()
             if currentRun === run { currentRun = nil }
             lock.unlock()
@@ -173,6 +190,20 @@ public final class DSHTaskRunner: @unchecked Sendable {
         run?.output.fileHandleForReading.readabilityHandler = nil
         run?.process.terminationHandler = nil
         if run?.process.isRunning == true { run?.process.terminate() }
+        Self.removeCredentialsPatch(run?.credentialsPatch)
+    }
+
+    private static func makeCredentialsPatch() throws -> URL {
+        // Headless disables the Harness credential service by default. Enable it
+        // for just this process, leaving the user's profile and credentials intact.
+        let patch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Nexus-DSH-Credentials-\(UUID().uuidString).yml")
+        try "- id: credentials\n  disabled: false\n".write(to: patch, atomically: true, encoding: .utf8)
+        return patch
+    }
+
+    private static func removeCredentialsPatch(_ patch: URL?) {
+        if let patch { try? FileManager.default.removeItem(at: patch) }
     }
 
     private func consume(_ data: Data, for run: Run) {
@@ -238,8 +269,9 @@ public final class DSHTaskRunner: @unchecked Sendable {
                 lock.unlock()
                 return
             }
-            run.sawFinal = true
+            run.terminalEvent = event
             lock.unlock()
+            return
         }
 
         if case .tool = event, run.cancelOnToolCall, run.process.isRunning {
@@ -256,16 +288,17 @@ public final class DSHTaskRunner: @unchecked Sendable {
             return
         }
         run.didFinish = true
-        let needsFailureEvent = !run.sawFinal
+        let event = run.terminalEvent ?? .final(
+            text: "",
+            ok: false,
+            error: status == 0 ? "DSH 未返回任务终态" : "DSH 退出码 \(status)"
+        )
         lock.unlock()
 
-        if needsFailureEvent {
-            dispatch(.final(
-                text: "",
-                ok: false,
-                error: status == 0 ? "DSH 未返回任务终态" : "DSH 退出码 \(status)"
-            ), for: run)
-        }
+        // Deliver completion after process shutdown so a resumed turn sees the
+        // persisted session and cannot terminate the preceding turn on launch.
+        Self.removeCredentialsPatch(run.credentialsPatch)
+        dispatch(event, for: run)
     }
 
     private func dispatch(_ event: DSHEvent, for run: Run) {

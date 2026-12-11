@@ -105,6 +105,8 @@ struct UsageCardView: View {
     @ObservedObject var codexDispatchModel: CodexDispatchModel
     @ObservedObject var chatModelDispatchModel: ChatModelDispatchModel
     @ObservedObject var museChatModel: MuseChatModel
+    @ObservedObject var dshChatModel: DSHChatModel
+    @ObservedObject var dshConversation: ChatModelDispatchModel
     @ObservedObject var collectionStatusModel: CollectionStatusModel
     @ObservedObject var notionConnectionModel: NotionConnectionCardModel
     @ObservedObject var localCalendarModel: LocalCalendarModel
@@ -130,6 +132,7 @@ struct UsageCardView: View {
     let onNewChatModelConversation: () -> Void
     let onOpenChatModelSettings: () -> Void
     let onOpenMuseSettings: () -> Void
+    let onOpenDSHSettings: () -> Void
     let onActionTriggered: () -> Void
     let onComposerFocusChanged: (Bool) -> Void
     let onActivateChatComposer: () -> Bool
@@ -146,6 +149,7 @@ struct UsageCardView: View {
     @FocusState private var chatModelComposerFocused: Bool
     @FocusState private var workBuddyComposerFocused: Bool
     @FocusState private var museComposerFocused: Bool
+    @FocusState private var dshComposerFocused: Bool
 
     init(
         model: UsageCardModel,
@@ -155,6 +159,7 @@ struct UsageCardView: View {
         transcriptModel: ConversationTranscriptModel = ConversationTranscriptModel(),
         chatModelDispatchModel: ChatModelDispatchModel = ChatModelDispatchModel(),
         museChatModel: MuseChatModel = MuseChatModel(),
+        dshChatModel: DSHChatModel = DSHChatModel(),
         collectionStatusModel: CollectionStatusModel = CollectionStatusModel(),
         notionConnectionModel: NotionConnectionCardModel = NotionConnectionCardModel(),
         localCalendarModel: LocalCalendarModel = LocalCalendarModel(),
@@ -178,6 +183,7 @@ struct UsageCardView: View {
         onStopChatModel: @escaping () -> Void = {},
         onNewChatModelConversation: @escaping () -> Void = {},
         onOpenChatModelSettings: @escaping () -> Void = {},
+        onOpenDSHSettings: @escaping () -> Void = {},
         onOpenMuseSettings: @escaping () -> Void = {},
         onActionTriggered: @escaping () -> Void = {},
         onComposerFocusChanged: @escaping (Bool) -> Void = { _ in },
@@ -193,6 +199,8 @@ struct UsageCardView: View {
         self.transcriptModel = transcriptModel
         self.chatModelDispatchModel = chatModelDispatchModel
         self.museChatModel = museChatModel
+        self.dshChatModel = dshChatModel
+        self.dshConversation = dshChatModel.conversation
         self.collectionStatusModel = collectionStatusModel
         self.notionConnectionModel = notionConnectionModel
         self.localCalendarModel = localCalendarModel
@@ -217,6 +225,7 @@ struct UsageCardView: View {
         self.onNewChatModelConversation = onNewChatModelConversation
         self.onOpenChatModelSettings = onOpenChatModelSettings
         self.onOpenMuseSettings = onOpenMuseSettings
+        self.onOpenDSHSettings = onOpenDSHSettings
         self.onActionTriggered = onActionTriggered
         self.onComposerFocusChanged = onComposerFocusChanged
         self.onActivateChatComposer = onActivateChatComposer
@@ -326,6 +335,7 @@ struct UsageCardView: View {
         .onChange(of: chatModelDispatchModel.isSending) { noteReplyCompletion($0, from: .chatModel) }
         .onChange(of: codexDispatchModel.isSending) { noteReplyCompletion($0, from: .codex) }
         .onChange(of: workBuddyConversation.isSending) { noteReplyCompletion($0, from: .workBuddy) }
+        .onChange(of: dshConversation.isSending) { noteReplyCompletion($0, from: .dsh) }
         .onChange(of: museChatModel.isResponding) { noteReplyCompletion($0, from: .muse) }
         .onChange(of: calendarEvents) { _ in calendarNow = .now }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { time in
@@ -390,7 +400,7 @@ struct UsageCardView: View {
     }
 
     private var hasFocusedComposer: Bool {
-        composerFocused || codexComposerFocused || chatModelComposerFocused || workBuddyComposerFocused || museComposerFocused
+        composerFocused || codexComposerFocused || chatModelComposerFocused || workBuddyComposerFocused || museComposerFocused || dshComposerFocused
     }
 
     private func workspaceHeader(_ section: WorkspaceCardSection) -> some View {
@@ -576,6 +586,7 @@ struct UsageCardView: View {
                 case .chatModel: chatModelComposer
                 case .workBuddy: workBuddyComposer
                 case .muse: museInput
+                case .dsh: dshComposer
                 }
             }
             .task(id: chatComposerFocusRequest) { await focusRequestedChatComposer(source) }
@@ -588,7 +599,7 @@ struct UsageCardView: View {
         let settings = source.settingsSection
         return .init(
             id: source,
-            title: settings.rawValue,
+            title: source == .dsh ? "DSH" : settings.rawValue,
             icon: settings.sidebarIcon,
             status: chatStatus(source),
             fontSize: preferences.fontSize(for: source.fontApplication)
@@ -612,6 +623,9 @@ struct UsageCardView: View {
         case .workBuddy:
             state = workBuddyConversation.errorMessage == nil ? workBuddyStatus : .error
             detail = workBuddyConversation.errorMessage ?? workBuddyModel.replyStatus ?? workBuddyModel.state.cardText
+        case .dsh:
+            state = dshChatModel.connectionState
+            detail = dshChatModel.replyStatus ?? dshChatModel.connectionDetail
         case .muse:
             state = museStatus
             detail = museChatModel.status
@@ -629,6 +643,7 @@ struct UsageCardView: View {
         case .chatModel: chatModelDispatchModel.isSending
         case .workBuddy: workBuddyConversation.isSending
         case .muse: museChatModel.isResponding
+        case .dsh: dshConversation.isSending
         }
     }
 
@@ -638,6 +653,7 @@ struct UsageCardView: View {
         case .chatModel: !chatModelDispatchModel.turns.isEmpty
         case .workBuddy: !workBuddyConversation.turns.isEmpty
         case .muse: !museChatModel.transcript.messages.isEmpty
+        case .dsh: !dshConversation.turns.isEmpty
         }
     }
 
@@ -653,6 +669,7 @@ struct UsageCardView: View {
         chatModelComposerFocused = false
         workBuddyComposerFocused = false
         museComposerFocused = false
+        dshComposerFocused = false
         transcriptModel.selectedChat = source
         transcriptModel.unreadSources.remove(source)
         onTranscriptVisibilityChanged(showTranscript ? source : nil)
@@ -666,6 +683,7 @@ struct UsageCardView: View {
         chatComposerFocusRequest = nil
         if source == .workBuddy && workBuddyConversation.modelName == nil { return }
         if source == .chatModel && chatModelDispatchModel.modelName == nil { return }
+        if source == .dsh && dshConversation.modelName == nil { return }
         guard onActivateChatComposer() else { return }
 
         switch source {
@@ -673,6 +691,7 @@ struct UsageCardView: View {
         case .chatModel: chatModelComposerFocused = true
         case .workBuddy: workBuddyComposerFocused = true
         case .muse: museComposerFocused = true
+        case .dsh: dshComposerFocused = true
         }
     }
 
@@ -725,12 +744,35 @@ struct UsageCardView: View {
                     }
                     .fixedSize()
                 }
+            case .dsh:
+                Button {
+                    dshChatModel.reset()
+                    if visibleTranscript == .dsh { onTranscriptVisibilityChanged(nil) }
+                } label: {
+                    Label("新对话", systemImage: "square.and.pencil")
+                }
+                .fixedSize()
+                .disabled(dshConversation.isSending)
+                if let turn = dshConversation.turns.last, !turn.completed, !dshConversation.isSending {
+                    Button {
+                        _ = sendDSH(turn.prompt)
+                    } label: {
+                        Label("重试", systemImage: "arrow.clockwise")
+                    }
+                    .fixedSize()
+                }
             case .muse:
                 EmptyView()
             }
             chatRecordButton(source)
             if source == .codex { openCodexButton }
             if source == .muse { openMuseButton }
+            if source == .dsh {
+                Button(action: onOpenDSHSettings) {
+                    Label("DSH 设置", systemImage: "gearshape")
+                }
+                .fixedSize()
+            }
             if source == .chatModel {
                 Button(action: onOpenChatModelSettings) {
                     Label("配置模型", systemImage: "gearshape")
@@ -890,6 +932,7 @@ struct UsageCardView: View {
             case .chatModel: chatModelDispatchModel.turns
             case .workBuddy: workBuddyConversation.turns
             case .muse: []
+            case .dsh: dshConversation.turns
             }
             ConversationTranscriptCard(
                 title: source.settingsSection.rawValue,
@@ -905,6 +948,7 @@ struct UsageCardView: View {
                     codexComposerFocused = false
                     chatModelComposerFocused = false
                     workBuddyComposerFocused = false
+                    dshComposerFocused = false
                 }
             )
             .id(source)
@@ -1197,6 +1241,26 @@ struct UsageCardView: View {
             inputPlaceholder: "给对话模型发消息…",
             unavailablePlaceholder: "配置模型后开始对话"
         )
+    }
+
+    private var dshComposer: some View {
+        ChatModelComposer(
+            model: dshConversation,
+            isFocused: $dshComposerFocused,
+            onSend: sendDSH,
+            onStop: dshChatModel.stop,
+            title: "DSH",
+            fontSize: preferences.fontSize(for: .dsh),
+            inputPlaceholder: "给 DSH 发消息…",
+            unavailablePlaceholder: "配置 DSH CLI 后开始对话"
+        )
+        .accessibilityIdentifier("nexus-dsh-composer")
+    }
+
+    private func sendDSH(_ message: String) -> Bool {
+        let sent = dshChatModel.send(message)
+        if sent || dshConversation.errorMessage != nil { onTranscriptVisibilityChanged(.dsh) }
+        return sent
     }
 
     private var workBuddyComposer: some View {
