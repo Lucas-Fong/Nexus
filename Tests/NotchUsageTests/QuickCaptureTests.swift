@@ -94,18 +94,48 @@ enum QuickCaptureTests {
             TestCase.expectEqual(try store.load(), nil)
         }
 
-        await TestCase.run("Notion 在配置的笔记数据库一次创建带正文的页面") {
+        await TestCase.run("旧版飞书笔记文件夹不会接收速记请求") {
+            let fixture = QuickCaptureFixture([])
+            let client = FeishuClient { request in try await fixture.sendResponse(request) }
+            let configuration = FeishuConfiguration(
+                appID: "cli_example", appSecret: "test-secret", tableURL: "",
+                folderURL: "https://team.feishu.cn/drive/folder/fldNotes",
+                collectionFolderURL: "https://team.feishu.cn/drive/folder/fldCollection"
+            )
+            do {
+                _ = try await client.createQuickCaptureDocument(QuickCaptureNote("速记"), configuration: configuration)
+                TestCase.expectEqual("拒绝", "未选择速记文件夹却发出写入")
+            } catch FeishuError.folderLink {}
+            TestCase.expectEqual(await fixture.requests.count, 0)
+        }
+
+        await TestCase.run("Notion 在配置的速记数据库一次创建带正文的页面") {
             let note = try QuickCaptureNote("第一行\n第二行")
             let transport = QuickCaptureFixture([
                 (#"{"object":"page","url":"https://www.notion.so/4a51685d39204318b4d02078e937add1"}"#, 200)
             ])
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let notes = FileNotionMeetingNotesConfigurationStore(applicationSupportRoot: root)
+            let captures = FileNotionMeetingNotesConfigurationStore(applicationSupportRoot: root, destination: .quickCapture)
+            let notesConfiguration = NotionMeetingNotesConfiguration(
+                token: "test-token", dataSourceID: "9d5ae2ee-da98-4066-8bd2-5b78127436b7",
+                dataSourceTitle: "笔记库", titleProperty: "标题"
+            )
+            try notes.save(notesConfiguration)
+            TestCase.expectEqual(try captures.load().isReady, false)
             let configuration = NotionMeetingNotesConfiguration(
                 token: "test-token", dataSourceID: "0e1f5c13-8b6b-4d43-8059-0f6ebf92228e",
-                dataSourceTitle: "笔记库", titleProperty: "名称"
+                dataSourceTitle: "速记库", titleProperty: "名称"
             )
+            try captures.save(configuration)
             let result = try await NotionNotePageCreator(transport: transport).createQuickCapturePage(
-                note, configuration: configuration
+                note, configuration: captures.load()
             )
+            try captures.clear()
+            TestCase.expectEqual(try captures.load().isReady, false)
+            TestCase.expectEqual(try notes.load(), notesConfiguration)
             TestCase.expectEqual(result.host, "www.notion.so")
             let requests = await transport.requests
             TestCase.expectEqual(requests.map(\.httpMethod), ["POST"])
@@ -122,7 +152,7 @@ enum QuickCaptureTests {
             TestCase.expectEqual(payload["template"] == nil, true)
         }
 
-        await TestCase.run("飞书快速记录写入笔记文件夹，正文写入失败返回原文档链接") {
+        await TestCase.run("飞书速记写入独立文件夹，正文写入失败返回原文档链接") {
             let transport = QuickCaptureFixture([
                 (#"{"code":0,"tenant_access_token":"test-token"}"#, 200),
                 (#"{"code":0,"data":{"document":{"document_id":"docTest"}}}"#, 200),
@@ -131,18 +161,19 @@ enum QuickCaptureTests {
             let configuration = FeishuConfiguration(
                 appID: "cli_example", appSecret: "test-secret", tableURL: "",
                 folderURL: "https://team.feishu.cn/drive/folder/fldNotes",
-                collectionFolderURL: "https://team.feishu.cn/drive/folder/fldCollection"
+                collectionFolderURL: "https://team.feishu.cn/drive/folder/fldCollection",
+                quickCaptureFolderURL: "https://capture.feishu.cn/drive/folder/fldCapture"
             )
             let client = FeishuClient { request in try await transport.sendResponse(request) }
             let result = try await client.createQuickCaptureDocument(
                 QuickCaptureNote("灵感\n第二段"), configuration: configuration
             )
             TestCase.expectEqual(result.contentAdded, false)
-            TestCase.expectEqual(result.url.absoluteString, "https://team.feishu.cn/docx/docTest")
+            TestCase.expectEqual(result.url.absoluteString, "https://capture.feishu.cn/docx/docTest")
             let requests = await transport.requests
             TestCase.expectEqual(requests.count, 3)
             guard requests.count == 3 else { return }
-            TestCase.expectEqual(try body(requests[1]) as? [String: String], ["folder_token": "fldNotes", "title": "灵感"])
+            TestCase.expectEqual(try body(requests[1]) as? [String: String], ["folder_token": "fldCapture", "title": "灵感"])
             let children = try body(requests[2])["children"] as? [[String: Any]]
             let elements = (children?.first?["text"] as? [String: [[String: Any]]])?["elements"]
             TestCase.expectEqual(elements?.first?["text_run"] as? [String: String], ["content": "灵感\n第二段"])
@@ -190,7 +221,7 @@ enum QuickCaptureTests {
             ])
             let configuration = FeishuConfiguration(
                 appID: "cli_example", appSecret: "test-secret", tableURL: "",
-                folderURL: "https://team.feishu.cn/drive/folder/fldNotes"
+                folderURL: "", quickCaptureFolderURL: "https://team.feishu.cn/drive/folder/fldCapture"
             )
             let client = FeishuClient { request in try await transport.sendResponse(request) }
             let result = try await client.createQuickCaptureDocument(

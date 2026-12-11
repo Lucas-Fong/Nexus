@@ -163,7 +163,9 @@ enum FeishuTests {
                 #"{"code":0,"data":{"files":[],"has_more":false}}"#,
                 #"{"code":0,"data":{"files":[],"has_more":false}}"#,
                 #"{"code":0,"data":{"document":{"document_id":"personalNote"}}}"#,
-                #"{"code":0,"data":{"children":[{"block_id":"heading1"}]}}"#
+                #"{"code":0,"data":{"children":[{"block_id":"heading1"}]}}"#,
+                #"{"code":0,"data":{"document":{"document_id":"personalCapture"}}}"#,
+                #"{"code":0,"data":{"children":[{"block_id":"body1"}]}}"#
             ], statuses: [200, 400])
             let authorization = FeishuUserAuthorization(applicationSupportRoot: directory, send: server.send, pause: { _ in })
             let client = FeishuClient(userAuthorization: authorization, send: server.send)
@@ -177,7 +179,9 @@ enum FeishuTests {
             let listing = try await client.listPersonalFolders(existing)
             TestCase.expectEqual(listing.folders.map(\.path), ["工作", "工作 / 笔记"])
             guard let choice = listing.folders.last else { throw FeishuError.invalidResponse }
-            let selected = existing.selectingPersonalFolder(choice, for: .note)
+            let notes = existing.selectingPersonalFolder(choice, for: .note)
+            guard let captureFolder = listing.folders.first else { throw FeishuError.invalidResponse }
+            let selected = notes.selectingPersonalFolder(captureFolder, for: .quickCapture)
             let store = FileFeishuConfigurationStore(applicationSupportRoot: directory)
             try store.save(selected)
             guard let restored = try store.load() else { throw FeishuError.invalidResponse }
@@ -185,9 +189,17 @@ enum FeishuTests {
             TestCase.expectEqual(restored.collectionFolderURL, existing.collectionFolderURL)
             TestCase.expectEqual(restored.personalFolderName(for: .note), "笔记")
             TestCase.expectEqual(restored.personalFolderName(for: .collection), nil)
+            TestCase.expectEqual(restored.personalFolderName(for: .quickCapture), "工作")
+            TestCase.expectEqual(restored.quickCaptureDocumentsEnabled, true)
             let note = try await client.createDocument(.note, configuration: restored)
             TestCase.expectEqual(note.url.absoluteString, "https://team.feishu.cn/docx/personalNote")
+            let capture = try await client.createQuickCaptureDocument(QuickCaptureNote("灵感"), configuration: restored)
+            TestCase.expectEqual(capture.url.absoluteString, "https://team.feishu.cn/docx/personalCapture")
+            TestCase.expectEqual(capture.contentAdded, true)
             let requests = await server.requests
+            guard let captureRequest = requests.dropLast().last else { throw FeishuError.invalidResponse }
+            let capturePayload = try JSONDecoder().decode([String: String].self, from: captureRequest.httpBody ?? Data())
+            TestCase.expectEqual(capturePayload["folder_token"], captureFolder.id)
             TestCase.expectEqual(requests[0].url?.path, "/oauth/v1/device_authorization")
             TestCase.expectEqual(requests[1].url?.path, "/oauth/v3/token")
             let refresh = try JSONDecoder().decode([String: String].self, from: requests[3].httpBody ?? Data())

@@ -1,9 +1,7 @@
 import Darwin
 import Foundation
 
-/// Private, dedicated configuration for meeting-note creation. It intentionally does not share
-/// either the collection target or its credentials because the two workflows have different
-/// required Notion properties and permissions.
+/// Configuration for creating Notion pages in a data source with a title property.
 public struct NotionMeetingNotesConfiguration: Codable, Equatable, Sendable {
     public let token: String
     public let dataSourceID: String
@@ -52,16 +50,22 @@ public protocol NotionMeetingNotesConfigurationStoring: Sendable {
     func clear() throws
 }
 
+public enum NotionNoteDestination: Sendable {
+    case notes
+    case quickCapture
+}
+
 public struct FileNotionMeetingNotesConfigurationStore: NotionMeetingNotesConfigurationStoring, Sendable {
     private let file: NexusPrivateJSONFile
 
     public init(
         applicationSupportRoot: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!,
-        expectedUserID: uid_t = getuid()
+        expectedUserID: uid_t = getuid(),
+        destination: NotionNoteDestination = .notes
     ) {
         file = .init(
             applicationSupportRoot: applicationSupportRoot,
-            fileName: "notion-meeting-notes.json",
+            fileName: destination == .quickCapture ? "notion-quick-capture.json" : "notion-meeting-notes.json",
             expectedUserID: expectedUserID
         )
     }

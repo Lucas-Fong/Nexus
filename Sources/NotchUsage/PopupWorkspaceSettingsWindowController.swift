@@ -158,9 +158,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
         onConfigureTickTick: @escaping () -> Void,
         onMeetingNotesShortcutChanged: @escaping (NotionMeetingNotesShortcut) -> Bool,
         onNoteShortcutChanged: @escaping (NotionMeetingNotesShortcut) -> Bool,
-        onQuickCaptureShortcutChanged: @escaping (NotionMeetingNotesShortcut) -> Bool,
         quickCaptureModel: QuickCaptureModel,
-        onOpenQuickCapture: @escaping () -> Void,
         onMeetingNotesConfigurationChanged: @escaping () -> Void,
         onNotionCollectionConfigurationChanged: @escaping () -> Void,
         collectionDestinationStore: any CollectionDestinationStoring,
@@ -171,6 +169,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
         flomoConfigurationStore: FileFlomoConfigurationStore,
         onFeishuConfigurationChanged: @escaping () -> Void,
         notionMeetingNotesConfigurationStore: any NotionMeetingNotesConfigurationStoring,
+        notionQuickCaptureConfigurationStore: any NotionMeetingNotesConfigurationStoring,
         onDisconnect: @escaping () -> Void,
         onDownloadErrorLog: @escaping () -> Void,
         onQuit: @escaping () -> Void
@@ -196,9 +195,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
             onConfigureTickTick: onConfigureTickTick,
             onMeetingNotesShortcutChanged: onMeetingNotesShortcutChanged,
             onNoteShortcutChanged: onNoteShortcutChanged,
-            onQuickCaptureShortcutChanged: onQuickCaptureShortcutChanged,
             quickCaptureModel: quickCaptureModel,
-            onOpenQuickCapture: onOpenQuickCapture,
             onMeetingNotesConfigurationChanged: onMeetingNotesConfigurationChanged,
             onNotionCollectionConfigurationChanged: onNotionCollectionConfigurationChanged,
             collectionDestinationStore: collectionDestinationStore,
@@ -209,6 +206,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
             flomoConfigurationStore: flomoConfigurationStore,
             onFeishuConfigurationChanged: onFeishuConfigurationChanged,
             notionMeetingNotesConfigurationStore: notionMeetingNotesConfigurationStore,
+            notionQuickCaptureConfigurationStore: notionQuickCaptureConfigurationStore,
             onDisconnect: onDisconnect,
             onDownloadErrorLog: onDownloadErrorLog,
             onQuit: onQuit
@@ -269,9 +267,7 @@ private struct PopupWorkspaceSettingsView: View {
     let onConfigureTickTick: () -> Void
     let onMeetingNotesShortcutChanged: (NotionMeetingNotesShortcut) -> Bool
     let onNoteShortcutChanged: (NotionMeetingNotesShortcut) -> Bool
-    let onQuickCaptureShortcutChanged: (NotionMeetingNotesShortcut) -> Bool
     let quickCaptureModel: QuickCaptureModel
-    let onOpenQuickCapture: () -> Void
     let onMeetingNotesConfigurationChanged: () -> Void
     let onNotionCollectionConfigurationChanged: () -> Void
     let collectionDestinationStore: any CollectionDestinationStoring
@@ -282,6 +278,7 @@ private struct PopupWorkspaceSettingsView: View {
     let flomoConfigurationStore: FileFlomoConfigurationStore
     let onFeishuConfigurationChanged: () -> Void
     let notionMeetingNotesConfigurationStore: any NotionMeetingNotesConfigurationStoring
+    let notionQuickCaptureConfigurationStore: any NotionMeetingNotesConfigurationStoring
     let onDisconnect: () -> Void
     let onDownloadErrorLog: () -> Void
     let onQuit: () -> Void
@@ -416,16 +413,19 @@ private struct PopupWorkspaceSettingsView: View {
         case .quickCapture:
             QuickCaptureSettingsView(
                 captureModel: quickCaptureModel,
-                shortcut: model.preferences.quickCaptureShortcut,
                 saveShortcut: preferenceBinding(\.quickCaptureSaveShortcut),
-                onChangeShortcut: onQuickCaptureShortcutChanged,
-                onOpenService: { model.selectedSection = $0 },
-                onOpenQuickCapture: onOpenQuickCapture
+                onOpenService: { model.selectedSection = $0 }
             )
         case .notion:
             NotionMeetingNotesConfigurationView(
                 store: notionMeetingNotesConfigurationStore,
                 onConfigurationChanged: onMeetingNotesConfigurationChanged
+            )
+            NotionMeetingNotesConfigurationView(
+                store: notionQuickCaptureConfigurationStore,
+                destination: .quickCapture,
+                authorizationStore: notionMeetingNotesConfigurationStore,
+                onConfigurationChanged: quickCaptureModel.refreshTargets
             )
             NotionCollectionConfigurationView(
                 store: notionCollectionConfigurationStore,

@@ -86,6 +86,7 @@ struct FeishuConfigurationView: View {
 
         folderSettings("网页收藏文件夹", destination: .collection)
         folderSettings("笔记文件夹", destination: .note)
+        folderSettings("速记文件夹", destination: .quickCapture)
 
         Button("断开连接", role: .destructive) { confirmsDisconnect = true }
             .disabled(operation != nil || (saved == nil && !accountAuthorized))
@@ -150,7 +151,7 @@ struct FeishuConfigurationView: View {
 
     private func folderSettings(_ title: String, destination: FeishuDocumentDestination) -> some View {
         let configuration = draft
-        let savedURL = destination == .collection ? configuration.collectionFolderURL : configuration.folderURL
+        let savedURL = configuration.documentFolderURL(for: destination)
         let currentID = savedURL.flatMap(FeishuFolderLink.init)?.token
         let current = listing?.folders.first(where: { $0.id == currentID })
         let name = current?.path ?? configuration.personalFolderName(for: destination)
@@ -189,7 +190,9 @@ struct FeishuConfigurationView: View {
             noteTableURL: previous?.noteTableURL, noteFieldMapping: previous?.noteFieldMapping,
             collectionFolderURL: previous?.collectionFolderURL,
             personalCollectionFolderName: previous?.personalFolderName(for: .collection),
-            personalNoteFolderName: previous?.personalFolderName(for: .note)
+            personalNoteFolderName: previous?.personalFolderName(for: .note),
+            quickCaptureFolderURL: previous?.quickCaptureFolderURL,
+            personalQuickCaptureFolderName: previous?.personalFolderName(for: .quickCapture)
         )
     }
 

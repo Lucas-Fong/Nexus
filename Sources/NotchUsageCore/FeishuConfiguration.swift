@@ -102,9 +102,10 @@ public enum FeishuTablePurpose: Sendable, Equatable {
     }
 }
 
-public enum FeishuDocumentDestination: Equatable, Sendable {
+public enum FeishuDocumentDestination: CaseIterable, Equatable, Sendable {
     case collection
     case note
+    case quickCapture
 }
 
 public struct FeishuConfiguration: Codable, Equatable, Sendable {
@@ -113,16 +114,19 @@ public struct FeishuConfiguration: Codable, Equatable, Sendable {
     public let tableURL: String
     public let folderURL: String
     public let collectionFolderURL: String?
+    public let quickCaptureFolderURL: String?
     public let fieldMapping: FeishuFieldMapping?
     public let noteTableURL: String?
     public let noteFieldMapping: FeishuFieldMapping?
     private let personalCollectionFolderName: String?
     private let personalNoteFolderName: String?
+    private let personalQuickCaptureFolderName: String?
 
     public init(
         appID: String, appSecret: String, tableURL: String, folderURL: String, fieldMapping: FeishuFieldMapping? = nil,
         noteTableURL: String? = nil, noteFieldMapping: FeishuFieldMapping? = nil, collectionFolderURL: String? = nil,
-        personalCollectionFolderName: String? = nil, personalNoteFolderName: String? = nil
+        personalCollectionFolderName: String? = nil, personalNoteFolderName: String? = nil,
+        quickCaptureFolderURL: String? = nil, personalQuickCaptureFolderName: String? = nil
     ) {
         self.appID = appID.trimmingCharacters(in: .whitespacesAndNewlines)
         self.appSecret = appSecret.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -136,6 +140,9 @@ public struct FeishuConfiguration: Codable, Equatable, Sendable {
         self.noteFieldMapping = noteFieldMapping
         self.personalCollectionFolderName = personalCollectionFolderName
         self.personalNoteFolderName = personalNoteFolderName
+        let quickCaptureFolder = quickCaptureFolderURL?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.quickCaptureFolderURL = quickCaptureFolder?.isEmpty == false ? quickCaptureFolder : nil
+        self.personalQuickCaptureFolderName = personalQuickCaptureFolderName
     }
 
     public var hasCredentials: Bool {
@@ -147,9 +154,22 @@ public struct FeishuConfiguration: Codable, Equatable, Sendable {
     public var collectionDocumentsEnabled: Bool { hasCredentials && FeishuFolderLink(collectionFolderURL ?? "") != nil }
     public var noteDocumentsEnabled: Bool { hasCredentials && FeishuFolderLink(folderURL) != nil }
     public var meetingNotesEnabled: Bool { noteDocumentsEnabled }
+    public var quickCaptureDocumentsEnabled: Bool { hasCredentials && FeishuFolderLink(quickCaptureFolderURL ?? "") != nil }
+
+    public func documentFolderURL(for destination: FeishuDocumentDestination) -> String? {
+        switch destination {
+        case .collection: collectionFolderURL
+        case .note: folderURL
+        case .quickCapture: quickCaptureFolderURL
+        }
+    }
 
     public func personalFolderName(for destination: FeishuDocumentDestination) -> String? {
-        destination == .collection ? personalCollectionFolderName : personalNoteFolderName
+        switch destination {
+        case .collection: personalCollectionFolderName
+        case .note: personalNoteFolderName
+        case .quickCapture: personalQuickCaptureFolderName
+        }
     }
 
     public func selectingPersonalFolder(_ folder: FeishuPersonalFolder, for destination: FeishuDocumentDestination) -> Self {
@@ -159,7 +179,9 @@ public struct FeishuConfiguration: Codable, Equatable, Sendable {
             noteTableURL: noteTableURL, noteFieldMapping: noteFieldMapping,
             collectionFolderURL: destination == .collection ? folder.url : collectionFolderURL,
             personalCollectionFolderName: destination == .collection ? folder.name : personalCollectionFolderName,
-            personalNoteFolderName: destination == .note ? folder.name : personalNoteFolderName
+            personalNoteFolderName: destination == .note ? folder.name : personalNoteFolderName,
+            quickCaptureFolderURL: destination == .quickCapture ? folder.url : quickCaptureFolderURL,
+            personalQuickCaptureFolderName: destination == .quickCapture ? folder.name : personalQuickCaptureFolderName
         )
     }
 

@@ -880,7 +880,7 @@ struct UsageCardView: View {
         }
         .buttonStyle(.plain)
         .onHover(perform: quickCaptureModel.rowHovered)
-        .help(quickCaptureModel.isExpanded ? "收起速记" : "打开速记（\(preferences.quickCaptureShortcut.compactDisplayName)）")
+        .help(quickCaptureModel.isExpanded ? "收起速记" : "打开速记")
         .accessibilityLabel("速记")
         .accessibilityValue(quickCaptureModel.isExpanded ? "已展开" : "已收起")
         .accessibilityIdentifier("workspace-quick-capture")
