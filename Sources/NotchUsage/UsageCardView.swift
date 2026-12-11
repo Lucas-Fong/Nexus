@@ -117,7 +117,6 @@ struct UsageCardView: View {
     let onOpenQuickCapture: () -> Void
     let onCloseQuickCapture: () -> Void
     let onActivateQuickCapture: () -> Bool
-    let onOpenQuickCaptureSettings: () -> Void
     let onOpenCalendarSettings: () -> Void
     let onRefreshCalendar: () -> Void
     let onOpenCalendarEvent: (WorkspaceCalendarEvent, WorkspaceCalendarProvider) -> Void
@@ -171,7 +170,6 @@ struct UsageCardView: View {
         onOpenQuickCapture: @escaping () -> Void = {},
         onCloseQuickCapture: @escaping () -> Void = {},
         onActivateQuickCapture: @escaping () -> Bool = { true },
-        onOpenQuickCaptureSettings: @escaping () -> Void = {},
         onOpenCalendarSettings: @escaping () -> Void = {},
         onRefreshCalendar: @escaping () -> Void = {},
         onOpenCalendarEvent: @escaping (WorkspaceCalendarEvent, WorkspaceCalendarProvider) -> Void = { _, _ in },
@@ -214,7 +212,6 @@ struct UsageCardView: View {
         self.onOpenQuickCapture = onOpenQuickCapture
         self.onCloseQuickCapture = onCloseQuickCapture
         self.onActivateQuickCapture = onActivateQuickCapture
-        self.onOpenQuickCaptureSettings = onOpenQuickCaptureSettings
         self.onOpenCalendarSettings = onOpenCalendarSettings
         self.onRefreshCalendar = onRefreshCalendar
         self.onOpenCalendarEvent = onOpenCalendarEvent
@@ -853,8 +850,7 @@ struct UsageCardView: View {
                     model: quickCaptureModel,
                     saveShortcut: preferences.quickCaptureSaveShortcut,
                     activateEditor: onActivateQuickCapture,
-                    onClose: onCloseQuickCapture,
-                    onSettings: onOpenQuickCaptureSettings
+                    onClose: onCloseQuickCapture
                 )
             }
             if preferences.showsWorkspaceNoteActions, collectionStatusModel.state.showsBottomStatus {

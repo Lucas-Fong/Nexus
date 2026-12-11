@@ -1709,10 +1709,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onOpenQuickCapture: { [weak self] in self?.openQuickCapture() },
                 onCloseQuickCapture: { [weak self] in self?.closeQuickCapture() },
                 onActivateQuickCapture: { [weak self] in self?.overlay.showCardForEditing() ?? false },
-                onOpenQuickCaptureSettings: { [weak self] in
-                    self?.overlay.dismissCardAfterAction()
-                    self?.openPopupWorkspaceSettings(section: .quickCapture)
-                },
                 onOpenCalendarSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .calendar) },
                 onRefreshCalendar: { [weak self] in self?.refreshWorkspaceCalendar(force: true) },
                 onOpenCalendarEvent: { [weak self] event, provider in

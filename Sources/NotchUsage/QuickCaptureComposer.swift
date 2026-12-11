@@ -208,7 +208,6 @@ struct QuickCaptureComposer: View {
     let saveShortcut: NotionMeetingNotesShortcut
     let activateEditor: () -> Bool
     let onClose: () -> Void
-    let onSettings: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: NotchCardLayout.composerSpacing) {
@@ -239,7 +238,6 @@ struct QuickCaptureComposer: View {
             }
 
             HStack(spacing: 8) {
-                destinationMenu
                 if let confirmation = model.saveConfirmation {
                     HStack(spacing: 8) {
                         Label(confirmation, systemImage: "checkmark.circle")
@@ -274,35 +272,6 @@ struct QuickCaptureComposer: View {
             }
             .frame(height: NotchCardLayout.quickCaptureToolbarHeight)
         }
-    }
-
-    private var destinationMenu: some View {
-        Menu {
-            Picker("保存去向", selection: Binding(
-                get: { model.destination },
-                set: { model.setDestination($0) }
-            )) {
-                ForEach(QuickCaptureDestination.allCases) { destination in
-                    let suffix = model.targets[destination] == nil ? " · 未配置" : ""
-                    Text(destination.rawValue + suffix).tag(destination)
-                }
-            }
-            .pickerStyle(.inline)
-            if !model.hasConfiguredDestination {
-                Divider()
-                Button("打开速记设置…", action: onSettings)
-            }
-        } label: {
-            Text(model.hasConfiguredDestination
-                ? "保存到 \(model.destination.rawValue)"
-                : "\(model.destination.rawValue) 未配置")
-                .font(.caption)
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .disabled(model.isSaving)
-        .accessibilityIdentifier("quick-capture-destination")
-        .help(model.targets[model.destination] ?? "选择保存去向")
     }
 
     @ViewBuilder
