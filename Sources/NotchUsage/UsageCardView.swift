@@ -696,22 +696,28 @@ struct UsageCardView: View {
 
     private func groupedChatToolbar(_ source: WorkspaceTranscriptSource) -> some View {
         HStack(spacing: 8) {
-            chatToolbarButton(
-                "新对话", symbol: "square.and.pencil", width: 64,
-                help: source == .muse ? "Muse 使用同一个主聊天" : "开始新对话"
-            ) { startNewChat(source) }
-            .disabled(source == .muse || isResponding(source) || (source == .dsh && dshChatModel.isOpeningDesktop))
+            HStack(spacing: 12) {
+                chatToolbarButton(
+                    "新对话", symbol: "square.and.pencil",
+                    help: source == .muse ? "Muse 使用同一个主聊天" : "开始新对话"
+                ) { startNewChat(source) }
+                .disabled(source == .muse || isResponding(source) || (source == .dsh && dshChatModel.isOpeningDesktop))
 
-            chatRecordButton(source)
-            chatContinueButton(source)
-            chatToolbarMoreActions(source)
+                chatContinueButton(source)
+            }
+
             Spacer(minLength: 0)
+
+            HStack(spacing: 6) {
+                chatToolbarMoreActions(source)
+                chatRecordButton(source)
+            }
         }
         .frame(height: NotchCardLayout.aiChatToolbarHeight)
     }
 
     private func chatToolbarButton(
-        _ title: String, symbol: String, width: CGFloat, help: String, action: @escaping () -> Void
+        _ title: String, symbol: String, help: String, action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             HStack(spacing: 5) {
@@ -719,7 +725,8 @@ struct UsageCardView: View {
                 Text(title).lineLimit(1)
             }
             .font(.system(size: 11))
-            .frame(width: width, height: NotchCardLayout.aiChatToolbarHeight, alignment: .leading)
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(height: NotchCardLayout.aiChatToolbarHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -741,15 +748,25 @@ struct UsageCardView: View {
     }
 
     private func chatRecordButton(_ source: WorkspaceTranscriptSource) -> some View {
-        chatToolbarButton(
-            visibleTranscript == source ? "收起记录" : "对话记录",
-            symbol: "text.bubble", width: 64, help: "查看当前对话记录"
-        ) { toggleTranscript(source) }
+        let isExpanded = visibleTranscript == source
+        let title = isExpanded ? "收起对话记录" : "展开对话记录"
+        return Button {
+            toggleTranscript(source)
+        } label: {
+            Image(systemName: isExpanded ? "text.bubble.fill" : "text.bubble")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(isExpanded ? Color.accentColor : cardForeground.opacity(0.75))
+                .frame(width: 24, height: NotchCardLayout.aiChatToolbarHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .help(title)
     }
 
     private var openCodexButton: some View {
         chatToolbarButton(
-            "在 Codex 继续", symbol: "arrow.up.right.square", width: 93,
+            "在 Codex 继续", symbol: "arrow.up.right.square",
             help: codexDesktopURL == nil ? "打开 Codex 桌面端" : "在 Codex 桌面端打开当前对话",
             action: openCodexConversation
         )
@@ -762,7 +779,7 @@ struct UsageCardView: View {
             openCodexButton
         case .dsh:
             chatToolbarButton(
-                "在 DSH 继续", symbol: "arrow.up.right.square", width: 93,
+                "在 DSH 继续", symbol: "arrow.up.right.square",
                 help: dshChatModel.desktopHandoffStatus ?? (dshChatModel.sessionID == nil
                     ? "先完成一轮 DSH 对话" : "在 DeepSeek Harness 桌面端打开当前会话")
             ) {
@@ -773,13 +790,13 @@ struct UsageCardView: View {
             .disabled(dshChatModel.sessionID == nil || dshConversation.isSending || dshChatModel.isOpeningDesktop)
         case .navi:
             chatToolbarButton(
-                "在 Navi 继续", symbol: "arrow.up.right.square", width: 93,
+                "在 Navi 继续", symbol: "arrow.up.right.square",
                 help: "打开 Navi 桌面端的当前会话", action: openNaviDesktop
             )
             .disabled(naviModel.isSending)
         case .muse:
             chatToolbarButton(
-                "在 Muse 继续", symbol: "arrow.up.right.square", width: 93,
+                "在 Muse 继续", symbol: "arrow.up.right.square",
                 help: "打开 Muse 主聊天", action: openMuseConversation
             )
         case .chatModel, .workBuddy:
@@ -822,8 +839,8 @@ struct UsageCardView: View {
             Text("Codex").font(.system(size: preferences.fontSize(for: .codex).points(13), weight: .semibold))
             chatStatus(.codex).indicator
             Spacer()
-            chatRecordButton(.codex)
             openCodexButton
+            chatRecordButton(.codex)
         }
         .buttonStyle(.plain)
         .font(.system(size: preferences.fontSize(for: .codex).points(11)))
