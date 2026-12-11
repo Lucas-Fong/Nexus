@@ -291,7 +291,7 @@ enum NotchCardLayoutTests {
         TestCase.expectEqual(inset(32, left: nil, right: right), 32)
         TestCase.expectEqual(inset(32, left: left, right: right, leadingSection: .quickCapture), 0)
         TestCase.expectEqual(inset(32, left: left, right: right, leadingSection: .calendar, showsRefreshButton: true), 0)
-        let limitedRight = CGRect(x: 854, y: 924, width: 616, height: 32)
+        let limitedRight = CGRect(x: 856, y: 924, width: 614, height: 32)
         TestCase.expectEqual(inset(32, left: left, right: limitedRight), 0)
         TestCase.expectEqual(inset(32, left: left, right: limitedRight, showsRefreshButton: true), 32)
         TestCase.expectEqual(inset(32, left: left, right: limitedRight, leadingSection: .calendar, showsRefreshButton: true), 32)
