@@ -891,11 +891,18 @@ struct UsageCardView: View {
             HStack(spacing: 4) {
                 quickCaptureButton
                 if preferences.showsWorkspaceNoteActions {
+                    Rectangle()
+                        .fill(cardForeground.opacity(0.12))
+                        .frame(width: 1, height: 16)
+                        .padding(.horizontal, 3)
+                        .accessibilityHidden(true)
                     workspaceNoteButton(
-                        "笔记", shortcut: preferences.notionNoteShortcut, action: onCreateNotionNote
+                        "笔记", symbol: "note.text",
+                        shortcut: preferences.notionNoteShortcut, action: onCreateNotionNote
                     )
                     workspaceNoteButton(
-                        "会议纪要", shortcut: preferences.notionMeetingNotesShortcut, action: onCreateNotionMeetingRecord
+                        "会议纪要", symbol: "person.2",
+                        shortcut: preferences.notionMeetingNotesShortcut, action: onCreateNotionMeetingRecord
                     )
                     Spacer(minLength: 0)
                     Button(action: onCollectClipboard) {
@@ -944,26 +951,30 @@ struct UsageCardView: View {
         }
         .buttonStyle(.plain)
         .onHover(perform: quickCaptureModel.rowHovered)
-        .help(quickCaptureModel.isExpanded ? "收起速记" : "打开速记（\(preferences.quickCaptureShortcut.compactDisplayName)）")
+        .help(quickCaptureModel.isExpanded ? "收起速记" : "打开速记")
         .accessibilityLabel("速记")
         .accessibilityValue(quickCaptureModel.isExpanded ? "已展开" : "已收起")
         .accessibilityIdentifier("workspace-quick-capture")
     }
 
     private func workspaceNoteButton(
-        _ title: String, shortcut: NotionMeetingNotesShortcut, action: @escaping () -> Void
+        _ title: String, symbol: String, shortcut: NotionMeetingNotesShortcut, action: @escaping () -> Void
     ) -> some View {
         Button {
             action()
             onActionTriggered()
         } label: {
-            Text(title)
-                .font(.system(size: notionFontSize.points(12), weight: .medium))
-                .padding(.horizontal, 8)
-                .frame(height: NotchCardLayout.quickCaptureRowHeight)
-                .contentShape(Rectangle())
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .lineLimit(1)
+            }
+            .font(.system(size: notionFontSize.points(12), weight: .medium))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WorkspaceNoteButtonStyle())
         .help("在\(preferences.notesProvider.title)中新建\(title)（\(shortcut.compactDisplayName)）")
     }
 
@@ -1573,6 +1584,39 @@ struct UsageCardView: View {
         case .unavailable: .warning
         case .unchecked: .unconfigured
         case .checking: .busy
+        }
+    }
+}
+
+private struct WorkspaceNoteButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Appearance(configuration: configuration)
+    }
+
+    private struct Appearance: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.colorScheme) private var colorScheme
+        @State private var isHovered = false
+
+        private var fillOpacity: Double {
+            if configuration.isPressed { return colorScheme == .dark ? 0.23 : 0.13 }
+            if isHovered { return colorScheme == .dark ? 0.16 : 0.085 }
+            return colorScheme == .dark ? 0.09 : 0.045
+        }
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: 6)
+            configuration.label
+                .padding(.leading, 6)
+                .padding(.trailing, 8)
+                .frame(height: NotchCardLayout.quickCaptureRowHeight)
+                .background(Color.primary.opacity(fillOpacity), in: shape)
+                .overlay {
+                    shape.strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.24 : 0.13), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+                .contentShape(Rectangle())
+                .onHover { isHovered = $0 }
         }
     }
 }

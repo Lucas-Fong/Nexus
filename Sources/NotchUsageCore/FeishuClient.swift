@@ -335,9 +335,10 @@ public struct FeishuClient: Sendable {
     }
 
     public func validateDocuments(_ configuration: FeishuConfiguration) async throws {
-        let locations: [(FeishuDocumentDestination, String)] = [
-            (.collection, configuration.collectionFolderURL ?? ""), (.note, configuration.folderURL)
-        ].filter { !$0.1.isEmpty }
+        let locations = FeishuDocumentDestination.allCases.compactMap { destination -> (FeishuDocumentDestination, String)? in
+            guard let url = configuration.documentFolderURL(for: destination), !url.isEmpty else { return nil }
+            return (destination, url)
+        }
         let folders = locations.compactMap { destination, url in FeishuFolderLink(url).map { (destination, $0) } }
         guard !folders.isEmpty, folders.count == locations.count else { throw FeishuError.folderLink }
         var tokens: [Bool: String] = [:]
@@ -372,8 +373,7 @@ public struct FeishuClient: Sendable {
         }
         let blocks = ((calendarContext?.blocks ?? []) + template).compactMap(Self.documentBlock)
         return try await writeDocument(
-            title: title, blocks: blocks, folderURL: configuration.folderURL, configuration: configuration,
-            destination: .note
+            title: title, blocks: blocks, configuration: configuration, destination: .init(notesAction: kind)
         )
     }
 
@@ -383,8 +383,7 @@ public struct FeishuClient: Sendable {
         let textBlock = note.bodyBlock.flatMap(Self.documentBlock).map { [$0] } ?? []
         let images = note.images.map { DocumentBlock.image(.attachment($0)) }
         return try await writeDocument(
-            title: note.title, blocks: textBlock + images,
-            folderURL: configuration.folderURL, configuration: configuration, destination: .note
+            title: note.title, blocks: textBlock + images, configuration: configuration, destination: .quickCapture
         )
     }
 
@@ -417,8 +416,7 @@ public struct FeishuClient: Sendable {
         }
         return try await writeDocument(
             title: String(metadata.title.prefix(200)), blocks: blocks,
-            referrer: metadata.sourceURL, folderURL: configuration.collectionFolderURL ?? "",
-            configuration: configuration, destination: .collection
+            referrer: metadata.sourceURL, configuration: configuration, destination: .collection
         )
     }
 
@@ -442,9 +440,10 @@ public struct FeishuClient: Sendable {
 
     private func writeDocument(
         title: String, blocks: [DocumentBlock], referrer: URL? = nil,
-        folderURL: String, configuration: FeishuConfiguration, destination: FeishuDocumentDestination
+        configuration: FeishuConfiguration, destination: FeishuDocumentDestination
     ) async throws -> FeishuDocument {
-        guard let folder = FeishuFolderLink(folderURL) else { throw FeishuError.folderLink }
+        guard let folderURL = configuration.documentFolderURL(for: destination),
+              let folder = FeishuFolderLink(folderURL) else { throw FeishuError.folderLink }
         let token = try await documentToken(configuration, destination: destination)
         let result: DocumentResult
         do {

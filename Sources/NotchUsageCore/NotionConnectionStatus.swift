@@ -9,9 +9,10 @@ public enum NotionConnectionStatus: Equatable, Sendable {
 
     public init(
         collectionConfiguration: NotionCollectionConfiguration?,
-        meetingNotesConfiguration: NotionMeetingNotesConfiguration
+        meetingNotesConfiguration: NotionMeetingNotesConfiguration,
+        noteConfiguration: NotionMeetingNotesConfiguration? = nil
     ) {
-        self = collectionConfiguration?.isReady == true || meetingNotesConfiguration.isReady
+        self = collectionConfiguration?.isReady == true || meetingNotesConfiguration.isReady || noteConfiguration?.isReady == true
             ? .connected
             : .unavailable
     }

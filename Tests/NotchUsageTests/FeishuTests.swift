@@ -163,7 +163,11 @@ enum FeishuTests {
                 #"{"code":0,"data":{"files":[],"has_more":false}}"#,
                 #"{"code":0,"data":{"files":[],"has_more":false}}"#,
                 #"{"code":0,"data":{"document":{"document_id":"personalNote"}}}"#,
-                #"{"code":0,"data":{"children":[{"block_id":"heading1"}]}}"#
+                #"{"code":0,"data":{"children":[{"block_id":"heading1"}]}}"#,
+                #"{"code":0,"data":{"document":{"document_id":"personalCapture"}}}"#,
+                #"{"code":0,"data":{"children":[{"block_id":"body1"}]}}"#,
+                #"{"code":0,"data":{"document":{"document_id":"personalMeeting"}}}"#,
+                #"{"code":0,"data":{"children":[{"block_id":"m1"},{"block_id":"m2"},{"block_id":"m3"},{"block_id":"m4"}]}}"#
             ], statuses: [200, 400])
             let authorization = FeishuUserAuthorization(applicationSupportRoot: directory, send: server.send, pause: { _ in })
             let client = FeishuClient(userAuthorization: authorization, send: server.send)
@@ -177,7 +181,9 @@ enum FeishuTests {
             let listing = try await client.listPersonalFolders(existing)
             TestCase.expectEqual(listing.folders.map(\.path), ["工作", "工作 / 笔记"])
             guard let choice = listing.folders.last else { throw FeishuError.invalidResponse }
-            let selected = existing.selectingPersonalFolder(choice, for: .note)
+            let notes = existing.selectingPersonalFolder(choice, for: .note)
+            guard let captureFolder = listing.folders.first else { throw FeishuError.invalidResponse }
+            let selected = notes.selectingPersonalFolder(captureFolder, for: .quickCapture)
             let store = FileFeishuConfigurationStore(applicationSupportRoot: directory)
             try store.save(selected)
             guard let restored = try store.load() else { throw FeishuError.invalidResponse }
@@ -185,9 +191,38 @@ enum FeishuTests {
             TestCase.expectEqual(restored.collectionFolderURL, existing.collectionFolderURL)
             TestCase.expectEqual(restored.personalFolderName(for: .note), "笔记")
             TestCase.expectEqual(restored.personalFolderName(for: .collection), nil)
-            let note = try await client.createDocument(.note, configuration: restored)
+            TestCase.expectEqual(restored.personalFolderName(for: .quickCapture), "工作")
+            TestCase.expectEqual(restored.quickCaptureDocumentsEnabled, true)
+            TestCase.expectEqual(restored.meetingNotesEnabled, false)
+
+            let legacySettings = Data(#"{"appID":"cli_example","appSecret":"test-secret","tableURL":"","folderURL":"https://team.feishu.cn/drive/folder/oldShared","personalNoteFolderName":"旧文档"}"#.utf8)
+            let legacy = try JSONDecoder().decode(FeishuConfiguration.self, from: legacySettings)
+            TestCase.expectEqual(legacy.documentFolderURL(for: .meetingRecord), legacy.folderURL)
+            let splitNotes = legacy.selectingPersonalFolder(choice, for: .note).updatingAppSecret("rotated-secret")
+            TestCase.expectEqual(splitNotes.documentFolderURL(for: .note), choice.url)
+            TestCase.expectEqual(splitNotes.documentFolderURL(for: .meetingRecord), legacy.folderURL)
+            TestCase.expectEqual(splitNotes.personalFolderName(for: .meetingRecord), "旧文档")
+
+            try store.save(restored.selectingPersonalFolder(captureFolder, for: .meetingRecord))
+            guard let separate = try store.load() else { throw FeishuError.invalidResponse }
+            TestCase.expectEqual(separate.documentFolderURL(for: .note), choice.url)
+            TestCase.expectEqual(separate.documentFolderURL(for: .meetingRecord), captureFolder.url)
+            TestCase.expectEqual(separate.personalFolderName(for: .meetingRecord), "工作")
+            TestCase.expectEqual(separate.meetingNotesEnabled, true)
+            let note = try await client.createDocument(.note, configuration: separate)
             TestCase.expectEqual(note.url.absoluteString, "https://team.feishu.cn/docx/personalNote")
+            let capture = try await client.createQuickCaptureDocument(QuickCaptureNote("灵感"), configuration: separate)
+            TestCase.expectEqual(capture.url.absoluteString, "https://team.feishu.cn/docx/personalCapture")
+            TestCase.expectEqual(capture.contentAdded, true)
+            let meeting = try await client.createDocument(.meetingRecord, configuration: separate)
+            TestCase.expectEqual(meeting.url.absoluteString, "https://team.feishu.cn/docx/personalMeeting")
+            TestCase.expectEqual(meeting.contentAdded, true)
             let requests = await server.requests
+            let creates = requests.filter { $0.url?.path == "/open-apis/docx/v1/documents" }
+            let folders = try creates.map { request in
+                try JSONDecoder().decode([String: String].self, from: request.httpBody ?? Data())["folder_token"]
+            }
+            TestCase.expectEqual(folders, [choice.id, captureFolder.id, captureFolder.id])
             TestCase.expectEqual(requests[0].url?.path, "/oauth/v1/device_authorization")
             TestCase.expectEqual(requests[1].url?.path, "/oauth/v3/token")
             let refresh = try JSONDecoder().decode([String: String].self, from: requests[3].httpBody ?? Data())
@@ -317,10 +352,36 @@ enum FeishuTests {
             TestCase.expectEqual(requests.contains { $0.url?.path.contains("/bitable/") == true }, false)
         }
 
+        await TestCase.run("飞书笔记和会议纪要各自使用选中的文档文件夹") {
+            let settings = Data(#"{"appID":"cli_example","appSecret":"test-secret","tableURL":"","folderURL":"https://team.feishu.cn/drive/folder/notesFolder","meetingRecordFolderURL":"https://team.feishu.cn/drive/folder/meetingFolder"}"#.utf8)
+            let configuration = try JSONDecoder().decode(FeishuConfiguration.self, from: settings)
+            let server = FeishuFixture([
+                #"{"code":0,"tenant_access_token":"test-token"}"#,
+                #"{"code":0,"data":{"document":{"document_id":"noteDoc"}}}"#,
+                #"{"code":0,"data":{"children":[{"block_id":"note1"}]}}"#,
+                #"{"code":0,"tenant_access_token":"test-token"}"#,
+                #"{"code":0,"data":{"document":{"document_id":"meetingDoc"}}}"#,
+                #"{"code":0,"data":{"children":[{"block_id":"m1"},{"block_id":"m2"},{"block_id":"m3"},{"block_id":"m4"}]}}"#
+            ])
+            let client = FeishuClient(send: server.send)
+            let note = try await client.createDocument(.note, configuration: configuration)
+            let meeting = try await client.createDocument(.meetingRecord, configuration: configuration)
+            TestCase.expectEqual(note.contentAdded, true)
+            TestCase.expectEqual(meeting.contentAdded, true)
+            let requests = await server.requests
+            let creates = requests.filter { $0.url?.path == "/open-apis/docx/v1/documents" }
+            let folders = try creates.map { request in
+                try JSONDecoder().decode([String: String].self, from: request.httpBody ?? Data())["folder_token"]
+            }
+            TestCase.expectEqual(folders, ["notesFolder", "meetingFolder"])
+        }
+
         TestCase.run("旧会议纪要文件夹用作笔记目标，网页收藏另行配置") {
             let oldSettings = Data(#"{"appID":"cli_example","appSecret":"test-secret","tableURL":"https://team.feishu.cn/base/oldBase?table=tbl1","folderURL":"https://team.feishu.cn/drive/folder/notesFolder"}"#.utf8)
             let saved = try JSONDecoder().decode(FeishuConfiguration.self, from: oldSettings)
             TestCase.expectEqual(saved.noteDocumentsEnabled, true)
+            TestCase.expectEqual(saved.meetingNotesEnabled, true)
+            TestCase.expectEqual(saved.documentFolderURL(for: .meetingRecord), saved.folderURL)
             TestCase.expectEqual(saved.collectionDocumentsEnabled, false)
         }
 

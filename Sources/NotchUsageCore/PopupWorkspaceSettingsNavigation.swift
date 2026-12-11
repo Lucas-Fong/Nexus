@@ -151,9 +151,9 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .calendar: "选择 macOS 本地日历或企业微信，在工作台查看下一场日程。"
         case .collection: "开启网页收藏并选择保存去向。"
         case .notes: "设置笔记和会议纪要的保存去向与全局快捷键。"
-        case .quickCapture: "选择速记的保存去向和全局快捷键。"
-        case .notion: "管理 Notion 的笔记数据库和网页收藏接入。"
-        case .feishu: "将网页收藏、笔记和会议纪要保存为飞书文档。"
+        case .quickCapture: "选择速记的保存去向和保存快捷键。"
+        case .notion: "管理 Notion 账号和各功能的保存去向。"
+        case .feishu: "管理飞书连接和各功能的保存去向。"
         case .flomo: "连接 Flomo 记录 API。配置后可从工作台的速记直接保存。"
         case .cubox: "设置 Cubox 收藏 API 和默认收藏夹。"
         }

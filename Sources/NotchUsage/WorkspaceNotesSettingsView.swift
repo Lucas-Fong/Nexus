@@ -4,7 +4,7 @@ import NotchUsageCore
 struct WorkspaceNotesSettingsView: View {
     @Binding var notesProvider: WorkspaceNotesProvider
     let shortcuts: NotionQuickActionShortcuts
-    let hasFeishuNotesFolder: Bool
+    let hasFeishuNoteFolders: Bool
     let onMeetingShortcutChanged: (NotionMeetingNotesShortcut) -> Bool
     let onNoteShortcutChanged: (NotionMeetingNotesShortcut) -> Bool
 
@@ -22,8 +22,8 @@ struct WorkspaceNotesSettingsView: View {
                     }
                     .pickerStyle(.segmented)
 
-                    if notesProvider == .feishu && !hasFeishuNotesFolder {
-                        Text("请在「工具 → 飞书」选择保存飞书文档的文件夹。")
+                    if notesProvider == .feishu && !hasFeishuNoteFolders {
+                        Text("请在「工具 → 飞书 → 保存去向」设置笔记和会议纪要的文件夹。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

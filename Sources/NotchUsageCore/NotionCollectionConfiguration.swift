@@ -7,19 +7,22 @@ public struct NotionCollectionConfiguration: Codable, Equatable, Sendable {
     public let titleProperty: String
     public let linkProperty: String
     public let originalLinkProperty: String
+    public let dataSourceTitle: String
 
     public init(
         token: String,
         dataSourceID: String,
         titleProperty: String,
         linkProperty: String,
-        originalLinkProperty: String
+        originalLinkProperty: String,
+        dataSourceTitle: String = ""
     ) {
         self.token = token.trimmingCharacters(in: .whitespacesAndNewlines)
         self.dataSourceID = Self.dataSourceID(from: dataSourceID) ?? dataSourceID.trimmingCharacters(in: .whitespacesAndNewlines)
         self.titleProperty = titleProperty.trimmingCharacters(in: .whitespacesAndNewlines)
         self.linkProperty = linkProperty.trimmingCharacters(in: .whitespacesAndNewlines)
         self.originalLinkProperty = originalLinkProperty.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.dataSourceTitle = dataSourceTitle.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public var hasNotionTarget: Bool {
@@ -37,7 +40,7 @@ public struct NotionCollectionConfiguration: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case token, dataSourceID, titleProperty, linkProperty, originalLinkProperty
+        case token, dataSourceID, titleProperty, linkProperty, originalLinkProperty, dataSourceTitle
     }
 
     public init(from decoder: Decoder) throws {
@@ -47,7 +50,8 @@ public struct NotionCollectionConfiguration: Codable, Equatable, Sendable {
             dataSourceID: try container.decodeIfPresent(String.self, forKey: .dataSourceID) ?? "",
             titleProperty: try container.decodeIfPresent(String.self, forKey: .titleProperty) ?? "",
             linkProperty: try container.decodeIfPresent(String.self, forKey: .linkProperty) ?? "",
-            originalLinkProperty: try container.decodeIfPresent(String.self, forKey: .originalLinkProperty) ?? ""
+            originalLinkProperty: try container.decodeIfPresent(String.self, forKey: .originalLinkProperty) ?? "",
+            dataSourceTitle: try container.decodeIfPresent(String.self, forKey: .dataSourceTitle) ?? ""
         )
     }
 
@@ -58,6 +62,7 @@ public struct NotionCollectionConfiguration: Codable, Equatable, Sendable {
         try container.encode(titleProperty, forKey: .titleProperty)
         try container.encode(linkProperty, forKey: .linkProperty)
         try container.encode(originalLinkProperty, forKey: .originalLinkProperty)
+        if !dataSourceTitle.isEmpty { try container.encode(dataSourceTitle, forKey: .dataSourceTitle) }
     }
 
     public static func dataSourceID(from input: String) -> String? {
@@ -239,7 +244,7 @@ struct NexusPrivateJSONFile: Sendable {
         return try readAll(from: fileDescriptor)
     }
 
-    func save(_ data: Data) throws {
+    func save(_ data: Data, onlyIfMissing: Bool = false) throws {
         guard let directoryDescriptor = try openDirectory(createIfMissing: true) else {
             throw NexusPrivateJSONFileError.ioFailure
         }
@@ -260,7 +265,12 @@ struct NexusPrivateJSONFile: Sendable {
             try validateFileDescriptor(fileDescriptor)
             try write(data, to: fileDescriptor)
             guard fsync(fileDescriptor) == 0 else { throw NexusPrivateJSONFileError.ioFailure }
-            guard renameat(directoryDescriptor, temporaryName, directoryDescriptor, fileName) == 0 else {
+            let flags = onlyIfMissing ? UInt32(RENAME_EXCL) : 0
+            if renameatx_np(directoryDescriptor, temporaryName, directoryDescriptor, fileName, flags) != 0 {
+                if onlyIfMissing, errno == EEXIST {
+                    try validateExistingFileIfPresent(in: directoryDescriptor)
+                    return
+                }
                 throw NexusPrivateJSONFileError.ioFailure
             }
             guard fsync(directoryDescriptor) == 0 else { throw NexusPrivateJSONFileError.ioFailure }

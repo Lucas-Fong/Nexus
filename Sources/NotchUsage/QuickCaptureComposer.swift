@@ -204,6 +204,8 @@ final class QuickCaptureModel: ObservableObject {
 }
 
 struct QuickCaptureComposer: View {
+    private static let removeButtonOverhang: CGFloat = 3
+
     @ObservedObject var model: QuickCaptureModel
     let saveShortcut: NotionMeetingNotesShortcut
     let activateEditor: () -> Bool
@@ -254,6 +256,7 @@ struct QuickCaptureComposer: View {
                                 imageThumbnail(image, number: index + 1)
                             }
                         }
+                        .padding(.trailing, Self.removeButtonOverhang)
                     }
                     .accessibilityLabel("图片附件")
                 }
@@ -284,31 +287,40 @@ struct QuickCaptureComposer: View {
     }
 
     private func imageThumbnail(_ image: QuickCaptureImage, number: Int) -> some View {
-        HStack(spacing: 4) {
+        Group {
             if let preview = NSImage(data: image.data) {
                 Image(nsImage: preview)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: 25, height: 22)
-                    .clipShape(.rect(cornerRadius: 3))
-                    .accessibilityLabel("图片 \(number)")
+            } else {
+                Color(nsColor: .controlBackgroundColor)
             }
+        }
+        .frame(width: 25, height: 22)
+        .clipShape(.rect(cornerRadius: 3))
+        .accessibilityLabel("图片 \(number)")
+        .overlay(alignment: .topTrailing) {
             Button {
                 model.removeImage(image.id)
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 15, height: NotchCardLayout.quickCaptureToolbarHeight)
+                Circle()
+                    .fill(Color(white: 0.72))
+                    .frame(width: 11, height: 11)
+                    .overlay {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 6, weight: .semibold))
+                            .foregroundStyle(.black.opacity(0.8))
+                    }
+                    .frame(width: 14, height: 14, alignment: .topTrailing)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(model.isSaving)
             .help("移除图片 \(number)")
             .accessibilityLabel("移除图片 \(number)")
+            .offset(x: Self.removeButtonOverhang, y: -Self.removeButtonOverhang)
         }
-        .padding(.horizontal, 3)
-        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 5))
+        .padding(.vertical, Self.removeButtonOverhang)
     }
 }
 

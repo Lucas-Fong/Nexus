@@ -1,9 +1,7 @@
 import Darwin
 import Foundation
 
-/// Private, dedicated configuration for meeting-note creation. It intentionally does not share
-/// either the collection target or its credentials because the two workflows have different
-/// required Notion properties and permissions.
+/// Configuration for creating Notion pages in a data source with a title property.
 public struct NotionMeetingNotesConfiguration: Codable, Equatable, Sendable {
     public let token: String
     public let dataSourceID: String
@@ -52,32 +50,57 @@ public protocol NotionMeetingNotesConfigurationStoring: Sendable {
     func clear() throws
 }
 
+public enum NotionNoteDestination: CaseIterable, Hashable, Sendable {
+    case meetingRecord
+    case note
+    case quickCapture
+
+    fileprivate var fileName: String {
+        switch self {
+        case .meetingRecord: "notion-meeting-notes.json"
+        case .note: "notion-notes.json"
+        case .quickCapture: "notion-quick-capture.json"
+        }
+    }
+}
+
 public struct FileNotionMeetingNotesConfigurationStore: NotionMeetingNotesConfigurationStoring, Sendable {
+    private static let mutationLock = NSLock()
+    private let destination: NotionNoteDestination
     private let file: NexusPrivateJSONFile
+    private let sharedDestinationFile: NexusPrivateJSONFile?
 
     public init(
         applicationSupportRoot: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!,
-        expectedUserID: uid_t = getuid()
+        expectedUserID: uid_t = getuid(),
+        destination: NotionNoteDestination = .meetingRecord
     ) {
-        file = .init(
-            applicationSupportRoot: applicationSupportRoot,
-            fileName: "notion-meeting-notes.json",
-            expectedUserID: expectedUserID
-        )
+        self.destination = destination
+        file = .init(applicationSupportRoot: applicationSupportRoot, fileName: destination.fileName, expectedUserID: expectedUserID)
+        let sharedDestination: NotionNoteDestination? = switch destination {
+        case .meetingRecord: .note
+        case .note: .meetingRecord
+        case .quickCapture: nil
+        }
+        sharedDestinationFile = sharedDestination.map {
+            .init(applicationSupportRoot: applicationSupportRoot, fileName: $0.fileName, expectedUserID: expectedUserID)
+        }
     }
 
     public func load() throws -> NotionMeetingNotesConfiguration {
-        let data: Data?
         do {
-            data = try file.load()
+            return try Self.mutationLock.withLock {
+                // Old installations share the meeting file until the two destinations diverge.
+                if let stored = try configuration(in: file) { return stored }
+                if destination == .note, let sharedDestinationFile {
+                    let legacy = try configuration(in: sharedDestinationFile)
+                    return try configuration(in: file) ?? legacy ?? .init()
+                }
+                return .init()
+            }
         } catch {
             throw mapped(error)
         }
-        guard let data else { return .init() }
-        guard let configuration = try? JSONDecoder().decode(NotionMeetingNotesConfiguration.self, from: data) else {
-            throw NotionMeetingNotesConfigurationStoreError.invalidConfiguration
-        }
-        return configuration
     }
 
     public func save(_ configuration: NotionMeetingNotesConfiguration) throws {
@@ -85,7 +108,10 @@ public struct FileNotionMeetingNotesConfigurationStore: NotionMeetingNotesConfig
             throw NotionMeetingNotesConfigurationStoreError.invalidConfiguration
         }
         do {
-            try file.save(JSONEncoder().encode(configuration))
+            try Self.mutationLock.withLock {
+                try preserveLegacyNoteDestination()
+                try file.save(JSONEncoder().encode(configuration))
+            }
         } catch {
             throw mapped(error)
         }
@@ -93,13 +119,38 @@ public struct FileNotionMeetingNotesConfigurationStore: NotionMeetingNotesConfig
 
     public func clear() throws {
         do {
-            try file.clear()
+            try Self.mutationLock.withLock {
+                try preserveLegacyNoteDestination()
+                if destination == .note {
+                    // An empty file records an explicit clear so the legacy fallback stays off.
+                    try file.save(JSONEncoder().encode(NotionMeetingNotesConfiguration()))
+                } else {
+                    try file.clear()
+                }
+            }
         } catch {
             throw mapped(error)
         }
     }
 
+    private func preserveLegacyNoteDestination() throws {
+        guard destination == .meetingRecord, let sharedDestinationFile,
+              try sharedDestinationFile.load() == nil else { return }
+        let data = try file.load()
+        let legacy = data.flatMap { try? JSONDecoder().decode(NotionMeetingNotesConfiguration.self, from: $0) }
+        try sharedDestinationFile.save(JSONEncoder().encode(legacy ?? .init()), onlyIfMissing: true)
+    }
+
+    private func configuration(in file: NexusPrivateJSONFile) throws -> NotionMeetingNotesConfiguration? {
+        guard let data = try file.load() else { return nil }
+        guard let configuration = try? JSONDecoder().decode(NotionMeetingNotesConfiguration.self, from: data) else {
+            throw NotionMeetingNotesConfigurationStoreError.invalidConfiguration
+        }
+        return configuration
+    }
+
     private func mapped(_ error: Error) -> NotionMeetingNotesConfigurationStoreError {
+        if let error = error as? NotionMeetingNotesConfigurationStoreError { return error }
         guard let error = error as? NexusPrivateJSONFileError else { return .ioFailure }
         return switch error {
         case .insecurePath: .insecurePath

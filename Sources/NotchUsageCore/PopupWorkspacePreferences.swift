@@ -58,7 +58,6 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
     public var notesProvider: WorkspaceNotesProvider
     public var notionMeetingNotesShortcut: NotionMeetingNotesShortcut
     public var notionNoteShortcut: NotionMeetingNotesShortcut
-    public var quickCaptureShortcut: NotionMeetingNotesShortcut
     public var quickCaptureSaveShortcut: NotionMeetingNotesShortcut
     public var appearance: WorkspaceAppearance
     public var palette: WorkspacePalette
@@ -99,7 +98,6 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         notesProvider: WorkspaceNotesProvider = .notion,
         notionMeetingNotesShortcut: NotionMeetingNotesShortcut = .default,
         notionNoteShortcut: NotionMeetingNotesShortcut = .noteDefault,
-        quickCaptureShortcut: NotionMeetingNotesShortcut = .quickCaptureDefault,
         quickCaptureSaveShortcut: NotionMeetingNotesShortcut = .quickCaptureSaveDefault,
         appearance: WorkspaceAppearance = .system,
         palette: WorkspacePalette = .classic,
@@ -134,7 +132,6 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         self.notesProvider = notesProvider
         self.notionMeetingNotesShortcut = notionMeetingNotesShortcut
         self.notionNoteShortcut = notionNoteShortcut
-        self.quickCaptureShortcut = quickCaptureShortcut
         self.quickCaptureSaveShortcut = quickCaptureSaveShortcut
         self.appearance = appearance
         self.palette = palette
@@ -173,7 +170,6 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         case notionMeetingNotesShortcut
         case notesProvider
         case notionNoteShortcut
-        case quickCaptureShortcut
         case quickCaptureSaveShortcut
         case appearance
         case palette
@@ -221,8 +217,6 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         notesProvider = (try? container.decode(WorkspaceNotesProvider.self, forKey: .notesProvider)) ?? .notion
         notionMeetingNotesShortcut = try container.decodeIfPresent(NotionMeetingNotesShortcut.self, forKey: .notionMeetingNotesShortcut) ?? .default
         notionNoteShortcut = try container.decodeIfPresent(NotionMeetingNotesShortcut.self, forKey: .notionNoteShortcut) ?? .noteDefault
-        let savedQuickCaptureShortcut = try? container.decode(NotionMeetingNotesShortcut.self, forKey: .quickCaptureShortcut)
-        quickCaptureShortcut = savedQuickCaptureShortcut.flatMap { $0.isValid ? $0 : nil } ?? .quickCaptureDefault
         let savedCaptureSaveShortcut = try? container.decode(NotionMeetingNotesShortcut.self, forKey: .quickCaptureSaveShortcut)
         quickCaptureSaveShortcut = savedCaptureSaveShortcut.flatMap { $0.isValid ? $0 : nil } ?? .quickCaptureSaveDefault
         appearance = try container.decode(WorkspaceAppearance.self, forKey: .appearance)
@@ -288,7 +282,6 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         try container.encode(notesProvider, forKey: .notesProvider)
         try container.encode(notionMeetingNotesShortcut, forKey: .notionMeetingNotesShortcut)
         try container.encode(notionNoteShortcut, forKey: .notionNoteShortcut)
-        try container.encode(quickCaptureShortcut, forKey: .quickCaptureShortcut)
         try container.encode(quickCaptureSaveShortcut, forKey: .quickCaptureSaveShortcut)
         try container.encode(appearance, forKey: .appearance)
         try container.encode(palette, forKey: .palette)
