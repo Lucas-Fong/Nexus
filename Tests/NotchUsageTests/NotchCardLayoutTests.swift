@@ -72,13 +72,24 @@ enum NotchCardLayoutTests {
         TestCase.run("Codex 主卡片为对话记录和桌面入口预留固定高度") {
             singleCodexCardReservesSpaceForActions()
         }
-        TestCase.run("Codex 草稿有附件时为文件名留出一行") {
-            let preferences = PopupWorkspacePreferences()
-            let baseline = NotchCardLayout.resolve(preferences: preferences, taskCount: 0, hasTickTickMessage: false)
-            let withAttachment = NotchCardLayout.resolve(preferences: preferences, taskCount: 0,
-                                                         hasTickTickMessage: false, showsCodexAttachmentRow: true)
-            TestCase.expectEqual(withAttachment.cardHeight - baseline.cardHeight, 29)
-            TestCase.expectEqual(withAttachment.taskViewportHeight, baseline.taskViewportHeight)
+        TestCase.run("Codex、DSH 和 Navi 的附件行使用相同的浮层高度") {
+            let sources: [WorkspaceTranscriptSource] = [.codex, .dsh, .navi]
+            for source in sources {
+                var preferences = PopupWorkspacePreferences(
+                    codexUsageEnabled: source == .codex,
+                    dshChatEnabled: source == .dsh,
+                    naviComposerEnabled: source == .navi,
+                    chatModelComposerEnabled: false,
+                    workBuddyStatusEnabled: false
+                )
+                preferences.museComposerEnabled = false
+                TestCase.expectEqual(preferences.visibleConversationSources, [source])
+                let baseline = NotchCardLayout.resolve(preferences: preferences, taskCount: 0, hasTickTickMessage: false)
+                let withAttachment = NotchCardLayout.resolve(preferences: preferences, taskCount: 0,
+                                                             hasTickTickMessage: false, showsChatAttachmentRow: true)
+                TestCase.expectEqual(withAttachment.cardHeight - baseline.cardHeight, 29)
+                TestCase.expectEqual(withAttachment.taskViewportHeight, baseline.taskViewportHeight)
+            }
         }
         TestCase.run("多个 AI 共用一个对话区和一份高度预算") {
             multipleAIConversationsShareOneSectionHeight()

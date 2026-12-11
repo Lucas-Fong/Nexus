@@ -4,6 +4,18 @@ import NotchUsageCore
 @MainActor
 enum DSHTaskRunnerTests {
     static func run() async {
+        TestCase.run("DSH 将可读取附件精确加入本轮任务，并拒绝已经删除的文件") {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("DSH 附件 \(UUID().uuidString).txt")
+            try Data("fixture".utf8).write(to: file)
+            defer { try? FileManager.default.removeItem(at: file) }
+            TestCase.expectEqual(try DSHChatAttachments.task(prompt: "核对内容", files: []), "核对内容")
+            let task = try DSHChatAttachments.task(prompt: "核对内容", files: [file, file])
+            let paths = try JSONDecoder().decode([String].self, from: Data(task.split(separator: "\n").last!.utf8))
+            TestCase.expectEqual(paths, [file.path])
+            try FileManager.default.removeItem(at: file)
+            TestCase.expectEqual((try? DSHChatAttachments.task(prompt: "核对内容", files: [file])) == nil, true)
+        }
+
         TestCase.run("DSH 配置会将 profile、JSON 模式和附加参数置于任务之前") {
             var configuration = DSHConfiguration(profile: "headless")
             configuration.extraArguments = "--patch /tmp/dsh.yml"
@@ -48,7 +60,7 @@ enum DSHTaskRunnerTests {
         TestCase.run("DSH provider 缺少 API Key 时显示配置引导") {
             TestCase.expectEqual(
                 DSHErrorPresentation.message(for: "llm-deepseek: no API key for provider route 'deepseek-official'"),
-                "未配置 DeepSeek API Key，请前往设置 > DSH · DeepSeek Harness 保存。"
+                "DSH 未获得 DeepSeek API Key。请在 Harness 的模型设置保存，或在 Nexus 的 DeepSeek Harness 设置补充。"
             )
         }
         TestCase.run("DSH 默认工作目录跟随当前 DSH 工作区") {
@@ -119,6 +131,22 @@ enum DSHTaskRunnerTests {
                 DSHDesktopDispatchPresentation.message(for: .composerUnavailable),
                 "DSH 消息输入区未接受自动输入"
             )
+        }
+        await TestCase.run("在 DSH 中继续时只查找原会话，列表过期后刷新一次") {
+            let id = "session-d6d02721-1e4c-4716-a6bc-2b1ac8823726"
+            let automation = FakeDSHDesktopAutomation()
+            automation.sessionSearchResults = [.missing, .opened]
+            let outcome = await DSHDesktopTaskDispatcher(automation: automation).openExistingSession(id)
+            TestCase.expectEqual(outcome, .opened)
+            TestCase.expectEqual(automation.calls, ["trusted", "running", "activate", "session:\(id)", "refresh", "session:\(id)"])
+        }
+        await TestCase.run("DSH 会话搜索结果不唯一时不会刷新或打开其他会话") {
+            let id = "session-d6d02721-1e4c-4716-a6bc-2b1ac8823726"
+            let automation = FakeDSHDesktopAutomation()
+            automation.sessionSearchResults = [.unavailable]
+            let outcome = await DSHDesktopTaskDispatcher(automation: automation).openExistingSession(id)
+            TestCase.expectEqual(outcome, .searchUnavailable)
+            TestCase.expectEqual(automation.calls, ["trusted", "running", "activate", "session:\(id)"])
         }
         TestCase.run("DSH 桌面控件同时兼容中英文无障碍标签") {
             TestCase.expectEqual(DSHDesktopAccessibilityLabels.isNewSession("新建会话"), true)
@@ -260,6 +288,9 @@ enum DSHTaskRunnerTests {
         await TestCase.run("DSH 任务执行器传入任务并回传完成事件") {
             try await runnerPassesTaskAndEmitsFinalEvent()
         }
+        await TestCase.run("DSH 背景对话使用 Harness 自身的凭证，并传入同一个会话 ID") {
+            try await runnerResumesWithoutNexusKey()
+        }
         await TestCase.run("DSH 进程未返回终态时不能被标记为完成") {
             try await runnerWithoutFinalEventIsNotSuccessful()
         }
@@ -313,6 +344,51 @@ enum DSHTaskRunnerTests {
         TestCase.expectEqual(events.values.contains(.final(text: "完成", ok: true, error: nil)), true)
     }
 
+    private static func runnerResumesWithoutNexusKey() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NexusDSHResume-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let script = directory.appendingPathComponent("dsh")
+        let source = """
+        #!/bin/sh
+        [ "$1" = "--profile" ] && [ "$2" = "headless" ] && [ "$3" = "--patch" ] || exit 11
+        /usr/bin/grep -qx -- '- id: credentials' "$4" || exit 12
+        /usr/bin/grep -qx -- '  disabled: false' "$4" || exit 13
+        shift 4
+        [ "$*" = "--json --permission-mode read-only --approval-policy never --session-id session-test -- --继续" ] || exit 14
+        printf '%s\\n' '{"type":"session","sessionId":"session-test"}'
+        printf '%s\\n' '{"type":"text","delta":"继续"}'
+        printf '%s\\n' '{"type":"final","text":"继续完成","reason":{"kind":"completed"}}'
+        """
+        try source.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+
+        let events = DSHEventBox()
+        let runner = DSHTaskRunner()
+        defer { runner.cancel() }
+        try runner.run(
+            task: "--继续",
+            configuration: DSHConfiguration(executablePath: script.path, workingDirectory: directory.path, apiKeyFile: ""),
+            permissionMode: .readOnly,
+            sessionID: "session-test",
+            useHarnessCredentials: true
+        ) { event in
+            events.append(event)
+        }
+
+        let deadline = Date().addingTimeInterval(2)
+        while Date() < deadline, !events.containsFinal {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        TestCase.expectEqual(events.values, [
+            .session(id: "session-test"),
+            .text("继续"),
+            .final(text: "继续完成", ok: true, error: nil)
+        ])
+    }
+
     private static func runnerWithoutFinalEventIsNotSuccessful() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("NexusDSHNoFinal-\(UUID().uuidString)", isDirectory: true)
@@ -360,6 +436,7 @@ private final class FakeDSHDesktopAutomation: DSHDesktopAutomation {
     var launchSucceeds: Bool
     var sendEnabled: Bool
     var calls: [String] = []
+    var sessionSearchResults: [DSHDesktopSessionSearch] = []
 
     init(
         isTrusted: Bool = true,
@@ -395,6 +472,16 @@ private final class FakeDSHDesktopAutomation: DSHDesktopAutomation {
 
     func activateDesktop() -> Bool {
         calls.append("activate")
+        return true
+    }
+
+    func findAndOpenSession(_ id: String) async -> DSHDesktopSessionSearch {
+        calls.append("session:\(id)")
+        return sessionSearchResults.isEmpty ? .unavailable : sessionSearchResults.removeFirst()
+    }
+
+    func refreshDesktopSessionList() async -> Bool {
+        calls.append("refresh")
         return true
     }
 

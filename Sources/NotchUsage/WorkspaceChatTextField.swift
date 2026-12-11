@@ -1,9 +1,12 @@
 import AppKit
 import SwiftUI
 
-struct CodexMessageTextField: NSViewRepresentable {
+struct WorkspaceChatTextField: NSViewRepresentable {
     @Binding var text: String
     @Binding var isFocused: Bool
+    let title: String
+    let placeholder: String
+    let isEnabled: Bool
     let fontSize: CGFloat
     let textColor: NSColor
     let attachFiles: ([URL]) -> Void
@@ -13,7 +16,7 @@ struct CodexMessageTextField: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField(frame: .zero)
-        let cell = CodexMessageFieldCell(textCell: text)
+        let cell = WorkspaceChatMessageFieldCell(textCell: text)
         cell.usesSingleLineMode = true
         cell.isScrollable = true
         field.cell = cell
@@ -24,7 +27,7 @@ struct CodexMessageTextField: NSViewRepresentable {
         field.isSelectable = true
         field.focusRingType = .none
         field.delegate = context.coordinator
-        field.setAccessibilityLabel("给 Codex 发消息")
+        field.setAccessibilityLabel("给\(title)发消息")
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return field
     }
@@ -34,7 +37,9 @@ struct CodexMessageTextField: NSViewRepresentable {
         let requestedFocusChange = coordinator.requestedFocus != isFocused
         coordinator.input = self
         coordinator.requestedFocus = isFocused
-        (field.cell as? CodexMessageFieldCell)?.editor.attachFiles = attachFiles
+        (field.cell as? WorkspaceChatMessageFieldCell)?.editor.attachFiles = attachFiles
+        field.isEnabled = isEnabled
+        if field.placeholderString != placeholder { field.placeholderString = placeholder }
         let font = NSFont.systemFont(ofSize: fontSize)
         if field.font != font { field.font = font }
         if field.textColor != textColor { field.textColor = textColor }
@@ -55,10 +60,10 @@ struct CodexMessageTextField: NSViewRepresentable {
     }
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
-        var input: CodexMessageTextField
+        var input: WorkspaceChatTextField
         var requestedFocus = false
 
-        init(input: CodexMessageTextField) { self.input = input }
+        init(input: WorkspaceChatTextField) { self.input = input }
 
         func controlTextDidBeginEditing(_ notification: Notification) {
             input.isFocused = true
@@ -83,7 +88,7 @@ struct CodexMessageTextField: NSViewRepresentable {
     }
 }
 
-private final class CodexMessageFieldCell: NSTextFieldCell {
+private final class WorkspaceChatMessageFieldCell: NSTextFieldCell {
     let editor: WorkspaceAttachmentFieldEditor = {
         let editor = WorkspaceAttachmentFieldEditor(frame: .zero)
         editor.isFieldEditor = true

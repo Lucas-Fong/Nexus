@@ -1,21 +1,7 @@
 import Combine
-import CoreTransferable
 import SwiftUI
 import UniformTypeIdentifiers
 import NotchUsageCore
-
-private struct CodexDroppedFile: Transferable {
-    let url: URL
-
-    static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(importedContentType: .fileURL) { data in
-            guard let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL else {
-                throw CocoaError(.fileReadUnsupportedScheme)
-            }
-            return Self(url: url)
-        }
-    }
-}
 
 @MainActor
 final class UsageCardModel: ObservableObject {
@@ -45,25 +31,7 @@ final class CodexDispatchModel: ObservableObject {
     @Published var threadID: String?
     var threadModel: String?
     @Published var draft = ""
-    @Published var attachments: [URL] = []
-    @Published var attachmentNotice: String?
-    @Published var attachmentPickerReturnID: UUID?
-
-    var showsAttachmentRow: Bool { !attachments.isEmpty || attachmentNotice != nil }
-
-    func addAttachments(_ files: [URL]) {
-        var updated = attachments
-        var unreadable: URL?
-        for file in files.map(\.standardizedFileURL) where !updated.contains(file) {
-            if CodexChatAttachments.isReadableFile(file) {
-                updated.append(file)
-            } else {
-                unreadable = file
-            }
-        }
-        attachments = updated
-        attachmentNotice = unreadable.map { "无法添加“\($0.lastPathComponent)”，请选择可读取的文件" }
-    }
+    @Published var attachmentDraft = WorkspaceAttachmentDraft()
 
     var composerPresentation: CodexComposerPresentation {
         .resolve(
@@ -105,6 +73,10 @@ struct UsageCardView: View {
     @ObservedObject var codexDispatchModel: CodexDispatchModel
     @ObservedObject var chatModelDispatchModel: ChatModelDispatchModel
     @ObservedObject var museChatModel: MuseChatModel
+    @ObservedObject var dshChatModel: DSHChatModel
+    @ObservedObject var dshConversation: ChatModelDispatchModel
+    @ObservedObject var naviModel: ChatModelDispatchModel
+    @ObservedObject var naviConversation: NaviConversation
     @ObservedObject var collectionStatusModel: CollectionStatusModel
     @ObservedObject var notionConnectionModel: NotionConnectionCardModel
     @ObservedObject var localCalendarModel: LocalCalendarModel
@@ -124,12 +96,14 @@ struct UsageCardView: View {
     let onCreateNotionNote: () -> Void
     let onCollectClipboard: () -> Void
     let onSendCodex: (String, [URL]) async -> Bool
-    let onChooseCodexAttachments: () -> Void
+    let onChooseChatAttachments: (WorkspaceTranscriptSource) -> Void
     let onSendChatModel: (String) -> Bool
     let onStopChatModel: () -> Void
     let onNewChatModelConversation: () -> Void
     let onOpenChatModelSettings: () -> Void
     let onOpenMuseSettings: () -> Void
+    let onOpenNaviSettings: () -> Void
+    let onOpenPermissionSettings: () -> Void
     let onActionTriggered: () -> Void
     let onComposerFocusChanged: (Bool) -> Void
     let onActivateChatComposer: () -> Bool
@@ -139,13 +113,14 @@ struct UsageCardView: View {
     @State private var draft = ""
     @State private var selectedQuickAddProjectID: String?
     @State private var chatComposerFocusRequest: WorkspaceTranscriptSource?
-    @State private var codexAttachmentDropTargeted = false
     @State private var calendarNow = Date.now
     @FocusState private var composerFocused: Bool
     @State private var codexComposerFocused = false
     @FocusState private var chatModelComposerFocused: Bool
     @FocusState private var workBuddyComposerFocused: Bool
     @FocusState private var museComposerFocused: Bool
+    @State private var dshComposerFocused = false
+    @State private var naviComposerFocused = false
 
     init(
         model: UsageCardModel,
@@ -155,6 +130,8 @@ struct UsageCardView: View {
         transcriptModel: ConversationTranscriptModel = ConversationTranscriptModel(),
         chatModelDispatchModel: ChatModelDispatchModel = ChatModelDispatchModel(),
         museChatModel: MuseChatModel = MuseChatModel(),
+        dshChatModel: DSHChatModel = DSHChatModel(),
+        naviConversation: NaviConversation = NaviConversation(),
         collectionStatusModel: CollectionStatusModel = CollectionStatusModel(),
         notionConnectionModel: NotionConnectionCardModel = NotionConnectionCardModel(),
         localCalendarModel: LocalCalendarModel = LocalCalendarModel(),
@@ -173,12 +150,14 @@ struct UsageCardView: View {
         onCreateNotionNote: @escaping () -> Void = {},
         onCollectClipboard: @escaping () -> Void = {},
         onSendCodex: @escaping (String, [URL]) async -> Bool = { _, _ in false },
-        onChooseCodexAttachments: @escaping () -> Void = {},
+        onChooseChatAttachments: @escaping (WorkspaceTranscriptSource) -> Void = { _ in },
         onSendChatModel: @escaping (String) -> Bool = { _ in false },
         onStopChatModel: @escaping () -> Void = {},
         onNewChatModelConversation: @escaping () -> Void = {},
         onOpenChatModelSettings: @escaping () -> Void = {},
         onOpenMuseSettings: @escaping () -> Void = {},
+        onOpenNaviSettings: @escaping () -> Void = {},
+        onOpenPermissionSettings: @escaping () -> Void = {},
         onActionTriggered: @escaping () -> Void = {},
         onComposerFocusChanged: @escaping (Bool) -> Void = { _ in },
         onActivateChatComposer: @escaping () -> Bool = { true },
@@ -193,6 +172,10 @@ struct UsageCardView: View {
         self.transcriptModel = transcriptModel
         self.chatModelDispatchModel = chatModelDispatchModel
         self.museChatModel = museChatModel
+        self.dshChatModel = dshChatModel
+        self.dshConversation = dshChatModel.conversation
+        self.naviConversation = naviConversation
+        self.naviModel = naviConversation.model
         self.collectionStatusModel = collectionStatusModel
         self.notionConnectionModel = notionConnectionModel
         self.localCalendarModel = localCalendarModel
@@ -211,12 +194,14 @@ struct UsageCardView: View {
         self.onCreateNotionNote = onCreateNotionNote
         self.onCollectClipboard = onCollectClipboard
         self.onSendCodex = onSendCodex
-        self.onChooseCodexAttachments = onChooseCodexAttachments
+        self.onChooseChatAttachments = onChooseChatAttachments
         self.onSendChatModel = onSendChatModel
         self.onStopChatModel = onStopChatModel
         self.onNewChatModelConversation = onNewChatModelConversation
         self.onOpenChatModelSettings = onOpenChatModelSettings
         self.onOpenMuseSettings = onOpenMuseSettings
+        self.onOpenNaviSettings = onOpenNaviSettings
+        self.onOpenPermissionSettings = onOpenPermissionSettings
         self.onActionTriggered = onActionTriggered
         self.onComposerFocusChanged = onComposerFocusChanged
         self.onActivateChatComposer = onActivateChatComposer
@@ -278,7 +263,7 @@ struct UsageCardView: View {
             showsTickTickContent: showsTickTickContent,
             hasCollectionStatus: collectionStatusModel.state.showsBottomStatus,
             calendarEventCount: calendarAgenda.count,
-            showsCodexAttachmentRow: selectedConversation == .codex && codexDispatchModel.showsAttachmentRow
+            showsChatAttachmentRow: selectedConversation.flatMap { chatAttachmentBinding($0) }?.wrappedValue.isVisible == true
         )
     }
 
@@ -326,7 +311,9 @@ struct UsageCardView: View {
         .onChange(of: chatModelDispatchModel.isSending) { noteReplyCompletion($0, from: .chatModel) }
         .onChange(of: codexDispatchModel.isSending) { noteReplyCompletion($0, from: .codex) }
         .onChange(of: workBuddyConversation.isSending) { noteReplyCompletion($0, from: .workBuddy) }
+        .onChange(of: dshConversation.isSending) { noteReplyCompletion($0, from: .dsh) }
         .onChange(of: museChatModel.isResponding) { noteReplyCompletion($0, from: .muse) }
+        .onChange(of: naviModel.isSending) { noteReplyCompletion($0, from: .navi) }
         .onChange(of: calendarEvents) { _ in calendarNow = .now }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { time in
             if preferences.calendarEnabled { calendarNow = time }
@@ -390,7 +377,7 @@ struct UsageCardView: View {
     }
 
     private var hasFocusedComposer: Bool {
-        composerFocused || codexComposerFocused || chatModelComposerFocused || workBuddyComposerFocused || museComposerFocused
+        composerFocused || codexComposerFocused || chatModelComposerFocused || workBuddyComposerFocused || museComposerFocused || naviComposerFocused || dshComposerFocused
     }
 
     private func workspaceHeader(_ section: WorkspaceCardSection) -> some View {
@@ -576,6 +563,8 @@ struct UsageCardView: View {
                 case .chatModel: chatModelComposer
                 case .workBuddy: workBuddyComposer
                 case .muse: museInput
+                case .dsh: dshComposer
+                case .navi: naviInput
                 }
             }
             .task(id: chatComposerFocusRequest) { await focusRequestedChatComposer(source) }
@@ -588,7 +577,7 @@ struct UsageCardView: View {
         let settings = source.settingsSection
         return .init(
             id: source,
-            title: settings.rawValue,
+            title: source == .dsh ? "DSH" : settings.rawValue,
             icon: settings.sidebarIcon,
             status: chatStatus(source),
             fontSize: preferences.fontSize(for: source.fontApplication)
@@ -612,9 +601,16 @@ struct UsageCardView: View {
         case .workBuddy:
             state = workBuddyConversation.errorMessage == nil ? workBuddyStatus : .error
             detail = workBuddyConversation.errorMessage ?? workBuddyModel.replyStatus ?? workBuddyModel.state.cardText
+        case .dsh:
+            state = dshConversation.errorMessage == nil ? dshChatModel.connectionState : .error
+            detail = dshChatModel.desktopHandoffStatus ?? dshChatModel.replyStatus
+                ?? dshConversation.errorMessage ?? dshChatModel.connectionDetail
         case .muse:
             state = museStatus
             detail = museChatModel.status
+        case .navi:
+            state = naviModel.errorMessage != nil ? .error : naviConversation.availability == .ready ? .ready : .warning
+            detail = naviNotice ?? "使用本机 Navi 对话"
         }
         if state != .error, isResponding(source) { return .init(state: .busy, detail: detail) }
         if state == .ready, transcriptModel.unreadSources.contains(source) {
@@ -629,6 +625,8 @@ struct UsageCardView: View {
         case .chatModel: chatModelDispatchModel.isSending
         case .workBuddy: workBuddyConversation.isSending
         case .muse: museChatModel.isResponding
+        case .dsh: dshConversation.isSending
+        case .navi: naviModel.isSending
         }
     }
 
@@ -638,6 +636,8 @@ struct UsageCardView: View {
         case .chatModel: !chatModelDispatchModel.turns.isEmpty
         case .workBuddy: !workBuddyConversation.turns.isEmpty
         case .muse: !museChatModel.transcript.messages.isEmpty
+        case .dsh: !dshConversation.turns.isEmpty
+        case .navi: !naviModel.turns.isEmpty
         }
     }
 
@@ -653,6 +653,8 @@ struct UsageCardView: View {
         chatModelComposerFocused = false
         workBuddyComposerFocused = false
         museComposerFocused = false
+        dshComposerFocused = false
+        naviComposerFocused = false
         transcriptModel.selectedChat = source
         transcriptModel.unreadSources.remove(source)
         onTranscriptVisibilityChanged(showTranscript ? source : nil)
@@ -666,6 +668,7 @@ struct UsageCardView: View {
         chatComposerFocusRequest = nil
         if source == .workBuddy && workBuddyConversation.modelName == nil { return }
         if source == .chatModel && chatModelDispatchModel.modelName == nil { return }
+        if source == .dsh && dshConversation.modelName == nil { return }
         guard onActivateChatComposer() else { return }
 
         switch source {
@@ -673,6 +676,8 @@ struct UsageCardView: View {
         case .chatModel: chatModelComposerFocused = true
         case .workBuddy: workBuddyComposerFocused = true
         case .muse: museComposerFocused = true
+        case .dsh: dshComposerFocused = true
+        case .navi: naviComposerFocused = true
         }
     }
 
@@ -691,80 +696,141 @@ struct UsageCardView: View {
 
     private func groupedChatToolbar(_ source: WorkspaceTranscriptSource) -> some View {
         HStack(spacing: 8) {
-            switch source {
-            case .codex:
-                Button(action: newCodexConversation) {
-                    Label("新对话", systemImage: "square.and.pencil")
-                }
-                .fixedSize()
-                .disabled(codexDispatchModel.isSending)
-            case .chatModel:
-                Button(action: onNewChatModelConversation) {
-                    Label("新对话", systemImage: "square.and.pencil")
-                }
-                .fixedSize()
-                .disabled(chatModelDispatchModel.isSending)
-                if let turn = chatModelDispatchModel.turns.last, !turn.completed, !chatModelDispatchModel.isSending {
-                    Button {
-                        _ = onSendChatModel(turn.prompt)
-                    } label: {
-                        Label("重试", systemImage: "arrow.clockwise")
-                    }
-                    .fixedSize()
-                }
-            case .workBuddy:
-                Button(action: resetWorkBuddyConversation) {
-                    Label("新对话", systemImage: "square.and.pencil")
-                }
-                .fixedSize()
-                if let turn = workBuddyConversation.turns.last, !turn.completed, !workBuddyConversation.isSending {
-                    Button {
-                        _ = sendWorkBuddy(turn.prompt)
-                    } label: {
-                        Label("重试", systemImage: "arrow.clockwise")
-                    }
-                    .fixedSize()
-                }
-            case .muse:
-                EmptyView()
+            HStack(spacing: 12) {
+                chatToolbarButton(
+                    "新对话", symbol: "square.and.pencil",
+                    help: source == .muse ? "Muse 使用同一个主聊天" : "开始新对话"
+                ) { startNewChat(source) }
+                .disabled(source == .muse || isResponding(source) || (source == .dsh && dshChatModel.isOpeningDesktop))
+
+                chatContinueButton(source)
             }
-            chatRecordButton(source)
-            if source == .codex { openCodexButton }
-            if source == .muse { openMuseButton }
-            if source == .chatModel {
-                Button(action: onOpenChatModelSettings) {
-                    Label("配置模型", systemImage: "gearshape")
-                }
-                .fixedSize()
-            }
+
             Spacer(minLength: 0)
+
+            HStack(spacing: 6) {
+                chatToolbarMoreActions(source)
+                chatRecordButton(source)
+            }
         }
-        .buttonStyle(.plain)
-        .font(.system(size: preferences.fontSize(for: source.fontApplication).points(11)))
         .frame(height: NotchCardLayout.aiChatToolbarHeight)
     }
 
-    private func chatRecordButton(_ source: WorkspaceTranscriptSource) -> some View {
-        Button { toggleTranscript(source) } label: {
-            Label(visibleTranscript == source ? "收起记录" : "对话记录", systemImage: "text.bubble")
+    private func chatToolbarButton(
+        _ title: String, symbol: String, help: String, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol).frame(width: 13)
+                Text(title).lineLimit(1)
+            }
+            .font(.system(size: 11))
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(height: NotchCardLayout.aiChatToolbarHeight)
+            .contentShape(Rectangle())
         }
-        .fixedSize()
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .help(help)
+    }
+
+    private func startNewChat(_ source: WorkspaceTranscriptSource) {
+        switch source {
+        case .codex: newCodexConversation()
+        case .chatModel: onNewChatModelConversation()
+        case .workBuddy: resetWorkBuddyConversation()
+        case .muse: return
+        case .dsh: dshChatModel.reset()
+        case .navi: naviConversation.newConversation()
+        }
+        if visibleTranscript == source { onTranscriptVisibilityChanged(nil) }
+        chatComposerFocusRequest = source
+    }
+
+    private func chatRecordButton(_ source: WorkspaceTranscriptSource) -> some View {
+        let isExpanded = visibleTranscript == source
+        let title = isExpanded ? "收起对话记录" : "展开对话记录"
+        return Button {
+            toggleTranscript(source)
+        } label: {
+            Image(systemName: isExpanded ? "text.bubble.fill" : "text.bubble")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(isExpanded ? Color.accentColor : cardForeground.opacity(0.75))
+                .frame(width: 24, height: NotchCardLayout.aiChatToolbarHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .help(title)
     }
 
     private var openCodexButton: some View {
-        Button(action: openCodexConversation) {
-            Label("在 Codex 打开", systemImage: "arrow.up.right.square")
-        }
-        .fixedSize()
-        .help(codexDesktopURL == nil ? "打开 Codex 桌面端" : "在 Codex 桌面端打开当前对话")
+        chatToolbarButton(
+            "在 Codex 继续", symbol: "arrow.up.right.square",
+            help: codexDesktopURL == nil ? "打开 Codex 桌面端" : "在 Codex 桌面端打开当前对话",
+            action: openCodexConversation
+        )
     }
 
-    private var openMuseButton: some View {
-        Button(action: openMuseConversation) {
-            Label("在 Muse 继续", systemImage: "arrow.up.right.square")
+    @ViewBuilder
+    private func chatContinueButton(_ source: WorkspaceTranscriptSource) -> some View {
+        switch source {
+        case .codex:
+            openCodexButton
+        case .dsh:
+            chatToolbarButton(
+                "在 DSH 继续", symbol: "arrow.up.right.square",
+                help: dshChatModel.desktopHandoffStatus ?? (dshChatModel.sessionID == nil
+                    ? "先完成一轮 DSH 对话" : "在 DeepSeek Harness 桌面端打开当前会话")
+            ) {
+                Task { @MainActor in
+                    if await dshChatModel.continueInDesktop() { onActionTriggered() }
+                }
+            }
+            .disabled(dshChatModel.sessionID == nil || dshConversation.isSending || dshChatModel.isOpeningDesktop)
+        case .navi:
+            chatToolbarButton(
+                "在 Navi 继续", symbol: "arrow.up.right.square",
+                help: "打开 Navi 桌面端的当前会话", action: openNaviDesktop
+            )
+            .disabled(naviModel.isSending)
+        case .muse:
+            chatToolbarButton(
+                "在 Muse 继续", symbol: "arrow.up.right.square",
+                help: "打开 Muse 主聊天", action: openMuseConversation
+            )
+        case .chatModel, .workBuddy:
+            EmptyView()
         }
-        .fixedSize()
-        .help("打开 Muse 主聊天")
+    }
+
+    @ViewBuilder
+    private func chatToolbarMoreActions(_ source: WorkspaceTranscriptSource) -> some View {
+        let chatModelRetry = source == .chatModel && !chatModelDispatchModel.isSending
+            ? chatModelDispatchModel.turns.last.flatMap { $0.completed ? nil : $0.prompt } : nil
+        let workBuddyRetry = source == .workBuddy && !workBuddyConversation.isSending
+            ? workBuddyConversation.turns.last.flatMap { $0.completed ? nil : $0.prompt } : nil
+        let dshRetry = source == .dsh && !dshConversation.isSending && dshConversation.turns.last?.completed == false
+
+        let naviNeedsPermission = source == .navi && naviConversation.availability == .authorizationRequired
+
+        if naviNeedsPermission || source == .chatModel || workBuddyRetry != nil || dshRetry {
+            Menu {
+                if let chatModelRetry { Button("重试") { _ = onSendChatModel(chatModelRetry) } }
+                if let workBuddyRetry { Button("重试") { _ = sendWorkBuddy(workBuddyRetry) } }
+                if dshRetry { Button("重试") { if dshChatModel.retry() { onTranscriptVisibilityChanged(.dsh) } } }
+                if source == .chatModel { Button("配置模型", action: onOpenChatModelSettings) }
+                if naviNeedsPermission { Button("应用权限", action: onOpenPermissionSettings) }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 11, weight: .medium))
+                    .frame(width: 18, height: NotchCardLayout.aiChatToolbarHeight)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("更多对话操作")
+        }
     }
 
     private var codexSummary: some View {
@@ -773,8 +839,8 @@ struct UsageCardView: View {
             Text("Codex").font(.system(size: preferences.fontSize(for: .codex).points(13), weight: .semibold))
             chatStatus(.codex).indicator
             Spacer()
-            chatRecordButton(.codex)
             openCodexButton
+            chatRecordButton(.codex)
         }
         .buttonStyle(.plain)
         .font(.system(size: preferences.fontSize(for: .codex).points(11)))
@@ -869,6 +935,27 @@ struct UsageCardView: View {
         }
     }
 
+    private var naviInput: some View {
+        fileComposer(
+            .navi, model: naviModel, focused: $naviComposerFocused, enabled: true,
+            canSubmit: naviConversation.availability == .ready,
+            placeholder: "给 Navi 发消息…",
+            send: { prompt, attachments in
+                onTranscriptVisibilityChanged(.navi)
+                return naviConversation.send(prompt, attachments: attachments)
+            },
+            stop: naviConversation.stop
+        )
+        .onAppear(perform: naviConversation.refreshAvailability)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            naviConversation.refreshAvailability()
+        }
+    }
+
+    private var naviNotice: String? {
+        naviModel.errorMessage ?? naviConversation.availability.message ?? naviModel.activityMessage
+    }
+
     @ViewBuilder
     private func transcriptCard(_ source: WorkspaceTranscriptSource) -> some View {
         let fontSize = preferences.fontSize(for: source.fontApplication)
@@ -890,6 +977,8 @@ struct UsageCardView: View {
             case .chatModel: chatModelDispatchModel.turns
             case .workBuddy: workBuddyConversation.turns
             case .muse: []
+            case .dsh: dshConversation.turns
+            case .navi: naviModel.turns
             }
             ConversationTranscriptCard(
                 title: source.settingsSection.rawValue,
@@ -900,11 +989,14 @@ struct UsageCardView: View {
                 background: cardBackground,
                 fontSize: fontSize,
                 selectsText: $transcriptModel.selectsText,
+                notice: source == .navi ? naviNotice : nil,
                 onClose: { onTranscriptVisibilityChanged(nil) },
                 onFocusTranscript: {
                     codexComposerFocused = false
                     chatModelComposerFocused = false
                     workBuddyComposerFocused = false
+                    dshComposerFocused = false
+                    naviComposerFocused = false
                 }
             )
             .id(source)
@@ -927,6 +1019,29 @@ struct UsageCardView: View {
         }
     }
 
+    private func openNaviDesktop() {
+        let workspace = NSWorkspace.shared
+        guard let application = workspace.urlForApplication(withBundleIdentifier: NaviDesktopBridge.bundleIdentifier) else {
+            naviConversation.refreshAvailability()
+            onOpenNaviSettings()
+            return
+        }
+        Task { @MainActor in
+            do {
+                try await naviConversation.checkDesktopConversation()
+                if workspace.open(application) {
+                    onActionTriggered()
+                } else {
+                    naviModel.errorMessage = "无法打开本机 Navi 桌面端"
+                    onTranscriptVisibilityChanged(.navi)
+                }
+            } catch {
+                naviModel.errorMessage = error.localizedDescription
+                onTranscriptVisibilityChanged(.navi)
+            }
+        }
+    }
+
     private func openMuseConversation() {
         let chatURL = URL(string: "https://agent.meta.ai/chat")!
         let workspace = NSWorkspace.shared
@@ -946,144 +1061,62 @@ struct UsageCardView: View {
         }
     }
 
+    private func chatAttachmentBinding(_ source: WorkspaceTranscriptSource) -> Binding<WorkspaceAttachmentDraft>? {
+        switch source {
+        case .codex: $codexDispatchModel.attachmentDraft
+        case .dsh: $dshConversation.attachmentDraft
+        case .navi: $naviModel.attachmentDraft
+        case .chatModel, .workBuddy, .muse: nil
+        }
+    }
+
     private var codexInput: some View {
-        VStack(alignment: .leading, spacing: NotchCardLayout.aiChatSpacing) {
-            if codexDispatchModel.showsAttachmentRow { codexAttachmentRow }
-            codexTextInput
-        }
-        .contentShape(Rectangle())
-        .dropDestination(for: CodexDroppedFile.self) { files, _ in
-            guard !files.isEmpty else { return false }
-            codexDispatchModel.addAttachments(files.map(\.url))
-            chatComposerFocusRequest = .codex
-            return true
-        } isTargeted: { codexAttachmentDropTargeted = $0 }
-        .onChange(of: codexDispatchModel.attachmentPickerReturnID) { _ in chatComposerFocusRequest = .codex }
-        .overlay {
-            RoundedRectangle(cornerRadius: 11)
-                .strokeBorder(Color.accentColor.opacity(codexAttachmentDropTargeted ? 0.85 : 0), lineWidth: 1.5)
-                .allowsHitTesting(false)
-        }
+        WorkspaceFileChatComposer(
+            title: "Codex", placeholder: "给 Codex 发消息…", foreground: cardForeground,
+            fontSize: preferences.fontSize(for: .codex), inputEnabled: true,
+            canSend: codexDispatchModel.directory != nil && !codexDispatchModel.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            isSending: codexDispatchModel.isSending, isStopping: codexDispatchModel.isStopping,
+            text: $codexDispatchModel.draft, isFocused: $codexComposerFocused, attachments: $codexDispatchModel.attachmentDraft,
+            chooseAttachments: { onChooseChatAttachments(.codex) },
+            requestFocus: { chatComposerFocusRequest = .codex },
+            send: submitCodexDraft, stop: {
+                codexDispatchModel.isStopping = true
+                codexDispatchModel.replyStatus = "正在停止…"
+                codexDispatchModel.chatControl?.stop()
+            }
+        )
     }
 
-    private var codexTextInput: some View {
-        let fontSize = preferences.fontSize(for: .codex).points(13)
-        return composerSurface(focused: codexComposerFocused) {
-            Button(action: onChooseCodexAttachments) {
-                Image(systemName: "paperclip")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(cardForeground.opacity(0.65))
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("添加 Codex 附件")
-            .help("添加附件，也可从 Finder 拖入或复制后粘贴")
-
-            ZStack(alignment: .leading) {
-                if codexDispatchModel.draft.isEmpty {
-                    Text("给 Codex 发消息…")
-                        .foregroundStyle(cardForeground.opacity(colorScheme == .dark ? 0.4 : 0.28))
-                        .lineLimit(1)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+    private func fileComposer(
+        _ source: WorkspaceTranscriptSource,
+        model: ChatModelDispatchModel,
+        focused: Binding<Bool>,
+        enabled: Bool,
+        canSubmit: Bool,
+        placeholder: String,
+        send: @escaping (String, [URL]) -> Bool,
+        stop: @escaping () -> Void
+    ) -> some View {
+        let prompt = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canSend = canSubmit && !model.isSending && !prompt.isEmpty
+        return WorkspaceFileChatComposer(
+            title: source == .dsh ? "DSH" : "Navi", placeholder: placeholder, foreground: cardForeground,
+            fontSize: preferences.fontSize(for: source.fontApplication), inputEnabled: enabled,
+            canSend: canSend, isSending: model.isSending, isStopping: model.isStopping,
+            text: Binding(get: { model.draft }, set: { model.draft = $0 }), isFocused: focused,
+            attachments: Binding(get: { model.attachmentDraft }, set: { model.attachmentDraft = $0 }),
+            chooseAttachments: { onChooseChatAttachments(source) },
+            requestFocus: { chatComposerFocusRequest = source },
+            send: {
+                let draft = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard canSubmit, !model.isSending, !draft.isEmpty else { return }
+                if send(draft, model.attachmentDraft.files) {
+                    model.draft = ""
+                    model.attachmentDraft.clear()
                 }
-                CodexMessageTextField(
-                    text: $codexDispatchModel.draft,
-                    isFocused: $codexComposerFocused,
-                    fontSize: fontSize,
-                    textColor: NSColor(cardForeground),
-                    attachFiles: codexDispatchModel.addAttachments,
-                    submit: submitCodexDraft
-                )
-                .frame(height: fontSize + 7)
-                .onDisappear { codexComposerFocused = false }
-            }
-            .font(.system(size: fontSize))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            codexComposerAction
-        }
-    }
-
-    private var codexAttachmentRow: some View {
-        HStack(spacing: 6) {
-            if !codexDispatchModel.attachments.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
-                        ForEach(codexDispatchModel.attachments, id: \.self) { file in
-                            HStack(spacing: 4) {
-                                Image(systemName: "doc")
-                                Text(file.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                                Button {
-                                    codexDispatchModel.attachments.removeAll { $0 == file }
-                                    codexDispatchModel.attachmentNotice = nil
-                                } label: {
-                                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
-                                        .frame(width: 18, height: NotchCardLayout.codexAttachmentRowHeight)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("移除附件 \(file.lastPathComponent)")
-                            }
-                            .frame(maxWidth: 200)
-                            .padding(.leading, 6)
-                            .padding(.trailing, 2)
-                            .background(cardForeground.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
-                            .help(file.path)
-                        }
-                    }
-                }
-            }
-            if let notice = codexDispatchModel.attachmentNotice {
-                if codexDispatchModel.attachments.isEmpty {
-                    Text(notice).lineLimit(1).truncationMode(.middle).foregroundStyle(.orange).help(notice)
-                } else {
-                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
-                        .accessibilityLabel(notice).help(notice)
-                }
-            }
-        }
-        .font(.system(size: preferences.fontSize(for: .codex).points(11)))
-        .frame(height: NotchCardLayout.codexAttachmentRowHeight)
-    }
-
-    private var canSendCodexDraft: Bool {
-        codexDispatchModel.directory != nil && !codexDispatchModel.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var codexComposerAction: some View {
-        Group {
-            if codexDispatchModel.isSending {
-                Button {
-                    codexDispatchModel.isStopping = true
-                    codexDispatchModel.replyStatus = "正在停止…"
-                    codexDispatchModel.chatControl?.stop()
-                } label: {
-                    Image(systemName: "stop.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(cardForeground.opacity(codexDispatchModel.isStopping ? 0.3 : 0.7))
-                        .frame(width: 24, height: 24)
-                        .background(cardForeground.opacity(0.08), in: Circle())
-                        .contentShape(Circle())
-                }
-                .disabled(codexDispatchModel.isStopping)
-                .accessibilityLabel("停止 Codex 回复")
-                .help(codexDispatchModel.isStopping ? "正在停止…" : "停止回复")
-            } else {
-                Button(action: submitCodexDraft) {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(canSendCodexDraft ? Color.white : cardForeground.opacity(0.25))
-                        .frame(width: 24, height: 24)
-                        .background(canSendCodexDraft ? Color.accentColor : cardForeground.opacity(0.05), in: Circle())
-                        .contentShape(Circle())
-                }
-                .disabled(!canSendCodexDraft)
-                .accessibilityLabel("发送给 Codex")
-                .help("发送消息（回车）")
-            }
-        }
-        .buttonStyle(.plain)
+            },
+            stop: stop
+        )
     }
 
     private func newCodexConversation() {
@@ -1095,15 +1128,13 @@ struct UsageCardView: View {
     private func submitCodexDraft() {
         let message = codexDispatchModel.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty, codexDispatchModel.directory != nil, !codexDispatchModel.isSending else { return }
-        let attachments = codexDispatchModel.attachments
+        let attachments = codexDispatchModel.attachmentDraft.files
         codexDispatchModel.draft = ""
-        codexDispatchModel.attachments = []
-        codexDispatchModel.attachmentNotice = nil
+        codexDispatchModel.attachmentDraft.clear()
         Task { @MainActor in
             if await !onSendCodex(message, attachments) {
                 if codexDispatchModel.draft.isEmpty { codexDispatchModel.draft = message }
-                let newerAttachments = codexDispatchModel.attachments
-                codexDispatchModel.attachments = attachments + newerAttachments.filter { !attachments.contains($0) }
+                codexDispatchModel.attachmentDraft.restore(attachments)
             }
         }
     }
@@ -1197,6 +1228,22 @@ struct UsageCardView: View {
             inputPlaceholder: "给对话模型发消息…",
             unavailablePlaceholder: "配置模型后开始对话"
         )
+    }
+
+    private var dshComposer: some View {
+        let enabled = dshConversation.modelName != nil
+        return fileComposer(
+            .dsh, model: dshConversation, focused: $dshComposerFocused, enabled: enabled,
+            canSubmit: enabled && !dshChatModel.isOpeningDesktop,
+            placeholder: enabled ? "给 DSH 发消息…" : "配置 DSH CLI 后开始对话",
+            send: { prompt, attachments in
+                let sent = dshChatModel.send(prompt, attachments: attachments)
+                if sent || dshConversation.errorMessage != nil { onTranscriptVisibilityChanged(.dsh) }
+                return sent
+            },
+            stop: dshChatModel.stop
+        )
+        .accessibilityIdentifier("nexus-dsh-composer")
     }
 
     private var workBuddyComposer: some View {

@@ -13,6 +13,10 @@ enum PopupWorkspaceSettingsNavigationTests {
         TestCase.run("连接类应用使用固定的随包图标资源") {
             connectedApplicationsUseBundledIconAssets()
         }
+        TestCase.run("应用权限可从公共设置独立打开") {
+            TestCase.expectEqual(PopupWorkspaceSettingsSection.permissions.sidebarGroup, .common)
+            TestCase.expectEqual(PopupWorkspaceSettingsSection.permissions.rawValue, "应用权限")
+        }
         TestCase.run("对话模型是独立的应用设置入口") {
             chatModelIsAnIndependentApplicationSetting()
         }
@@ -21,8 +25,8 @@ enum PopupWorkspaceSettingsNavigationTests {
     private static func sectionsAreGroupedByResponsibility() {
         let groups = PopupWorkspaceSettingsSidebarGroup.allCases
         let expectedSections: [[PopupWorkspaceSettingsSection]] = [
-            [.display, .appearance, .support],
-            [.codex, .chatModel, .workBuddy, .muse],
+            [.display, .appearance, .permissions, .support],
+            [.codex, .chatModel, .workBuddy, .muse, .dsh, .navi],
             [.tickTick, .calendar, .notion, .feishu, .cubox],
             [.collection, .notes]
         ]
@@ -39,6 +43,7 @@ enum PopupWorkspaceSettingsNavigationTests {
 
     private static func connectedApplicationsUseNativeIconIdentifiers() {
         TestCase.expectEqual(PopupWorkspaceSettingsSection.codex.sidebarIcon, .application(.codex))
+        TestCase.expectEqual(PopupWorkspaceSettingsSection.dsh.sidebarIcon, .application(.dsh))
         TestCase.expectEqual(PopupWorkspaceSettingsSection.chatModel.sidebarIcon, .system("sparkles"))
         TestCase.expectEqual(PopupWorkspaceSettingsSection.workBuddy.sidebarIcon, .application(.workBuddy))
         let museIconResource: String? = if case let .application(application) = PopupWorkspaceSettingsSection.muse.sidebarIcon {
@@ -47,6 +52,8 @@ enum PopupWorkspaceSettingsNavigationTests {
             nil
         }
         TestCase.expectEqual(museIconResource, "muse")
+        TestCase.expectEqual(PopupWorkspaceSettingsSection.navi.sidebarIcon, .application(.navi))
+        TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.navi.bundledIconResourceName, "navi")
         TestCase.expectEqual(PopupWorkspaceSettingsSection.tickTick.sidebarIcon, .application(.tickTick))
         TestCase.expectEqual(PopupWorkspaceSettingsSection.notion.sidebarIcon, .application(.notion))
         TestCase.expectEqual(PopupWorkspaceSettingsSection.collection.sidebarIcon, .system("bookmark"))
@@ -54,6 +61,7 @@ enum PopupWorkspaceSettingsNavigationTests {
 
     private static func connectedApplicationsUseBundledIconAssets() {
         TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.codex.bundledIconResourceName, "codex")
+        TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.dsh.bundledIconResourceName, "dsh")
         TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.workBuddy.bundledIconResourceName, "workbuddy")
         TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.tickTick.bundledIconResourceName, "ticktick")
         TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.notion.bundledIconResourceName, "notion")

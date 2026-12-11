@@ -23,7 +23,7 @@ public enum WorkspaceFontSize: String, CaseIterable, Codable, Sendable {
 }
 
 public enum WorkspaceFontApplication: String, CaseIterable, Identifiable, Sendable {
-    case codex, chatModel, workBuddy, muse, tickTick, calendar, notion, cubox
+    case codex, chatModel, workBuddy, muse, dsh, navi, tickTick, calendar, notion, cubox
 
     public var id: Self { self }
 
@@ -33,6 +33,8 @@ public enum WorkspaceFontApplication: String, CaseIterable, Identifiable, Sendab
         case .chatModel: .chatModel
         case .workBuddy: .workBuddy
         case .muse: .muse
+        case .dsh: .dsh
+        case .navi: .navi
         case .tickTick: .tickTick
         case .calendar: .calendar
         case .notion: .notion

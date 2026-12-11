@@ -11,6 +11,7 @@ struct WorkspaceCalendarSettingsView: View {
     @Binding var localSourceIDs: Set<String>
     @Binding var weComSourceID: String?
     @Binding var weComCLISourceID: String?
+    let openPermissions: () -> Void
     @State private var confirmsCLIDisconnect = false
 
     var body: some View {
@@ -131,33 +132,14 @@ struct WorkspaceCalendarSettingsView: View {
     private var localSettings: some View {
         GroupBox("macOS 本地日历") {
             VStack(alignment: .leading, spacing: 12) {
-                if localModel.canRead || !localModel.canRequestAccess {
-                    Button("管理日历授权") {
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
-                            NSWorkspace.shared.open(url)
-                        }
-                    }
-                    Text("在系统设置的「日历」中关闭 Nexus，可撤销对本地日历的访问。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
                 if localModel.canRead {
                     localSources
-                } else if localModel.canRequestAccess {
-                    Button("授权读取本地日历") {
-                        Task { await localModel.requestAccess() }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(localModel.isRequestingAccess)
-                    if localModel.isRequestingAccess {
-                        ProgressView("等待 macOS 日历授权…").controlSize(.small)
-                    }
                 } else {
-                    Text("Nexus 没有日历访问权限。")
+                    Text("Nexus 尚未获得本地日历读取权限。")
+                        .foregroundStyle(.secondary)
                 }
-                if let error = localModel.errorMessage {
-                    Text(error).font(.caption).foregroundStyle(.secondary)
-                }
+                Button("管理日历权限", action: openPermissions)
+                    .help("打开 Nexus 的应用权限")
                 Text("将企微日程同步到 Mac 的「日历」后，可在这里选择对应日历。Nexus 使用授权来读取日程。")
                     .font(.caption)
                     .foregroundStyle(.secondary)

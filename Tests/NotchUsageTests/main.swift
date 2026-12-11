@@ -1,6 +1,10 @@
 import Foundation
 
 Task { @MainActor in
+    if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "navi-chat" {
+        NaviDesktopTranscriptTests.run()
+        exit(TestCase.failureCount == 0 ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "feishu" {
         await FeishuTests.run()
         exit(TestCase.failureCount == 0 ? 0 : 1)
@@ -196,6 +200,7 @@ Task { @MainActor in
         exit(TestCase.failureCount == 0 ? 0 : 1)
     }
     ChatModelTests.run()
+    NaviDesktopTranscriptTests.run()
     MuseChatTests.run()
     await MuseReconnectTests.run()
     UsageSnapshotTests.run()

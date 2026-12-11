@@ -46,7 +46,7 @@ final class LocalCalendarModel: ObservableObject {
     }
 
     func loadSources() {
-        updateAuthorization()
+        refreshAuthorization()
         guard canRead else { return }
         let available = store.calendars(for: .event).map {
             LocalCalendarSource(id: $0.calendarIdentifier, calendarTitle: $0.title,
@@ -56,7 +56,7 @@ final class LocalCalendarModel: ObservableObject {
     }
 
     func requestAccess() async {
-        updateAuthorization()
+        refreshAuthorization()
         guard canRequestAccess, !isRequestingAccess else { return }
         isRequestingAccess = true
         errorMessage = nil
@@ -82,7 +82,7 @@ final class LocalCalendarModel: ObservableObject {
 
     func refresh(sourceIDs: Set<String>) {
         currentSourceIDs = sourceIDs
-        updateAuthorization()
+        refreshAuthorization()
         guard canRead else { return }
         guard !sourceIDs.isEmpty else {
             updateEvents([], message: "请选择要在工作台显示的日历")
@@ -101,7 +101,7 @@ final class LocalCalendarModel: ObservableObject {
     }
 
     func matchingCalendarItemID(for event: WorkspaceCalendarEvent, sourceIDs: Set<String>) -> String? {
-        updateAuthorization()
+        refreshAuthorization()
         guard canRead, !sourceIDs.isEmpty else { return nil }
         let calendars = store.calendars(for: .event).filter { sourceIDs.contains($0.calendarIdentifier) }
         guard !calendars.isEmpty else { return nil }
@@ -122,7 +122,7 @@ final class LocalCalendarModel: ObservableObject {
                                       attendees: attendees)
     }
 
-    private func updateAuthorization() {
+    func refreshAuthorization() {
         let status = EKEventStore.authorizationStatus(for: .event)
         if authorization != status { authorization = status }
         if !canRead {
