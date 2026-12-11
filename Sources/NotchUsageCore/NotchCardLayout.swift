@@ -51,9 +51,9 @@ public struct NotchCardLayout: Equatable, Sendable {
         }
     }
 
-    public static func headerActionsWidth(showsTaskRefresh: Bool) -> CGFloat {
-        let actionsWidth = headerStatusSize + headerActionWidth + headerActionSpacing
-        return actionsWidth + (showsTaskRefresh ? headerActionSpacing + headerActionWidth : 0)
+    public static func headerActionsWidth(showsRefreshButton: Bool) -> CGFloat {
+        let statusAndSettings = headerStatusSize + headerActionSpacing + headerActionWidth
+        return statusAndSettings + (showsRefreshButton ? headerActionSpacing + headerActionWidth : 0)
     }
 
     public static func taskRowHeight(fontSize: WorkspaceFontSize) -> CGFloat {
