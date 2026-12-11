@@ -13,9 +13,15 @@ enum PopupWorkspaceSettingsNavigationTests {
         TestCase.run("连接类应用使用固定的随包图标资源") {
             connectedApplicationsUseBundledIconAssets()
         }
-        TestCase.run("CodeBuddy 入口显示 CLI 名称与终端图标") {
+        TestCase.run("CodeBuddy 入口显示 CLI 名称与品牌图标") {
             TestCase.expectEqual(PopupWorkspaceSettingsSection.workBuddy.rawValue, "CodeBuddy")
-            TestCase.expectEqual(PopupWorkspaceSettingsSection.workBuddy.sidebarIcon, .system("terminal"))
+            let icon = PopupWorkspaceSettingsSection.workBuddy.sidebarIcon
+            let resourceName: String? = if case let .application(application) = icon {
+                application.bundledIconResourceName
+            } else {
+                nil
+            }
+            TestCase.expectEqual(resourceName, "codebuddy")
         }
         TestCase.run("对话模型是独立的应用设置入口") {
             chatModelIsAnIndependentApplicationSetting()

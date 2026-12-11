@@ -11,6 +11,7 @@ public enum PopupWorkspaceSettingsSidebarGroup: String, CaseIterable, Identifiab
 
 public enum PopupWorkspaceSettingsConnectedApplication: String, Equatable, Sendable {
     case codex
+    case codeBuddy
     case muse
     case tickTick
     case notion
@@ -20,6 +21,7 @@ public enum PopupWorkspaceSettingsConnectedApplication: String, Equatable, Senda
     public var bundledIconResourceName: String {
         switch self {
         case .codex: "codex"
+        case .codeBuddy: "codebuddy"
         case .muse: "muse"
         case .tickTick: "ticktick"
         case .notion: "notion"
@@ -39,6 +41,8 @@ public enum PopupWorkspaceSettingsSidebarIcon: Equatable, Sendable {
             symbolName
         case .application(.codex):
             "chevron.left.forwardslash.chevron.right"
+        case .application(.codeBuddy):
+            "terminal"
         case .application(.muse):
             "bubble.left.and.bubble.right"
         case .application(.tickTick):
@@ -96,7 +100,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .codex: .application(.codex)
         case .chatModel: .system("sparkles")
         case .muse: .application(.muse)
-        case .workBuddy: .system("terminal")
+        case .workBuddy: .application(.codeBuddy)
         case .tickTick: .application(.tickTick)
         case .calendar: .system("calendar")
         case .collection: .system("bookmark")
