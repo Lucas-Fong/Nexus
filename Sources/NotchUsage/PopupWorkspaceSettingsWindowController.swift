@@ -159,8 +159,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
         onMeetingNotesShortcutChanged: @escaping (NotionMeetingNotesShortcut) -> Bool,
         onNoteShortcutChanged: @escaping (NotionMeetingNotesShortcut) -> Bool,
         quickCaptureModel: QuickCaptureModel,
-        onMeetingNotesConfigurationChanged: @escaping () -> Void,
-        onNotionCollectionConfigurationChanged: @escaping () -> Void,
+        onNotionConfigurationChanged: @escaping () -> Void,
         collectionDestinationStore: any CollectionDestinationStoring,
         collectionConfigurationStore: any CollectionConfigurationStoring,
         notionCollectionConfigurationStore: any NotionCollectionConfigurationStoring,
@@ -168,6 +167,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
         feishuConfigurationStore: FileFeishuConfigurationStore,
         flomoConfigurationStore: FileFlomoConfigurationStore,
         onFeishuConfigurationChanged: @escaping () -> Void,
+        notionNoteConfigurationStore: any NotionMeetingNotesConfigurationStoring,
         notionMeetingNotesConfigurationStore: any NotionMeetingNotesConfigurationStoring,
         notionQuickCaptureConfigurationStore: any NotionMeetingNotesConfigurationStoring,
         onDisconnect: @escaping () -> Void,
@@ -196,8 +196,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
             onMeetingNotesShortcutChanged: onMeetingNotesShortcutChanged,
             onNoteShortcutChanged: onNoteShortcutChanged,
             quickCaptureModel: quickCaptureModel,
-            onMeetingNotesConfigurationChanged: onMeetingNotesConfigurationChanged,
-            onNotionCollectionConfigurationChanged: onNotionCollectionConfigurationChanged,
+            onNotionConfigurationChanged: onNotionConfigurationChanged,
             collectionDestinationStore: collectionDestinationStore,
             collectionConfigurationStore: collectionConfigurationStore,
             notionCollectionConfigurationStore: notionCollectionConfigurationStore,
@@ -205,6 +204,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
             feishuConfigurationStore: feishuConfigurationStore,
             flomoConfigurationStore: flomoConfigurationStore,
             onFeishuConfigurationChanged: onFeishuConfigurationChanged,
+            notionNoteConfigurationStore: notionNoteConfigurationStore,
             notionMeetingNotesConfigurationStore: notionMeetingNotesConfigurationStore,
             notionQuickCaptureConfigurationStore: notionQuickCaptureConfigurationStore,
             onDisconnect: onDisconnect,
@@ -268,8 +268,7 @@ private struct PopupWorkspaceSettingsView: View {
     let onMeetingNotesShortcutChanged: (NotionMeetingNotesShortcut) -> Bool
     let onNoteShortcutChanged: (NotionMeetingNotesShortcut) -> Bool
     let quickCaptureModel: QuickCaptureModel
-    let onMeetingNotesConfigurationChanged: () -> Void
-    let onNotionCollectionConfigurationChanged: () -> Void
+    let onNotionConfigurationChanged: () -> Void
     let collectionDestinationStore: any CollectionDestinationStoring
     let collectionConfigurationStore: any CollectionConfigurationStoring
     let notionCollectionConfigurationStore: any NotionCollectionConfigurationStoring
@@ -277,6 +276,7 @@ private struct PopupWorkspaceSettingsView: View {
     let feishuConfigurationStore: FileFeishuConfigurationStore
     let flomoConfigurationStore: FileFlomoConfigurationStore
     let onFeishuConfigurationChanged: () -> Void
+    let notionNoteConfigurationStore: any NotionMeetingNotesConfigurationStoring
     let notionMeetingNotesConfigurationStore: any NotionMeetingNotesConfigurationStoring
     let notionQuickCaptureConfigurationStore: any NotionMeetingNotesConfigurationStoring
     let onDisconnect: () -> Void
@@ -417,19 +417,15 @@ private struct PopupWorkspaceSettingsView: View {
                 onOpenService: { model.selectedSection = $0 }
             )
         case .notion:
-            NotionMeetingNotesConfigurationView(
-                store: notionMeetingNotesConfigurationStore,
-                onConfigurationChanged: onMeetingNotesConfigurationChanged
-            )
-            NotionMeetingNotesConfigurationView(
-                store: notionQuickCaptureConfigurationStore,
-                destination: .quickCapture,
-                authorizationStore: notionMeetingNotesConfigurationStore,
-                onConfigurationChanged: quickCaptureModel.refreshTargets
-            )
-            NotionCollectionConfigurationView(
-                store: notionCollectionConfigurationStore,
-                onConfigurationChanged: onNotionCollectionConfigurationChanged
+            NotionConfigurationView(
+                notesStore: notionNoteConfigurationStore,
+                meetingStore: notionMeetingNotesConfigurationStore,
+                captureStore: notionQuickCaptureConfigurationStore,
+                collectionStore: notionCollectionConfigurationStore,
+                onConfigurationChanged: {
+                    quickCaptureModel.refreshTargets()
+                    onNotionConfigurationChanged()
+                }
             )
         case .feishu:
             FeishuConfigurationView(

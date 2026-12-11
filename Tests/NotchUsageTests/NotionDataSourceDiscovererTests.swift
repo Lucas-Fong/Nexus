@@ -48,6 +48,24 @@ enum NotionDataSourceDiscovererTests {
             TestCase.expectEqual(body["filter"] as? [String: String], ["property": "object", "value": "data_source"])
         }
 
+        await TestCase.run("Notion 数据库列表读取后续页并去除重复数据源") {
+            let id = "3d21ae8d-910d-425e-a983-d8ee152c283a"
+            let nextID = "46d5deb1-8dee-4003-a60a-2fd8921ed3c2"
+            func source(_ id: String, _ name: String) -> [String: Any] {
+                ["object": "data_source", "id": id, "title": [["plain_text": name]],
+                 "properties": ["Name": ["type": "title"], "Link": ["type": "url"]]]
+            }
+            let transport = RecordingDataSourceTransport(responses: [
+                .json(["has_more": true, "next_cursor": "second", "results": [source(id, "B")]]),
+                .json(["has_more": false, "results": [source(id, "B"), source(nextID, "A")]])
+            ])
+            let choices = try await NotionDataSourceDiscoverer(transport: transport).discover(accessToken: "test-token")
+            TestCase.expectEqual(choices.map(\.dataSourceID), [nextID, id])
+            let requests = await transport.requests
+            TestCase.expectEqual(requests.count, 2)
+            TestCase.expectEqual(try requestBody(requests.last)["start_cursor"] as? String, "second")
+        }
+
         await TestCase.run("Notion 收藏位置：不把鉴权错误或 Token 暴露到界面") {
             let secret = "notion-token-must-not-leak"
             let unauthorized = NotionDataSourceDiscoverer(
@@ -99,12 +117,14 @@ private actor RecordingDataSourceTransport: NotionHTTPTransport {
 
 private enum DataSourceTestValue: Sendable {
     case string(String)
+    case bool(Bool)
     case dictionary([String: DataSourceTestValue])
     case array([DataSourceTestValue])
 
     var value: Any {
         switch self {
         case let .string(value): value
+        case let .bool(value): value
         case let .dictionary(value): value.mapValues(\.value)
         case let .array(value): value.map(\.value)
         }
@@ -112,6 +132,7 @@ private enum DataSourceTestValue: Sendable {
 
     static func make(_ value: Any) -> DataSourceTestValue {
         if let text = value as? String { return .string(text) }
+        if let bool = value as? Bool { return .bool(bool) }
         if let dictionary = value as? [String: Any] { return .dictionary(dictionary.mapValues(make)) }
         if let array = value as? [Any] { return .array(array.map(make)) }
         return .string("")

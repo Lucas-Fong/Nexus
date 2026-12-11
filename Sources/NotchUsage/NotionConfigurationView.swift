@@ -1,0 +1,319 @@
+import SwiftUI
+import NotchUsageCore
+
+struct NotionConfigurationView: View {
+    private let noteStores: [NotionNoteDestination: any NotionMeetingNotesConfigurationStoring]
+    private let collectionStore: any NotionCollectionConfigurationStoring
+    private let authorizationStore = FileNotionAuthorizationStore()
+    private let authorizer = NotionCLIAuthorizer()
+    private let databaseCatalog = NotionDatabaseCatalog()
+    private let onConfigurationChanged: () -> Void
+
+    @State private var noteConfigurations: [NotionNoteDestination: NotionMeetingNotesConfiguration]
+    @State private var collection: NotionCollectionConfiguration?
+    @State private var connectionToken = ""
+    @State private var catalogs: [String: CatalogState] = [:]
+    @State private var isAuthorizing = false
+    @State private var connectionMessage: String?
+    @State private var collectionFields: NotionCollectionConfigurationPresentation
+    @State private var collectionMessage: String?
+
+    init(
+        notesStore: any NotionMeetingNotesConfigurationStoring,
+        meetingStore: any NotionMeetingNotesConfigurationStoring,
+        captureStore: any NotionMeetingNotesConfigurationStoring,
+        collectionStore: any NotionCollectionConfigurationStoring,
+        onConfigurationChanged: @escaping () -> Void
+    ) {
+        let stores: [NotionNoteDestination: any NotionMeetingNotesConfigurationStoring] = [
+            .note: notesStore,
+            .meetingRecord: meetingStore,
+            .quickCapture: captureStore
+        ]
+        noteStores = stores
+        self.collectionStore = collectionStore
+        self.onConfigurationChanged = onConfigurationChanged
+        _noteConfigurations = State(initialValue: stores.compactMapValues { try? $0.load() })
+        _collection = State(initialValue: try? collectionStore.load())
+        _connectionToken = State(initialValue: (try? authorizationStore.load()) ?? "")
+        _collectionFields = State(initialValue: .init(store: collectionStore))
+    }
+
+    var body: some View {
+        GroupBox("账号连接") {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(fallbackToken.isEmpty ? "尚未授权 Notion" : "Notion 已授权")
+                        .font(.subheadline.weight(.medium))
+                    if let connectionMessage {
+                        Text(connectionMessage)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if isAuthorizing { ProgressView().controlSize(.small) }
+                Button(fallbackToken.isEmpty ? "授权 Notion" : "重新授权", action: authorize)
+                    .disabled(isAuthorizing)
+                if !connectionToken.isEmpty {
+                    Button("清除共享授权", action: clearAuthorization)
+                        .help("各保存去向保留自己的授权。")
+                        .disabled(isAuthorizing)
+                }
+            }
+            .padding(.vertical, 4)
+        }
+
+        GroupBox("保存去向") {
+            VStack(spacing: 0) {
+                ForEach(Use.allCases) { use in
+                    if use != .note { Divider() }
+                    destinationRow(use)
+                }
+            }
+        }
+
+        DisclosureGroup("模板与收藏字段") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("笔记数据库需保留「New task」模板。会议纪要数据库需保留包含 /meet 的「会议记录 @Now」模板。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                collectionField("手动数据源 ID", placeholder: "粘贴 Notion 数据源链接或 UUID", text: $collectionFields.dataSourceID)
+                collectionField("标题属性", placeholder: "Name", text: $collectionFields.titleProperty)
+                collectionField("链接属性", placeholder: "原链接", text: $collectionFields.linkProperty)
+                collectionField("原链接属性（可选）", placeholder: "原链接", text: $collectionFields.originalLinkProperty)
+                HStack(spacing: 8) {
+                    Button("保存收藏设置", action: saveManualCollection)
+                    if let collectionMessage {
+                        Text(collectionMessage).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(.top, 8)
+        }
+    }
+
+    private func destinationRow(_ use: Use) -> some View {
+        let token = token(for: use)
+        let catalog = catalogs[token]
+        let choices = (catalog?.choices ?? []).filter { use != .collection || $0.collectionChoice != nil }
+        let id = use.destination.flatMap { noteConfigurations[$0]?.dataSourceID.nonEmpty } ?? collectionID(for: use)
+        let hasSavedSettings = use.destination.map { noteConfigurations[$0]?.isPersistable == true } ?? (collection != nil)
+        let name = id.flatMap { selected in choices.first(where: { $0.id == selected })?.title }
+            ?? savedTitle(for: use)
+            ?? (id == nil ? "选择数据库" : "已选择数据库")
+        return HStack(spacing: 12) {
+            Text(use.title)
+                .font(.subheadline.weight(.medium))
+            Spacer()
+            SearchableDestinationPicker(
+                title: use.title,
+                currentName: name,
+                currentID: id,
+                options: choices,
+                optionName: { $0.title },
+                isLoading: catalog?.isLoading ?? false,
+                message: token.isEmpty ? "请先授权 Notion。"
+                    : catalog?.message(hasChoices: !choices.isEmpty, collection: use == .collection),
+                onLoad: { loadCatalog(for: use, force: $0) },
+                onSave: { try save($0, for: use, token: token) },
+                onClear: hasSavedSettings ? { try clear(use) } : nil
+            )
+            .disabled(isAuthorizing || (token.isEmpty && !hasSavedSettings))
+        }
+        .padding(.vertical, 9)
+        .padding(.horizontal, 4)
+    }
+
+    private func collectionID(for use: Use) -> String? {
+        guard use == .collection else { return nil }
+        return collection?.dataSourceID.nonEmpty
+    }
+
+    private func savedTitle(for use: Use) -> String? {
+        if let destination = use.destination { return noteConfigurations[destination]?.dataSourceTitle.nonEmpty }
+        return collection?.dataSourceTitle.nonEmpty
+    }
+
+    private var fallbackToken: String {
+        if !connectionToken.isEmpty { return connectionToken }
+        for destination in NotionNoteDestination.allCases {
+            if let token = noteConfigurations[destination]?.token.nonEmpty { return token }
+        }
+        return collection?.token ?? ""
+    }
+
+    private func token(for use: Use) -> String {
+        if !connectionToken.isEmpty { return connectionToken }
+        if let destination = use.destination, let token = noteConfigurations[destination]?.token.nonEmpty { return token }
+        if use == .collection, let token = collection?.token.nonEmpty { return token }
+        return fallbackToken
+    }
+
+    private func authorize() {
+        isAuthorizing = true
+        connectionMessage = nil
+        Task {
+            defer { isAuthorizing = false }
+            do {
+                let token = try await authorizer.authorize()
+                try authorizationStore.save(token)
+                connectionToken = token
+                catalogs.removeAll()
+                connectionMessage = "授权已更新。现有去向可按需重新选择。"
+            } catch {
+                connectionMessage = "授权未完成，请在 Notion 登录后重试。"
+            }
+        }
+    }
+
+    private func loadCatalog(for use: Use, force: Bool) {
+        let token = token(for: use)
+        guard !token.isEmpty, catalogs[token]?.isLoading != true else { return }
+        if !force, case .loaded = catalogs[token] { return }
+        catalogs[token] = .loading
+        Task {
+            do {
+                catalogs[token] = .loaded(try await databaseCatalog.load(accessToken: token))
+            } catch let error as NotionDataSourceDiscoveryError {
+                catalogs[token] = .failed(error.settingsMessage)
+            } catch {
+                catalogs[token] = .failed("暂时无法读取数据库，请重试。")
+            }
+        }
+    }
+
+    private func save(_ choice: NotionDatabaseChoice, for use: Use, token: String) throws {
+        if let destination = use.destination, let store = noteStores[destination] {
+            let configuration = NotionMeetingNotesConfiguration(
+                token: token, dataSourceID: choice.id, dataSourceTitle: choice.title, titleProperty: choice.titleProperty
+            )
+            try store.save(configuration)
+            noteConfigurations[destination] = configuration
+        } else if let source = choice.collectionChoice {
+            try saveCollection(.init(
+                token: token, dataSourceID: source.dataSourceID, titleProperty: source.titleProperty,
+                linkProperty: source.linkProperty, originalLinkProperty: source.originalLinkProperty, dataSourceTitle: source.title
+            ))
+        }
+        onConfigurationChanged()
+    }
+
+    private func clearAuthorization() {
+        do {
+            try authorizationStore.clear()
+            connectionToken = ""
+            catalogs.removeAll()
+            connectionMessage = "已清除共享授权。"
+        } catch {
+            connectionMessage = "无法清除共享授权，请重试。"
+        }
+    }
+
+    private func clear(_ use: Use) throws {
+        if let destination = use.destination, let store = noteStores[destination] {
+            try store.clear()
+            noteConfigurations[destination] = .init()
+        } else {
+            try collectionStore.clear()
+            collection = nil
+            collectionFields = .init(store: collectionStore)
+            collectionMessage = nil
+        }
+        onConfigurationChanged()
+    }
+
+    private func saveCollection(_ configuration: NotionCollectionConfiguration) throws {
+        try collectionStore.save(configuration)
+        collection = configuration
+        collectionFields = .init(store: collectionStore)
+    }
+
+    private func saveManualCollection() {
+        let id = NotionCollectionConfiguration.dataSourceID(from: collectionFields.dataSourceID)
+        let configuration = NotionCollectionConfiguration(
+            token: token(for: .collection), dataSourceID: id ?? "",
+            titleProperty: collectionFields.titleProperty, linkProperty: collectionFields.linkProperty,
+            originalLinkProperty: collectionFields.originalLinkProperty,
+            dataSourceTitle: id == collection?.dataSourceID ? collection?.dataSourceTitle ?? "" : ""
+        )
+        guard configuration.hasNotionTarget else {
+            collectionMessage = "请填写有效的数据源 ID、标题和链接属性。"
+            return
+        }
+        do {
+            try saveCollection(configuration)
+            collectionMessage = "已保存收藏设置。"
+            onConfigurationChanged()
+        } catch {
+            collectionMessage = "无法保存本机配置，请重试。"
+        }
+    }
+
+    private func collectionField(_ label: String, placeholder: String, text: Binding<String>) -> some View {
+        LabeledContent(label) {
+            TextField(placeholder, text: text)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityLabel(label)
+        }
+    }
+
+    private enum Use: String, CaseIterable, Identifiable {
+        case note = "笔记"
+        case meeting = "会议纪要"
+        case capture = "速记"
+        case collection = "网页收藏"
+
+        var id: Self { self }
+        var title: String { rawValue }
+
+        var destination: NotionNoteDestination? {
+            switch self {
+            case .note: .note
+            case .meeting: .meetingRecord
+            case .capture: .quickCapture
+            case .collection: nil
+            }
+        }
+    }
+
+    private enum CatalogState {
+        case loading
+        case loaded([NotionDatabaseChoice])
+        case failed(String)
+
+        var choices: [NotionDatabaseChoice] {
+            if case let .loaded(choices) = self { return choices }
+            return []
+        }
+
+        var isLoading: Bool {
+            if case .loading = self { return true }
+            return false
+        }
+
+        func message(hasChoices: Bool, collection: Bool) -> String? {
+            switch self {
+            case .loading: "正在读取数据库…"
+            case .loaded:
+                hasChoices ? nil : (collection ? "没有包含标题和链接字段的数据库。" : "没有可用数据库，请检查 Notion 共享权限。")
+            case let .failed(message): message
+            }
+        }
+    }
+}
+
+private extension NotionDataSourceDiscoveryError {
+    var settingsMessage: String {
+        switch self {
+        case .missingAuthorization, .unauthorized: "Notion 授权已失效，请重新授权。"
+        case .forbidden: "当前 Notion 授权没有读取数据库的权限。"
+        case .rateLimited: "Notion 请求过于频繁，请稍后刷新。"
+        case .requestFailed, .invalidResponse, .transportFailed: "暂时无法读取数据库，请重试。"
+        }
+    }
+}
+
+private extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
+}

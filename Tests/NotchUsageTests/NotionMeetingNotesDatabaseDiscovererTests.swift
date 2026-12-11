@@ -23,6 +23,56 @@ enum NotionMeetingNotesDatabaseDiscovererTests {
             TestCase.expectEqual(try fixture.permissions(of: fixture.meetingFile), 0o600)
         }
 
+        TestCase.run("Notion 配置拆分：修改会议纪要时保留旧笔记去向，清除笔记不会重新继承") {
+            let fixture = try NotionMeetingNotesDatabaseFixture()
+            defer { fixture.cleanup() }
+            let notes = FileNotionMeetingNotesConfigurationStore(applicationSupportRoot: fixture.root, destination: .note)
+            let prior = NotionMeetingNotesConfiguration(
+                token: "test-token", dataSourceID: "3d21ae8d-910d-425e-a983-d8ee152c283a",
+                dataSourceTitle: "旧数据库", titleProperty: "名称"
+            )
+            let meeting = NotionMeetingNotesConfiguration(
+                token: "meeting-token", dataSourceID: "46d5deb1-8dee-4003-a60a-2fd8921ed3c2",
+                dataSourceTitle: "会议纪要", titleProperty: "主题"
+            )
+            try fixture.writeLegacyConfiguration(prior)
+            TestCase.expectEqual(try notes.load(), prior)
+            try fixture.store.save(meeting)
+            TestCase.expectEqual(try notes.load(), prior)
+            TestCase.expectEqual(try fixture.store.load(), meeting)
+            try notes.clear()
+            TestCase.expectEqual(try notes.load().isReady, false)
+            TestCase.expectEqual(try fixture.store.load(), meeting)
+        }
+
+        TestCase.run("Notion 配置拆分：清除旧会议纪要时保留笔记，新安装独立配置") {
+            let fixture = try NotionMeetingNotesDatabaseFixture()
+            defer { fixture.cleanup() }
+            let notes = FileNotionMeetingNotesConfigurationStore(applicationSupportRoot: fixture.root, destination: .note)
+            let meeting = NotionMeetingNotesConfiguration(
+                token: "test-token", dataSourceID: "3d21ae8d-910d-425e-a983-d8ee152c283a",
+                dataSourceTitle: "会议纪要", titleProperty: "名称"
+            )
+            let fresh = try NotionMeetingNotesDatabaseFixture()
+            defer { fresh.cleanup() }
+            try fresh.store.save(meeting)
+            let freshNotes = FileNotionMeetingNotesConfigurationStore(applicationSupportRoot: fresh.root, destination: .note)
+            TestCase.expectEqual(try freshNotes.load().isReady, false)
+
+            try fixture.writeLegacyConfiguration(meeting)
+            try fixture.store.clear()
+            TestCase.expectEqual(try fixture.store.load().isReady, false)
+            TestCase.expectEqual(try notes.load(), meeting)
+            let independent = NotionMeetingNotesConfiguration(
+                token: "note-token", dataSourceID: "46d5deb1-8dee-4003-a60a-2fd8921ed3c2",
+                dataSourceTitle: "笔记", titleProperty: "名称"
+            )
+            try notes.save(independent)
+            try fixture.store.save(meeting)
+            TestCase.expectEqual(try notes.load(), independent)
+            TestCase.expectEqual(try fixture.store.load(), meeting)
+        }
+
         await TestCase.run("Notion 会议纪要：有标题字段的数据源可被选择，无标题字段的结果被排除") {
             let transport = MeetingNotesDatabaseTransport(responses: [
                 .json([
@@ -94,6 +144,14 @@ private struct NotionMeetingNotesDatabaseFixture {
     var directory: URL { root.appendingPathComponent("Nexus", isDirectory: true) }
     var meetingFile: URL { directory.appendingPathComponent("notion-meeting-notes.json") }
     var collectionFile: URL { directory.appendingPathComponent("notion-collection.json") }
+
+    func writeLegacyConfiguration(_ configuration: NotionMeetingNotesConfiguration) throws {
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+        )
+        try JSONEncoder().encode(configuration).write(to: meetingFile, options: .atomic)
+        guard chmod(meetingFile.path, 0o600) == 0 else { throw CocoaError(.fileWriteNoPermission) }
+    }
 
     func writeCollectionSentinel() throws {
         try FileManager.default.createDirectory(

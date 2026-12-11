@@ -136,6 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     )
     private var isCreatingFeishuEntry = false
     private let notionMeetingNotesConfigurationStore = FileNotionMeetingNotesConfigurationStore()
+    private let notionNoteConfigurationStore = FileNotionMeetingNotesConfigurationStore(destination: .note)
     private let notionQuickCaptureConfigurationStore = FileNotionMeetingNotesConfigurationStore(destination: .quickCapture)
     private let picGoCollectionConfigurationStore = FilePicGoCollectionConfigurationStore()
     private let picGoRuntimeConfigurationStore = PicGoRuntimeConfigurationStore()
@@ -163,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         opener: { Self.openNotionMeetingNotesURL($0) }
     )
     private lazy var notionNoteLauncher = NotionNoteLauncher(
-        store: notionMeetingNotesConfigurationStore,
+        store: notionNoteConfigurationStore,
         pageCreator: NotionNotePageCreator(metadataCache: notionPageCreationMetadataCache),
         opener: { Self.openNotionMeetingNotesURL($0) }
     )
@@ -643,12 +644,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.updateNotionNoteShortcut(shortcut) ?? false
             },
             quickCaptureModel: quickCaptureModel,
-            onMeetingNotesConfigurationChanged: { [weak self] in
+            onNotionConfigurationChanged: { [weak self] in
                 self?.refreshNotionConnectionStatus()
                 self?.prewarmNotionPageCreationMetadata()
-            },
-            onNotionCollectionConfigurationChanged: { [weak self] in
-                self?.refreshNotionConnectionStatus()
             },
             collectionDestinationStore: collectionDestinationStore,
             collectionConfigurationStore: collectionConfigurationStore,
@@ -657,6 +655,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             feishuConfigurationStore: feishuConfigurationStore,
             flomoConfigurationStore: flomoConfigurationStore,
             onFeishuConfigurationChanged: { [weak self] in self?.refreshFeishuConnectionStatus() },
+            notionNoteConfigurationStore: notionNoteConfigurationStore,
             notionMeetingNotesConfigurationStore: notionMeetingNotesConfigurationStore,
             notionQuickCaptureConfigurationStore: notionQuickCaptureConfigurationStore,
             onDisconnect: { [weak self] in
@@ -688,11 +687,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func prewarmNotionPageCreationMetadata() {
-        let store = notionMeetingNotesConfigurationStore
+        let stores = [notionMeetingNotesConfigurationStore, notionNoteConfigurationStore]
         let cache = notionPageCreationMetadataCache
         Task.detached(priority: .utility) {
-            guard let configuration = try? store.load(), configuration.isReady else { return }
-            await cache.prewarm(configuration: configuration)
+            for store in stores {
+                guard let configuration = try? store.load(), configuration.isReady else { continue }
+                await cache.prewarm(configuration: configuration)
+            }
         }
     }
 
@@ -701,7 +702,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let meetingNotesConfiguration = (try? notionMeetingNotesConfigurationStore.load()) ?? .init()
         notionConnectionCardModel.status = NotionConnectionStatus(
             collectionConfiguration: collectionConfiguration ?? nil,
-            meetingNotesConfiguration: meetingNotesConfiguration
+            meetingNotesConfiguration: meetingNotesConfiguration,
+            noteConfiguration: try? notionNoteConfigurationStore.load()
         )
     }
 
