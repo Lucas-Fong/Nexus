@@ -99,6 +99,107 @@ final class DSHDesktopAccessibilityBridge: DSHDesktopAutomation {
         return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
     }
 
+    func findAndOpenSession(_ id: String) async -> DSHDesktopSessionSearch {
+        guard let runningApplication else { return .unavailable }
+        let root = AXUIElementCreateApplication(runningApplication.processIdentifier)
+        guard let field = await sessionSearchField(in: root) else { return .unavailable }
+        _ = AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, true as CFTypeRef)
+        if stringAttribute(kAXValueAttribute, from: field) != id,
+           AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, id as CFString) != .success {
+            return .unavailable
+        }
+
+        var sawSearchResults = false
+        for _ in 0..<12 {
+            if let results = findElement(in: root, role: kAXOutlineRole, where: {
+                hasLabel($0, from: ["搜索结果", "Search results"])
+            }) {
+                sawSearchResults = true
+                let rows = childElements(of: results).filter {
+                    stringAttribute(kAXRoleAttribute, from: $0) == kAXRowRole
+                }
+                if rows.count > 1 { return .unavailable }
+                if let row = rows.first { return await selectSessionRow(row, in: root) }
+            }
+            try? await Task.sleep(nanoseconds: retryDelayNanoseconds)
+            guard !Task.isCancelled else { return .unavailable }
+        }
+        return sawSearchResults ? .missing : .unavailable
+    }
+
+    func refreshDesktopSessionList() async -> Bool {
+        guard let application = runningApplication else { return false }
+        let root = AXUIElementCreateApplication(application.processIdentifier)
+        guard let composer = findElement(in: root, role: kAXTextAreaRole, where: {
+            let label = label(for: $0) + " " + (stringAttribute("AXPlaceholderValue", from: $0) ?? "")
+            return DSHDesktopAccessibilityLabels.isComposer(label)
+                || label.contains("描述你想要构建的内容") || label.localizedCaseInsensitiveContains("describe what you want")
+        }),
+        stringAttribute(kAXValueAttribute, from: composer)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
+        findElement(in: root, role: kAXButtonRole, where: {
+            hasLabel($0, from: ["停止生成", "Stop generating"])
+        }) == nil else { return false }
+
+        // Request the app's normal quit, which confirms any active background tasks.
+        // Keep the window and its confirmation intact if the user needs to decide.
+        guard application.terminate() else { return false }
+        for _ in 0..<20 {
+            if application.isTerminated {
+                guard launchDesktop() else { return false }
+                return await waitForDesktopReady()
+            }
+            try? await Task.sleep(nanoseconds: retryDelayNanoseconds)
+            guard !Task.isCancelled else { return false }
+        }
+        return false
+    }
+
+    private func sessionSearchField(in root: AXUIElement) async -> AXUIElement? {
+        for _ in 0..<48 {
+            if let field = findElement(in: root, role: kAXTextFieldRole, where: {
+                hasLabel($0, from: ["搜索会话名称", "Search session names"])
+            }) {
+                return field
+            }
+            if let button = findElement(in: root, role: kAXButtonRole, where: {
+                hasLabel($0, from: ["搜索会话", "Search sessions"])
+            }) {
+                _ = AXUIElementPerformAction(button, kAXPressAction as CFString)
+            }
+            try? await Task.sleep(nanoseconds: retryDelayNanoseconds)
+            guard !Task.isCancelled else { return nil }
+        }
+        return nil
+    }
+
+    private func selectSessionRow(_ row: AXUIElement, in root: AXUIElement) async -> DSHDesktopSessionSearch {
+        if boolAttribute(kAXSelectedAttribute, from: row) == true { return .opened }
+        let title = childElements(of: row).compactMap {
+            stringAttribute(kAXValueAttribute, from: $0) ?? stringAttribute(kAXTitleAttribute, from: $0)
+        }.first ?? label(for: row)
+        guard !title.isEmpty, AXUIElementPerformAction(row, kAXPressAction as CFString) == .success else {
+            return .unavailable
+        }
+        for _ in 0..<12 {
+            if boolAttribute(kAXSelectedAttribute, from: row) == true { return .opened }
+            if findElement(in: root, role: kAXOutlineRole, where: {
+                hasLabel($0, from: ["搜索结果", "Search results"])
+            }) == nil { return .opened }
+            if findElement(in: root, role: kAXRowRole, where: {
+                boolAttribute(kAXSelectedAttribute, from: $0) == true && label(for: $0).contains(title)
+            }) != nil { return .opened }
+            try? await Task.sleep(nanoseconds: retryDelayNanoseconds)
+        }
+        return .unavailable
+    }
+
+    private func hasLabel(_ element: AXUIElement, from labels: [String]) -> Bool {
+        [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, "AXPlaceholderValue"].contains { attribute in
+            guard let value = stringAttribute(attribute, from: element) else { return false }
+            return labels.contains { $0.localizedCaseInsensitiveCompare(value) == .orderedSame }
+        }
+    }
+
     private var runningApplication: NSRunningApplication? {
         NSWorkspace.shared.runningApplications.first { application in
             application.bundleIdentifier == bundleIdentifier

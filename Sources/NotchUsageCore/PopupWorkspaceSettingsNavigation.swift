@@ -11,6 +11,7 @@ public enum PopupWorkspaceSettingsSidebarGroup: String, CaseIterable, Identifiab
 
 public enum PopupWorkspaceSettingsConnectedApplication: String, Equatable, Sendable {
     case codex
+    case dsh
     case workBuddy
     case muse
     case navi
@@ -22,6 +23,7 @@ public enum PopupWorkspaceSettingsConnectedApplication: String, Equatable, Senda
     public var bundledIconResourceName: String {
         switch self {
         case .codex: "codex"
+        case .dsh: "dsh"
         case .workBuddy: "workbuddy"
         case .muse: "muse"
         case .navi: "navi"
@@ -41,6 +43,8 @@ public enum PopupWorkspaceSettingsSidebarIcon: Equatable, Sendable {
         switch self {
         case .system(let symbolName):
             symbolName
+        case .application(.dsh):
+            "terminal"
         case .application(.codex):
             "chevron.left.forwardslash.chevron.right"
         case .application(.workBuddy):
@@ -68,6 +72,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
     case chatModel = "对话模型"
     case workBuddy = "WorkBuddy"
     case muse = "Muse"
+    case dsh = "DeepSeek Harness"
     case navi = "Navi"
     case tickTick = "滴答清单"
     case calendar = "日历"
@@ -83,7 +88,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         switch self {
         case .display, .appearance, .permissions, .support:
             .common
-        case .codex, .chatModel, .workBuddy, .muse, .navi:
+        case .codex, .chatModel, .workBuddy, .muse, .dsh, .navi:
             .aiPlatforms
         case .tickTick, .calendar, .notion, .feishu, .cubox:
             .tools
@@ -104,6 +109,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .support: .system("lifepreserver")
         case .codex: .application(.codex)
         case .chatModel: .system("sparkles")
+        case .dsh: .application(.dsh)
         case .muse: .application(.muse)
         case .navi: .application(.navi)
         case .workBuddy: .application(.workBuddy)
@@ -129,6 +135,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .support: "下载当前运行期间的脱敏错误日志。"
         case .codex: "检查 Codex 本地状态，设置额度显示和新任务工作目录。"
         case .chatModel: "选择 DeepSeek、OpenAI（GPT）或配置兼容接口。"
+        case .dsh: "设置本机 DSH、测试连接并管理工作台对话入口。"
         case .muse: "连接个人版 Muse 的主聊天，设置刘海工作台显示。"
         case .navi: "在刘海工作台使用本机 Navi 对话。"
         case .workBuddy: "检测本机 WorkBuddy CLI，设置工作台状态显示。"

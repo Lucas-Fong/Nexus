@@ -26,7 +26,7 @@ enum PopupWorkspaceSettingsNavigationTests {
         let groups = PopupWorkspaceSettingsSidebarGroup.allCases
         let expectedSections: [[PopupWorkspaceSettingsSection]] = [
             [.display, .appearance, .permissions, .support],
-            [.codex, .chatModel, .workBuddy, .muse, .navi],
+            [.codex, .chatModel, .workBuddy, .muse, .dsh, .navi],
             [.tickTick, .calendar, .notion, .feishu, .cubox],
             [.collection, .notes]
         ]
@@ -43,6 +43,7 @@ enum PopupWorkspaceSettingsNavigationTests {
 
     private static func connectedApplicationsUseNativeIconIdentifiers() {
         TestCase.expectEqual(PopupWorkspaceSettingsSection.codex.sidebarIcon, .application(.codex))
+        TestCase.expectEqual(PopupWorkspaceSettingsSection.dsh.sidebarIcon, .application(.dsh))
         TestCase.expectEqual(PopupWorkspaceSettingsSection.chatModel.sidebarIcon, .system("sparkles"))
         TestCase.expectEqual(PopupWorkspaceSettingsSection.workBuddy.sidebarIcon, .application(.workBuddy))
         let museIconResource: String? = if case let .application(application) = PopupWorkspaceSettingsSection.muse.sidebarIcon {
@@ -60,6 +61,7 @@ enum PopupWorkspaceSettingsNavigationTests {
 
     private static func connectedApplicationsUseBundledIconAssets() {
         TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.codex.bundledIconResourceName, "codex")
+        TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.dsh.bundledIconResourceName, "dsh")
         TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.workBuddy.bundledIconResourceName, "workbuddy")
         TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.tickTick.bundledIconResourceName, "ticktick")
         TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.notion.bundledIconResourceName, "notion")

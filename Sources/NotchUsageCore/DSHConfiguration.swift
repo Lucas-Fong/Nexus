@@ -15,7 +15,7 @@ public enum DSHConfigurationError: LocalizedError, Equatable {
         case .apiKeyPathIsSymbolicLink:
             "API Key 文件不能是符号链接"
         case .apiKeyUnavailable:
-            "未配置 DeepSeek API Key，请前往设置 > DSH · DeepSeek Harness 保存。"
+            "DSH 未获得 DeepSeek API Key。请在 Harness 的模型设置保存，或在 Nexus 的 DeepSeek Harness 设置补充。"
         }
     }
 }
@@ -28,8 +28,8 @@ public enum DSHErrorPresentation {
     public static func message(for error: String?) -> String {
         let message = error?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let normalized = message.lowercased()
-        if normalized.contains("no api key") || normalized.contains("api key for provider route") {
-            return "未配置 DeepSeek API Key，请前往设置 > DSH · DeepSeek Harness 保存。"
+        if normalized.contains("no api key") || normalized.contains("missing_credential") {
+            return "DSH 未获得 DeepSeek API Key。请在 Harness 的模型设置保存，或在 Nexus 的 DeepSeek Harness 设置补充。"
         }
         return message.isEmpty ? "DSH 任务失败" : message
     }
@@ -70,16 +70,22 @@ public struct DSHConfiguration: Codable, Equatable, Sendable {
         DSHWorkspaceLocator.resolvedWorkingDirectory(configuredPath: workingDirectory)
     }
 
-    public func arguments(task: String, permissionMode: DSHPermissionMode? = nil) -> [String] {
+    public func arguments(
+        task: String, permissionMode: DSHPermissionMode? = nil, sessionID: String? = nil,
+        profilePatch: URL? = nil
+    ) -> [String] {
         var arguments = ["--profile", profile]
+        if let profilePatch { arguments.append(contentsOf: ["--patch", profilePatch.path]) }
         arguments.append("--json")
         if let permissionMode {
             // Restricted calls use only typed, enforced options. Arbitrary flags can end option
             // parsing or change the session and sandbox configuration.
-            arguments.append(contentsOf: ["--permission-mode", permissionMode.rawValue])
+            arguments.append(contentsOf: ["--permission-mode", permissionMode.rawValue, "--approval-policy", "never"])
         } else {
             arguments.append(contentsOf: extraArguments.split(whereSeparator: \ .isWhitespace).map(String.init))
         }
+        if let sessionID { arguments.append(contentsOf: ["--session-id", sessionID]) }
+        if permissionMode != nil || sessionID != nil { arguments.append("--") }
         arguments.append(task)
         return arguments
     }
@@ -135,11 +141,13 @@ public struct DSHConfiguration: Codable, Equatable, Sendable {
 public enum DSHConfigurationStore {
     public static let key = "dsh.configuration.v1"
 
-    public static func load(from defaults: UserDefaults = .standard) -> DSHConfiguration {
+    public static func load(
+        from defaults: UserDefaults = .standard, fallback: DSHConfiguration = .default
+    ) -> DSHConfiguration {
         guard let data = defaults.data(forKey: key),
               let configuration = try? JSONDecoder().decode(DSHConfiguration.self, from: data)
         else {
-            return .default
+            return fallback
         }
         return configuration
     }

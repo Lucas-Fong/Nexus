@@ -3,6 +3,7 @@ public enum WorkspaceTranscriptSource: String, CaseIterable, Identifiable, Senda
     case chatModel
     case workBuddy
     case muse
+    case dsh
     case navi
 
     public var id: Self { self }
@@ -17,6 +18,7 @@ public enum WorkspaceTranscriptSource: String, CaseIterable, Identifiable, Senda
         case .chatModel: .chatModel
         case .workBuddy: .workBuddy
         case .muse: .muse
+        case .dsh: .dsh
         case .navi: .navi
         }
     }
@@ -27,6 +29,7 @@ public enum WorkspaceTranscriptSource: String, CaseIterable, Identifiable, Senda
         case .chatModel: preferences.chatModelComposerEnabled
         case .workBuddy: preferences.workBuddyStatusEnabled
         case .muse: preferences.museComposerEnabled
+        case .dsh: preferences.dshChatEnabled
         case .navi: preferences.naviComposerEnabled
         }
     }

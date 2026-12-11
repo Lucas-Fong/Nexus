@@ -4,6 +4,17 @@ import NotchUsageCore
 @MainActor
 enum WorkspaceApplicationOrderTests {
     static func run() {
+        TestCase.run("开启 DSH 后进入可见的三个 AI 并保留被移到下方的应用") {
+            var preferences = PopupWorkspacePreferences()
+            TestCase.expectEqual(preferences.visibleConversationSources, [.codex, .chatModel, .workBuddy])
+            preferences.setDSHChatEnabled(true)
+            let encoded = try JSONEncoder().encode(preferences)
+            preferences = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: encoded)
+            TestCase.expectEqual(preferences.visibleConversationSources, [.codex, .chatModel, .dsh])
+            TestCase.expectEqual(preferences.workBuddyStatusEnabled, true)
+            preferences.setDSHChatEnabled(false)
+            TestCase.expectEqual(preferences.visibleConversationSources, [.codex, .chatModel, .workBuddy])
+        }
         TestCase.run("四个 AI 已开启时仅显示前三个，重排后当前对话按可见顺序回退") {
             var preferences = PopupWorkspacePreferences(museComposerEnabled: true)
             TestCase.expectEqual(preferences.activeConversation(preferred: .muse), .codex)
@@ -14,13 +25,13 @@ enum WorkspaceApplicationOrderTests {
             TestCase.expectEqual(preferences.canShowTranscript(.workBuddy, preferred: .workBuddy), false)
             preferences.chatModelComposerEnabled = false
             TestCase.expectEqual(preferences.visibleConversationSources, [.codex, .muse, .workBuddy])
-            TestCase.expectEqual(preferences.conversationOrder, [.codex, .chatModel, .muse, .workBuddy, .navi])
+            TestCase.expectEqual(preferences.conversationOrder, [.codex, .chatModel, .muse, .workBuddy, .dsh, .navi])
         }
         TestCase.run("缺少旧排序时补全两级顺序并保留其他偏好") {
             let data = Data(#"{"notchEnabled":true,"codexUsageEnabled":true,"tickTickTasksEnabled":false,"quickAddEnabled":true,"appearance":"dark"}"#.utf8)
             let preferences = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: data)
             TestCase.expectEqual(preferences.sectionOrder, [.aiChat, .tickTick, .notion, .calendar])
-            TestCase.expectEqual(preferences.conversationOrder, [.codex, .chatModel, .workBuddy, .muse, .navi])
+            TestCase.expectEqual(preferences.conversationOrder, [.codex, .chatModel, .workBuddy, .muse, .dsh, .navi])
             TestCase.expectEqual(preferences.appearance, .dark)
             TestCase.expectEqual(preferences.tickTickTasksEnabled, false)
         }
@@ -28,7 +39,7 @@ enum WorkspaceApplicationOrderTests {
             let data = Data(#"{"codexUsageEnabled":true,"tickTickTasksEnabled":true,"quickAddEnabled":true,"appearance":"system","applicationOrder":["dsh","tickTick","muse","notion","codex","workBuddy"],"dshComposerEnabled":false,"museComposerEnabled":true}"#.utf8)
             let preferences = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: data)
             TestCase.expectEqual(preferences.sectionOrder, [.tickTick, .aiChat, .notion, .calendar])
-            TestCase.expectEqual(preferences.conversationOrder, [.chatModel, .muse, .codex, .workBuddy, .navi])
+            TestCase.expectEqual(preferences.conversationOrder, [.chatModel, .muse, .codex, .workBuddy, .dsh, .navi])
             TestCase.expectEqual(preferences.visibleConversationSources, [.muse, .codex, .workBuddy])
         }
         TestCase.run("一级区块和二级标签独立移动并在重载后生效") {
@@ -45,14 +56,14 @@ enum WorkspaceApplicationOrderTests {
             try UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults).save(preferences)
             let restored = try UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults).load()
             TestCase.expectEqual(restored.workspaceCardSections, [.tickTick, .notion, .aiChat])
-            TestCase.expectEqual(restored.conversationOrder, [.muse, .codex, .chatModel, .workBuddy, .navi])
+            TestCase.expectEqual(restored.conversationOrder, [.muse, .codex, .chatModel, .workBuddy, .dsh, .navi])
             TestCase.expectEqual(restored.visibleConversationSources, [.muse, .codex, .chatModel])
         }
         TestCase.run("未知、重复和缺失的排序项可恢复且保留其他设置") {
             let data = Data(#"{"notchEnabled":false,"codexUsageEnabled":true,"tickTickTasksEnabled":false,"quickAddEnabled":true,"appearance":"dark","sectionOrder":["notion","future","notion"],"conversationOrder":["muse","future","muse"]}"#.utf8)
             let preferences = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: data)
             TestCase.expectEqual(preferences.sectionOrder, [.notion, .aiChat, .tickTick, .calendar])
-            TestCase.expectEqual(preferences.conversationOrder, [.muse, .codex, .chatModel, .workBuddy, .navi])
+            TestCase.expectEqual(preferences.conversationOrder, [.muse, .codex, .chatModel, .workBuddy, .dsh, .navi])
             TestCase.expectEqual(preferences.notchEnabled, false)
             TestCase.expectEqual(preferences.appearance, .dark)
             TestCase.expectEqual(preferences.quickAddEnabled, true)
@@ -62,13 +73,13 @@ enum WorkspaceApplicationOrderTests {
             preferences.moveSection(.aiChat, by: -1)
             preferences.moveSection(.calendar, by: Int.max)
             preferences.moveConversation(.codex, by: Int.min)
-            preferences.moveConversation(.navi, by: 1)
+            preferences.moveConversation(.dsh, by: 1)
             TestCase.expectEqual(preferences.sectionOrder, [.aiChat, .tickTick, .notion, .calendar])
-            TestCase.expectEqual(preferences.conversationOrder, [.codex, .chatModel, .workBuddy, .muse, .navi])
+            TestCase.expectEqual(preferences.conversationOrder, [.codex, .chatModel, .workBuddy, .muse, .dsh, .navi])
             preferences.moveSection(.tickTick, by: -1)
             preferences.moveConversation(.chatModel, by: 1)
             TestCase.expectEqual(preferences.sectionOrder, [.tickTick, .aiChat, .notion, .calendar])
-            TestCase.expectEqual(preferences.conversationOrder, [.codex, .workBuddy, .chatModel, .muse, .navi])
+            TestCase.expectEqual(preferences.conversationOrder, [.codex, .workBuddy, .chatModel, .muse, .dsh, .navi])
         }
         TestCase.run("开启 Navi 后显示入口，关闭后恢复现有 AI 的相对顺序") {
             var preferences = PopupWorkspacePreferences()

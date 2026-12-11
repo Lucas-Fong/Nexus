@@ -144,6 +144,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
     init(
         initialPreferences: PopupWorkspacePreferences,
         museChatModel: MuseChatModel,
+        dshChatModel: DSHChatModel,
         localCalendarModel: LocalCalendarModel,
         weComCalendarModel: WeComCalendarModel,
         weComCLICalendarModel: WeComCLICalendarModel,
@@ -181,6 +182,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
         let view = PopupWorkspaceSettingsView(
             model: model,
             museChatModel: museChatModel,
+            dshChatModel: dshChatModel,
             localCalendarModel: localCalendarModel,
             weComCalendarModel: weComCalendarModel,
             weComCLICalendarModel: weComCLICalendarModel,
@@ -250,6 +252,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
 private struct PopupWorkspaceSettingsView: View {
     @ObservedObject var model: PopupWorkspaceSettingsModel
     let museChatModel: MuseChatModel
+    let dshChatModel: DSHChatModel
     let localCalendarModel: LocalCalendarModel
     let weComCalendarModel: WeComCalendarModel
     let weComCLICalendarModel: WeComCLICalendarModel
@@ -365,6 +368,14 @@ private struct PopupWorkspaceSettingsView: View {
             }
         case .codex:
             codexSettingsSection
+        case .dsh:
+            DSHChatSettingsView(
+                model: dshChatModel,
+                showsComposer: Binding(
+                    get: { model.preferences.dshChatEnabled },
+                    set: { enabled in updatePreferences { $0.setDSHChatEnabled(enabled) } }
+                )
+            )
         case .chatModel:
             ChatModelSettingsView(
                 showsComposer: preferenceBinding(\.chatModelComposerEnabled),

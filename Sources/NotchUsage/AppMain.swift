@@ -97,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let transcriptModel = ConversationTranscriptModel()
     private let chatModelDispatchModel = ChatModelDispatchModel()
     private let museChatModel = MuseChatModel()
+    private let dshChatModel = DSHChatModel()
     private let naviConversation = NaviConversation()
     private let collectionStatusModel = CollectionStatusModel()
     private let notionConnectionCardModel = NotionConnectionCardModel()
@@ -281,6 +282,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         weComCLICalendarModel.cancelAuthorization()
         stopChatModelReply()
         museChatModel.shutdown()
+        dshChatModel.stop()
+        dshChatModel.finishConnectionTest()
         cancelTaskRecognition()
         notionMeetingNotesGlobalHotKey.stop()
         notionNoteGlobalHotKey.stop()
@@ -586,6 +589,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = PopupWorkspaceSettingsWindowController(
             initialPreferences: workspacePreferences,
             museChatModel: museChatModel,
+            dshChatModel: dshChatModel,
             localCalendarModel: localCalendarModel,
             weComCalendarModel: weComCalendarModel,
             weComCLICalendarModel: weComCLICalendarModel,
@@ -1654,6 +1658,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .chatModel: !chatModelDispatchModel.turns.isEmpty
             case .workBuddy: !workBuddyCardModel.conversation.turns.isEmpty
             case .muse: !museChatModel.transcript.messages.isEmpty
+            case .dsh: !dshChatModel.conversation.turns.isEmpty
             case .navi: !naviConversation.model.turns.isEmpty
             }
             guard hasMessages else { return false }
@@ -1668,6 +1673,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 transcriptModel: transcriptModel,
                 chatModelDispatchModel: chatModelDispatchModel,
                 museChatModel: museChatModel,
+                dshChatModel: dshChatModel,
                 naviConversation: naviConversation,
                 collectionStatusModel: collectionStatusModel,
                 notionConnectionModel: notionConnectionCardModel,
