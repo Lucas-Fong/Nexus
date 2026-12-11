@@ -102,25 +102,41 @@ public enum FeishuTablePurpose: Sendable, Equatable {
     }
 }
 
-public enum FeishuDocumentDestination: CaseIterable, Equatable, Sendable {
+public enum FeishuDocumentDestination: CaseIterable, Hashable, Sendable {
     case collection
     case note
+    case meetingRecord
     case quickCapture
+
+    public init(notesAction: NotionQuickActionShortcutTarget) {
+        self = notesAction == .note ? .note : .meetingRecord
+    }
+
+    public var title: String {
+        switch self {
+        case .collection: "网页收藏"
+        case .note: "笔记"
+        case .meetingRecord: "会议纪要"
+        case .quickCapture: "速记"
+        }
+    }
 }
 
 public struct FeishuConfiguration: Codable, Equatable, Sendable {
     public let appID: String
-    public let appSecret: String
+    public private(set) var appSecret: String
     public let tableURL: String
-    public let folderURL: String
-    public let collectionFolderURL: String?
-    public let quickCaptureFolderURL: String?
+    public private(set) var folderURL: String
+    public private(set) var collectionFolderURL: String?
+    public private(set) var quickCaptureFolderURL: String?
+    private var meetingRecordFolderURL: String?
     public let fieldMapping: FeishuFieldMapping?
     public let noteTableURL: String?
     public let noteFieldMapping: FeishuFieldMapping?
-    private let personalCollectionFolderName: String?
-    private let personalNoteFolderName: String?
-    private let personalQuickCaptureFolderName: String?
+    private var personalCollectionFolderName: String?
+    private var personalNoteFolderName: String?
+    private var personalMeetingRecordFolderName: String?
+    private var personalQuickCaptureFolderName: String?
 
     public init(
         appID: String, appSecret: String, tableURL: String, folderURL: String, fieldMapping: FeishuFieldMapping? = nil,
@@ -151,15 +167,20 @@ public struct FeishuConfiguration: Codable, Equatable, Sendable {
 
     public var collectionEnabled: Bool { hasCredentials && FeishuTableLink(tableURL) != nil }
     public var notesEnabled: Bool { hasCredentials && FeishuTableLink(noteTableURL ?? "") != nil }
-    public var collectionDocumentsEnabled: Bool { hasCredentials && FeishuFolderLink(collectionFolderURL ?? "") != nil }
-    public var noteDocumentsEnabled: Bool { hasCredentials && FeishuFolderLink(folderURL) != nil }
-    public var meetingNotesEnabled: Bool { noteDocumentsEnabled }
-    public var quickCaptureDocumentsEnabled: Bool { hasCredentials && FeishuFolderLink(quickCaptureFolderURL ?? "") != nil }
+    public var collectionDocumentsEnabled: Bool { documentsEnabled(for: .collection) }
+    public var noteDocumentsEnabled: Bool { documentsEnabled(for: .note) }
+    public var meetingNotesEnabled: Bool { documentsEnabled(for: .meetingRecord) }
+    public var quickCaptureDocumentsEnabled: Bool { documentsEnabled(for: .quickCapture) }
+
+    public func documentsEnabled(for destination: FeishuDocumentDestination) -> Bool {
+        hasCredentials && documentFolderURL(for: destination).flatMap(FeishuFolderLink.init) != nil
+    }
 
     public func documentFolderURL(for destination: FeishuDocumentDestination) -> String? {
         switch destination {
         case .collection: collectionFolderURL
         case .note: folderURL
+        case .meetingRecord: meetingRecordFolderURL ?? folderURL
         case .quickCapture: quickCaptureFolderURL
         }
     }
@@ -168,21 +189,39 @@ public struct FeishuConfiguration: Codable, Equatable, Sendable {
         switch destination {
         case .collection: personalCollectionFolderName
         case .note: personalNoteFolderName
+        case .meetingRecord: meetingRecordFolderURL == nil ? personalNoteFolderName : personalMeetingRecordFolderName
         case .quickCapture: personalQuickCaptureFolderName
         }
     }
 
+    public func updatingAppSecret(_ secret: String) -> Self {
+        var configuration = self
+        configuration.appSecret = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+        return configuration
+    }
+
     public func selectingPersonalFolder(_ folder: FeishuPersonalFolder, for destination: FeishuDocumentDestination) -> Self {
-        .init(
-            appID: appID, appSecret: appSecret, tableURL: tableURL,
-            folderURL: destination == .note ? folder.url : folderURL, fieldMapping: fieldMapping,
-            noteTableURL: noteTableURL, noteFieldMapping: noteFieldMapping,
-            collectionFolderURL: destination == .collection ? folder.url : collectionFolderURL,
-            personalCollectionFolderName: destination == .collection ? folder.name : personalCollectionFolderName,
-            personalNoteFolderName: destination == .note ? folder.name : personalNoteFolderName,
-            quickCaptureFolderURL: destination == .quickCapture ? folder.url : quickCaptureFolderURL,
-            personalQuickCaptureFolderName: destination == .quickCapture ? folder.name : personalQuickCaptureFolderName
-        )
+        var configuration = self
+        switch destination {
+        case .collection:
+            configuration.collectionFolderURL = folder.url
+            configuration.personalCollectionFolderName = folder.name
+        case .note:
+            // Preserve an absent meeting target as an empty string when splitting the legacy shared folder.
+            if meetingRecordFolderURL == nil {
+                configuration.meetingRecordFolderURL = folderURL
+                configuration.personalMeetingRecordFolderName = personalNoteFolderName
+            }
+            configuration.folderURL = folder.url
+            configuration.personalNoteFolderName = folder.name
+        case .meetingRecord:
+            configuration.meetingRecordFolderURL = folder.url
+            configuration.personalMeetingRecordFolderName = folder.name
+        case .quickCapture:
+            configuration.quickCaptureFolderURL = folder.url
+            configuration.personalQuickCaptureFolderName = folder.name
+        }
+        return configuration
     }
 
     public func tableURL(for purpose: FeishuTablePurpose) -> String {

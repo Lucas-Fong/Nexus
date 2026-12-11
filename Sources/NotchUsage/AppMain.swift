@@ -499,7 +499,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func refreshFeishuConnectionStatus() {
         let configuration = try? feishuConfigurationStore.load()
-        notionConnectionCardModel.feishuNotesReady = configuration?.noteDocumentsEnabled == true
+        notionConnectionCardModel.feishuNotesReady = configuration?.noteDocumentsEnabled == true && configuration?.meetingNotesEnabled == true
     }
 
     private func launchFeishuNotesAction(
@@ -508,8 +508,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !isCreatingFeishuEntry else { return }
         overlay.dismissCardAfterAction()
         let isNote = kind == .note
+        let destination = FeishuDocumentDestination(notesAction: kind)
         guard let configuration = try? feishuConfigurationStore.load(),
-              configuration.noteDocumentsEnabled else {
+              configuration.documentsEnabled(for: destination) else {
             openPopupWorkspaceSettings(section: .feishu)
             return
         }
@@ -529,9 +530,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     showFeishuNotesAlert(message, detail: "已打开文档，可在飞书中补写。")
                 }
             } catch {
-                let destination = "文档文件夹"
                 let message = error is URLError || error as? FeishuError == .invalidResponse
-                    ? "创建状态未确认，请先检查飞书\(destination)。"
+                    ? "创建状态未确认，请先检查飞书\(destination.title)文件夹。"
                     : error.localizedDescription
                 notionConnectionCardModel.feishuActionStatus = message
                 showFeishuNotesAlert(isNote ? "无法完成飞书笔记创建" : "无法完成飞书会议纪要创建", detail: message)

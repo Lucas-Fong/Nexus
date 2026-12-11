@@ -373,7 +373,7 @@ public struct FeishuClient: Sendable {
         }
         let blocks = ((calendarContext?.blocks ?? []) + template).compactMap(Self.documentBlock)
         return try await writeDocument(
-            title: title, blocks: blocks, configuration: configuration, destination: .note
+            title: title, blocks: blocks, configuration: configuration, destination: .init(notesAction: kind)
         )
     }
 

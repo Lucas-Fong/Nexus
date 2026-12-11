@@ -403,10 +403,11 @@ private struct PopupWorkspaceSettingsView: View {
         case .collection:
             collectionSettingsSection
         case .notes:
+            let feishu = try? feishuConfigurationStore.load()
             WorkspaceNotesSettingsView(
                 notesProvider: preferenceBinding(\.notesProvider),
                 shortcuts: .init(meetingRecord: model.preferences.notionMeetingNotesShortcut, note: model.preferences.notionNoteShortcut),
-                hasFeishuNotesFolder: (try? feishuConfigurationStore.load())?.noteDocumentsEnabled ?? false,
+                hasFeishuNoteFolders: feishu?.noteDocumentsEnabled == true && feishu?.meetingNotesEnabled == true,
                 onMeetingShortcutChanged: onMeetingNotesShortcutChanged,
                 onNoteShortcutChanged: onNoteShortcutChanged
             )
@@ -430,7 +431,10 @@ private struct PopupWorkspaceSettingsView: View {
         case .feishu:
             FeishuConfigurationView(
                 store: feishuConfigurationStore,
-                onConfigurationChanged: onFeishuConfigurationChanged
+                onConfigurationChanged: {
+                    quickCaptureModel.refreshTargets()
+                    onFeishuConfigurationChanged()
+                }
             )
         case .flomo:
             FlomoConfigurationView(store: flomoConfigurationStore)
