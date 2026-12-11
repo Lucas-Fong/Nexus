@@ -4,8 +4,9 @@ import SwiftUI
 import NotchUsageCore
 
 @MainActor
-final class NaviConversation {
+final class NaviConversation: ObservableObject {
     let model = ChatModelDispatchModel()
+    @Published private(set) var availability = NaviDesktopBridge.availability()
     private let desktop = NaviDesktopBridge()
     private var anchor: NaviDesktopBridge.Anchor?
     private var task: Task<Void, Never>?
@@ -15,7 +16,16 @@ final class NaviConversation {
         model.modelName = "Navi"
     }
 
+    func refreshAvailability() {
+        let current = NaviDesktopBridge.availability()
+        guard availability != current else { return }
+        availability = current
+        if !model.isSending, !needsSendReview { model.errorMessage = nil }
+    }
+
     func send(_ prompt: String) -> Bool {
+        refreshAvailability()
+        guard availability == .ready else { return false }
         guard !model.isSending, !needsSendReview else { return false }
 
         model.errorMessage = nil
@@ -129,36 +139,55 @@ final class NaviConversation {
 struct NaviSettingsView: View {
     let preferences: PopupWorkspacePreferences
     let onChange: (Bool) -> Void
-    @State private var trusted = AXIsProcessTrusted()
-
-    private var installed: Bool {
-        NSWorkspace.shared.urlForApplication(withBundleIdentifier: NaviDesktopBridge.bundleIdentifier) != nil
-    }
+    @State private var availability = NaviDesktopBridge.availability()
+    @State private var connectionResult: String?
+    @State private var checking = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Toggle("在刘海浮层显示 Navi", isOn: Binding(get: { preferences.naviComposerEnabled }, set: { onChange($0) }))
-            Text(installed ? "通过本机已登录的 Navi 收发消息。" : "请先安装并登录 Navi 桌面端。")
+            Text(availability.message ?? "通过本机已登录的 Navi 收发消息。")
                 .foregroundStyle(.secondary)
             if preferences.naviComposerEnabled && !preferences.visibleConversationSources.contains(.navi) {
                 Text("在「显示 → 应用顺序」中将 Navi 移到前面。")
                     .foregroundStyle(.secondary)
             }
-            if trusted {
-                Label("辅助功能已授权", systemImage: "checkmark.circle")
+            if availability == .authorizationRequired {
+                Button("授权辅助功能") { NaviDesktopBridge.requestPermission() }
+                Text("请允许当前安装的 Nexus。可以在访达中定位这个应用。")
                     .foregroundStyle(.secondary)
-            } else {
-                Button("授权辅助功能") {
-                    NaviDesktopBridge.requestPermission()
-                    trusted = AXIsProcessTrusted()
-                }
-                Text("在「系统设置 → 隐私与安全性 → 辅助功能」允许 Nexus。")
+                Button("在访达定位 Nexus") { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
+            }
+            Button(checking ? "正在检查连接…" : "检查连接") {
+                Task { await checkConnection() }
+            }
+            .disabled(checking)
+            if let connectionResult {
+                Text(connectionResult)
                     .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("nexus-navi-connection-result")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            trusted = AXIsProcessTrusted()
+            availability = NaviDesktopBridge.availability()
+            connectionResult = nil
+        }
+    }
+
+    private func checkConnection() async {
+        availability = NaviDesktopBridge.availability()
+        guard availability == .ready else {
+            connectionResult = availability.message
+            return
+        }
+        checking = true
+        defer { checking = false }
+        do {
+            try await NaviDesktopBridge().checkConnection()
+            connectionResult = "已连接本机 Navi，聊天输入框可用。"
+        } catch {
+            connectionResult = error.localizedDescription
         }
     }
 }

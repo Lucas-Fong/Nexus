@@ -3,6 +3,13 @@ import NotchUsageCore
 @MainActor
 enum NaviDesktopTranscriptTests {
     static func run() {
+        TestCase.run("Navi reports the actual installation and permission requirements before sending") {
+            TestCase.expectEqual(NaviDesktopAvailability(installed: false, trusted: false, running: false), .notInstalled)
+            TestCase.expectEqual(NaviDesktopAvailability(installed: true, trusted: false, running: true), .authorizationRequired)
+            TestCase.expectEqual(NaviDesktopAvailability(installed: true, trusted: true, running: false), .notRunning)
+            TestCase.expectEqual(NaviDesktopAvailability(installed: true, trusted: true, running: true), .ready)
+        }
+
         TestCase.run("Navi reads the latest reply while the stop control is visible") {
             let snapshot = NaviDesktopTranscript.parse([
                 text("已完成的提问"), text("刚刚"), button("复制用户消息"),

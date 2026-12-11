@@ -21,6 +21,7 @@ struct ConversationTranscriptCard: View {
     let background: Color
     let fontSize: WorkspaceFontSize
     @Binding var selectsText: Bool
+    var notice: String?
     let onClose: () -> Void
     let onFocusTranscript: () -> Void
 
@@ -41,9 +42,16 @@ struct ConversationTranscriptCard: View {
             background: background,
             fontSize: fontSize,
             selectsText: $selectsText,
+            emptyMessage: notice == nil ? "发送消息后，回复会显示在这里。" : nil,
             onClose: onClose,
             onFocusTranscript: onFocusTranscript
         ) {
+            if let notice {
+                Text(notice)
+                    .foregroundStyle(status.state == .error || status.state == .warning ? .orange : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("nexus-navi-transcript-status")
+            }
             if let codexUsage {
                 HStack(spacing: 8) {
                     Text(codexUsage.remainingText)
@@ -114,6 +122,7 @@ struct ConversationTranscriptPanel<Header: View, Content: View>: View {
     let background: Color
     let fontSize: WorkspaceFontSize
     @Binding var selectsText: Bool
+    var emptyMessage: String? = "发送消息后，回复会显示在这里。"
     let onClose: () -> Void
     let onFocusTranscript: () -> Void
     @ViewBuilder let header: () -> Header
@@ -151,8 +160,7 @@ struct ConversationTranscriptPanel<Header: View, Content: View>: View {
                         Button("复制全部", action: copyTranscript)
                     }
             } else {
-                Text("发送消息后，回复会显示在这里。")
-                    .foregroundStyle(.secondary)
+                if let emptyMessage { Text(emptyMessage).foregroundStyle(.secondary) }
                 Spacer()
             }
         }

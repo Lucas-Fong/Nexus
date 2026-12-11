@@ -44,6 +44,20 @@ actor NaviDesktopBridge {
         let stop: AXUIElement?
     }
 
+    @MainActor
+    static func availability() -> NaviDesktopAvailability {
+        NaviDesktopAvailability(
+            installed: NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) != nil,
+            trusted: AXIsProcessTrusted(),
+            running: !NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).isEmpty
+        )
+    }
+
+    func checkConnection() async throws {
+        let pid = try await naviPID()
+        _ = try chat(pid)
+    }
+
     static func requestPermission() {
         let options = ["AXTrustedCheckOptionPrompt": true]
         _ = AXIsProcessTrustedWithOptions(options as CFDictionary)

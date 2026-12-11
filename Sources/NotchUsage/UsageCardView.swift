@@ -106,7 +106,7 @@ struct UsageCardView: View {
     @ObservedObject var chatModelDispatchModel: ChatModelDispatchModel
     @ObservedObject var museChatModel: MuseChatModel
     @ObservedObject var naviModel: ChatModelDispatchModel
-    private let naviConversation: NaviConversation
+    @ObservedObject var naviConversation: NaviConversation
     @ObservedObject var collectionStatusModel: CollectionStatusModel
     @ObservedObject var notionConnectionModel: NotionConnectionCardModel
     @ObservedObject var localCalendarModel: LocalCalendarModel
@@ -627,8 +627,8 @@ struct UsageCardView: View {
             state = museStatus
             detail = museChatModel.status
         case .navi:
-            state = naviModel.errorMessage == nil ? .ready : .error
-            detail = naviModel.errorMessage ?? naviModel.activityMessage ?? "使用本机 Navi 对话"
+            state = naviModel.errorMessage != nil ? .error : naviConversation.availability == .ready ? .ready : .warning
+            detail = naviNotice ?? "使用本机 Navi 对话"
         }
         if state != .error, isResponding(source) { return .init(state: .busy, detail: detail) }
         if state == .ready, transcriptModel.unreadSources.contains(source) {
@@ -906,9 +906,8 @@ struct UsageCardView: View {
             model: naviModel,
             isFocused: $naviComposerFocused,
             onSend: { prompt in
-                guard naviConversation.send(prompt) else { return false }
                 onTranscriptVisibilityChanged(.navi)
-                return true
+                return naviConversation.send(prompt)
             },
             onStop: naviConversation.stop,
             title: "Navi",
@@ -916,6 +915,14 @@ struct UsageCardView: View {
             inputPlaceholder: "给 Navi 发消息…",
             unavailablePlaceholder: "请打开并登录 Navi"
         )
+        .onAppear(perform: naviConversation.refreshAvailability)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            naviConversation.refreshAvailability()
+        }
+    }
+
+    private var naviNotice: String? {
+        naviModel.errorMessage ?? naviConversation.availability.message ?? naviModel.activityMessage
     }
 
     @ViewBuilder
@@ -950,6 +957,7 @@ struct UsageCardView: View {
                 background: cardBackground,
                 fontSize: fontSize,
                 selectsText: $transcriptModel.selectsText,
+                notice: source == .navi ? naviNotice : nil,
                 onClose: { onTranscriptVisibilityChanged(nil) },
                 onFocusTranscript: {
                     codexComposerFocused = false

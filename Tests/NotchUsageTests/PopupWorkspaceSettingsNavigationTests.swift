@@ -47,6 +47,8 @@ enum PopupWorkspaceSettingsNavigationTests {
             nil
         }
         TestCase.expectEqual(museIconResource, "muse")
+        TestCase.expectEqual(PopupWorkspaceSettingsSection.navi.sidebarIcon, .application(.navi))
+        TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.navi.bundledIconResourceName, "navi")
         TestCase.expectEqual(PopupWorkspaceSettingsSection.tickTick.sidebarIcon, .application(.tickTick))
         TestCase.expectEqual(PopupWorkspaceSettingsSection.notion.sidebarIcon, .application(.notion))
         TestCase.expectEqual(PopupWorkspaceSettingsSection.collection.sidebarIcon, .system("bookmark"))

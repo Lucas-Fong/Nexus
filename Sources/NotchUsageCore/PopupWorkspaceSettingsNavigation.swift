@@ -13,6 +13,7 @@ public enum PopupWorkspaceSettingsConnectedApplication: String, Equatable, Senda
     case codex
     case workBuddy
     case muse
+    case navi
     case tickTick
     case notion
     case feishu
@@ -23,6 +24,7 @@ public enum PopupWorkspaceSettingsConnectedApplication: String, Equatable, Senda
         case .codex: "codex"
         case .workBuddy: "workbuddy"
         case .muse: "muse"
+        case .navi: "navi"
         case .tickTick: "ticktick"
         case .notion: "notion"
         case .feishu: "feishu"
@@ -43,7 +45,7 @@ public enum PopupWorkspaceSettingsSidebarIcon: Equatable, Sendable {
             "chevron.left.forwardslash.chevron.right"
         case .application(.workBuddy):
             "person.2"
-        case .application(.muse):
+        case .application(.muse), .application(.navi):
             "bubble.left.and.bubble.right"
         case .application(.tickTick):
             "checklist"
@@ -101,7 +103,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .codex: .application(.codex)
         case .chatModel: .system("sparkles")
         case .muse: .application(.muse)
-        case .navi: .system("bubble.left.and.bubble.right")
+        case .navi: .application(.navi)
         case .workBuddy: .application(.workBuddy)
         case .tickTick: .application(.tickTick)
         case .calendar: .system("calendar")
