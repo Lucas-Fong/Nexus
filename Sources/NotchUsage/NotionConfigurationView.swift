@@ -76,12 +76,14 @@ struct NotionConfigurationView: View {
     }
 
     private var collectionFieldSettings: some View {
-        DisclosureGroup("收藏字段") {
+        let hasSelectedSource = collectionID(for: .collection) != nil
+        let isUsingManualSource = !hasSelectedSource && isSpecifyingCollectionSource
+        return DisclosureGroup("收藏字段") {
             VStack(alignment: .leading, spacing: 10) {
-                if isSpecifyingCollectionSource {
+                if isUsingManualSource {
                     collectionField("数据源 ID", placeholder: "粘贴 Notion 数据源链接或 UUID", text: $collectionFields.dataSourceID)
                 }
-                if collectionID(for: .collection) != nil || isSpecifyingCollectionSource {
+                if hasSelectedSource || isUsingManualSource {
                     collectionField("标题属性", placeholder: "Name", text: $collectionFields.titleProperty)
                     collectionField("链接属性", placeholder: "原链接", text: $collectionFields.linkProperty)
                     collectionField("原链接属性（可选）", placeholder: "原链接", text: $collectionFields.originalLinkProperty)
@@ -92,19 +94,21 @@ struct NotionConfigurationView: View {
                         }
                     }
                 }
-                Button(isSpecifyingCollectionSource ? "取消手动指定" : "手动指定数据源…") {
-                    if isSpecifyingCollectionSource {
-                        collectionFields = .init(store: collectionStore)
-                    } else {
-                        collectionFields.dataSourceID = ""
+                if !hasSelectedSource {
+                    Button(isUsingManualSource ? "取消手动指定" : "手动指定数据源…") {
+                        if isUsingManualSource {
+                            collectionFields = .init(store: collectionStore)
+                        } else {
+                            collectionFields.dataSourceID = ""
+                        }
+                        isSpecifyingCollectionSource.toggle()
+                        collectionMessage = nil
                     }
-                    isSpecifyingCollectionSource.toggle()
-                    collectionMessage = nil
+                    .buttonStyle(.link)
+                    .help("数据库未出现在列表时，可以手动指定数据源。")
                 }
-                .buttonStyle(.link)
-                .help("数据库未出现在列表时，可以手动指定数据源。")
             }
-            .id(isSpecifyingCollectionSource)
+            .id(isUsingManualSource)
             .padding(.top, 8)
         }
     }
@@ -261,7 +265,7 @@ struct NotionConfigurationView: View {
     }
 
     private func saveCollectionFields() {
-        let source = isSpecifyingCollectionSource ? collectionFields.dataSourceID : collection?.dataSourceID ?? ""
+        let source = collectionID(for: .collection) ?? (isSpecifyingCollectionSource ? collectionFields.dataSourceID : "")
         guard let id = NotionCollectionConfiguration.dataSourceID(from: source) else {
             collectionMessage = isSpecifyingCollectionSource ? "请填写有效的数据源 ID。" : "请先选择网页收藏数据库。"
             return
