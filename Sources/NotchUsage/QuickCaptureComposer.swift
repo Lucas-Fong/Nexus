@@ -208,7 +208,6 @@ struct QuickCaptureComposer: View {
     let saveShortcut: NotionMeetingNotesShortcut
     let activateEditor: () -> Bool
     let onClose: () -> Void
-    let onSettings: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: NotchCardLayout.composerSpacing) {
@@ -257,11 +256,6 @@ struct QuickCaptureComposer: View {
                         }
                     }
                     .accessibilityLabel("图片附件")
-                }
-                if !model.hasConfiguredDestination || model.imageDestinationUnsupported {
-                    Button("配置保存去向", action: onSettings)
-                        .buttonStyle(.link)
-                        .fixedSize()
                 }
                 if model.images.isEmpty { Spacer(minLength: 0) }
                 Button(action: model.save) {
