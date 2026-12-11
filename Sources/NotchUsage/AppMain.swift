@@ -371,7 +371,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        let item = StatusItemFactory.make(autosaveName: "com.lucasfong.codex-notch.status-item")
+        let bundleIdentifier = Bundle.main.bundleIdentifier ?? "com.lucasfong.codex-notch"
+        let item = StatusItemFactory.make(autosaveName: "\(bundleIdentifier).status-item")
 
         let menu = NSMenu()
         menu.addItem(withTitle: "立即刷新", action: #selector(refreshNow), keyEquivalent: "r")

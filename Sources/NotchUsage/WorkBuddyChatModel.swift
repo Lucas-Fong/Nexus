@@ -38,7 +38,8 @@ final class WorkBuddyCardModel: ObservableObject {
               let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
         else { return false }
 
-        let directory = support.appendingPathComponent("Nexus/WorkBuddy", isDirectory: true)
+        let directory = NexusStorageLocation.directory(in: support)
+            .appendingPathComponent("WorkBuddy", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         } catch {

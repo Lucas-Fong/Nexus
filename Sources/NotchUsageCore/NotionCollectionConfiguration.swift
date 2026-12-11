@@ -213,7 +213,7 @@ enum NexusPrivateJSONFileError: Error, Equatable, Sendable {
 
 /// Common file primitive for Nexus-owned JSON settings. It never accepts direct file paths.
 struct NexusPrivateJSONFile: Sendable {
-    private static let directoryName = "Nexus"
+    private static let directoryName = NexusStorageLocation.directoryName
 
     private let applicationSupportRoot: URL
     private let fileName: String

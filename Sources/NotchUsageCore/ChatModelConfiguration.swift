@@ -116,7 +116,8 @@ public struct ChatModelConfigurationStore: Sendable {
 
     public init(directory: URL? = nil) {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let directory = directory ?? support.appendingPathComponent("Nexus/ChatModel", isDirectory: true)
+        let directory = directory ?? NexusStorageLocation.directory(in: support)
+            .appendingPathComponent("ChatModel", isDirectory: true)
         fileURL = directory.appendingPathComponent("configuration.json")
     }
 

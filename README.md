@@ -20,10 +20,10 @@ Codex 区域可直接输入并发送新任务，默认工作目录为 `~/Documen
 
 ```bash
 bash Scripts/build-app.sh
-open "$HOME/Applications/Nexus.app"
+open "$HOME/Applications/Nexus 试用版.app"
 ```
 
-默认会安装到当前用户的 `~/Applications/Nexus.app`，避免 Documents 的文件提供商改写应用签名。若需要改用其他位置，可在运行构建脚本前设置 `CODEX_NOTCH_APP_PATH` 为目标 `.app` 的绝对路径。应用不会出现在 Dock；状态菜单提供“立即刷新”“打开 Codex”“配置弹出工作台…”和“退出 Nexus”。
+默认会安装到当前用户的 `~/Applications/Nexus 试用版.app`，避免 Documents 的文件提供商改写应用签名。若需要改用其他位置，可在运行构建脚本前设置 `CODEX_NOTCH_APP_PATH` 为目标 `.app` 的绝对路径。应用不会出现在 Dock；状态菜单提供“立即刷新”“打开 Codex”“配置弹出工作台…”和“退出 Nexus”。
 
 ### 发布版本号
 
@@ -125,4 +125,4 @@ CodeBuddy 状态检测仅读取本机 `codebuddy --version` 的输出。模型�
 
 ## 卸载
 
-在状态菜单或配置中心中退出应用，然后删除 `~/Applications/Nexus.app` 即可。该应用不安装登录项。可在卸载前通过设置页清除对话模型配置或断开滴答清单。
+在状态菜单或配置中心中退出应用，然后删除 `~/Applications/Nexus 试用版.app` 即可。该应用不安装登录项。可在卸载前通过设置页清除对话模型配置或断开滴答清单。

@@ -3,7 +3,8 @@ set -euo pipefail
 
 project_dir=$(cd "$(dirname "$0")/.." && pwd)
 binary_path="$project_dir/.build/release/NotchUsage"
-app_path="${CODEX_NOTCH_APP_PATH:-$HOME/Applications/Nexus.app}"
+bundle_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$project_dir/Resources/Info.plist")
+app_path="${CODEX_NOTCH_APP_PATH:-$HOME/Applications/$bundle_name.app}"
 
 swift build --package-path "$project_dir" -c release
 
