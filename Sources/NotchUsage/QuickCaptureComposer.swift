@@ -309,11 +309,14 @@ struct QuickCaptureComposer: View {
             Button {
                 model.removeImage(image.id)
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 6, weight: .semibold))
-                    .foregroundStyle(.black.opacity(0.8))
+                Circle()
+                    .fill(Color(white: 0.72))
                     .frame(width: 11, height: 11)
-                    .background(Color(white: 0.72), in: Circle())
+                    .overlay {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 6, weight: .semibold))
+                            .foregroundStyle(.black.opacity(0.8))
+                    }
                     .frame(width: 14, height: 14, alignment: .topTrailing)
                     .contentShape(Rectangle())
             }
