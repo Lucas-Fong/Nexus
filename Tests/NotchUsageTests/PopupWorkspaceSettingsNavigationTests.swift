@@ -13,6 +13,10 @@ enum PopupWorkspaceSettingsNavigationTests {
         TestCase.run("连接类应用使用固定的随包图标资源") {
             connectedApplicationsUseBundledIconAssets()
         }
+        TestCase.run("CodeBuddy 入口显示 CLI 名称与终端图标") {
+            TestCase.expectEqual(PopupWorkspaceSettingsSection.workBuddy.rawValue, "CodeBuddy")
+            TestCase.expectEqual(PopupWorkspaceSettingsSection.workBuddy.sidebarIcon, .system("terminal"))
+        }
         TestCase.run("对话模型是独立的应用设置入口") {
             chatModelIsAnIndependentApplicationSetting()
         }
@@ -40,7 +44,6 @@ enum PopupWorkspaceSettingsNavigationTests {
     private static func connectedApplicationsUseNativeIconIdentifiers() {
         TestCase.expectEqual(PopupWorkspaceSettingsSection.codex.sidebarIcon, .application(.codex))
         TestCase.expectEqual(PopupWorkspaceSettingsSection.chatModel.sidebarIcon, .system("sparkles"))
-        TestCase.expectEqual(PopupWorkspaceSettingsSection.workBuddy.sidebarIcon, .application(.workBuddy))
         let museIconResource: String? = if case let .application(application) = PopupWorkspaceSettingsSection.muse.sidebarIcon {
             application.bundledIconResourceName
         } else {
@@ -54,7 +57,6 @@ enum PopupWorkspaceSettingsNavigationTests {
 
     private static func connectedApplicationsUseBundledIconAssets() {
         TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.codex.bundledIconResourceName, "codex")
-        TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.workBuddy.bundledIconResourceName, "workbuddy")
         TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.tickTick.bundledIconResourceName, "ticktick")
         TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.notion.bundledIconResourceName, "notion")
         let cuboxIconResource: String? = if case let .application(application) = PopupWorkspaceSettingsSection.cubox.sidebarIcon {

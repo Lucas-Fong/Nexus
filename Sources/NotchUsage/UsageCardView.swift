@@ -1205,10 +1205,10 @@ struct UsageCardView: View {
             isFocused: $workBuddyComposerFocused,
             onSend: sendWorkBuddy,
             onStop: workBuddyModel.stop,
-            title: "WorkBuddy",
+            title: PopupWorkspaceSettingsSection.workBuddy.rawValue,
             fontSize: preferences.fontSize(for: .workBuddy),
-            inputPlaceholder: "给 WorkBuddy 发消息…",
-            unavailablePlaceholder: "WorkBuddy CLI 可用后开始对话"
+            inputPlaceholder: "给 CodeBuddy 发消息…",
+            unavailablePlaceholder: "CodeBuddy CLI 可用后开始对话"
         )
         .accessibilityIdentifier("nexus-workbuddy-composer")
     }

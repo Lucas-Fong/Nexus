@@ -11,11 +11,11 @@ public enum WorkBuddyChatError: LocalizedError, Sendable {
 
     public var errorDescription: String? {
         switch self {
-        case .missingCLI: "未找到 WorkBuddy CLI"
-        case .launchFailed: "无法启动 WorkBuddy CLI"
-        case .loginRequired: "请先在 WorkBuddy CLI 中登录"
-        case .failed: "WorkBuddy 回复中断，可以重试"
-        case .timedOut: "WorkBuddy 长时间无响应，可以重试"
+        case .missingCLI: "未找到 CodeBuddy CLI"
+        case .launchFailed: "无法启动 CodeBuddy CLI"
+        case .loginRequired: "请先在 CodeBuddy CLI 中登录"
+        case .failed: "CodeBuddy 回复中断，可以重试"
+        case .timedOut: "CodeBuddy 长时间无响应，可以重试"
         case .stopped: "已停止本轮"
         }
     }

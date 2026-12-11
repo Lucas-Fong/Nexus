@@ -94,13 +94,13 @@ public struct WorkBuddyConnectionChecker: Sendable {
     private static func failureMessage(for error: WorkBuddyConnectionError) -> String {
         switch error {
         case .cliNotFound:
-            "未找到 WorkBuddy CLI"
+            "未找到 CodeBuddy CLI"
         case .processFailed:
-            "WorkBuddy CLI 未响应"
+            "CodeBuddy CLI 未响应"
         case .timedOut:
-            "WorkBuddy CLI 状态检查超时"
+            "CodeBuddy CLI 状态检查超时"
         case .invalidResponse:
-            "WorkBuddy CLI 返回无效版本"
+            "CodeBuddy CLI 返回无效版本"
         }
     }
 

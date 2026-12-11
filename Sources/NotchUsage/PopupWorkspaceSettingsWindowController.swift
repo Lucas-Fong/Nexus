@@ -92,11 +92,11 @@ enum WorkBuddyConnectionState: Equatable {
     var detail: String {
         switch self {
         case .unchecked:
-            "尚未检测本机 WorkBuddy CLI。"
+            "尚未检测本机 CodeBuddy CLI。"
         case .checking:
             "正在执行只读的 CLI 版本检测。"
         case let .available(version):
-            "检测到 WorkBuddy CLI \(version)；这不代表账户或积分授权。"
+            "检测到 CodeBuddy CLI \(version)；这不代表账户或积分授权。"
         case let .unavailable(message):
             "\(message)。未读取登录状态或账户数据。"
         }
@@ -536,13 +536,16 @@ private struct PopupWorkspaceSettingsView: View {
     }
 
     private var workBuddySettingsSection: some View {
-        GroupBox("WorkBuddy") {
+        GroupBox(PopupWorkspaceSettingsSection.workBuddy.rawValue) {
             VStack(alignment: .leading, spacing: 12) {
                 workBuddyConnection
                 Divider()
-                Toggle("在工作台显示 WorkBuddy 对话", isOn: preferenceBinding(\.workBuddyStatusEnabled))
+                Toggle("在工作台显示 CodeBuddy 对话", isOn: preferenceBinding(\.workBuddyStatusEnabled))
                 Divider()
-                WorkspaceDefaultModelPicker(platform: "WorkBuddy", selection: preferenceBinding(\.workBuddyDefaultModel)) {
+                WorkspaceDefaultModelPicker(
+                    platform: PopupWorkspaceSettingsSection.workBuddy.rawValue,
+                    selection: preferenceBinding(\.workBuddyDefaultModel)
+                ) {
                     try await WorkBuddyModelCatalog().fetch()
                 }
             }
@@ -626,7 +629,7 @@ private struct PopupWorkspaceSettingsView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("WorkBuddy 本机状态")
+                    Text("CodeBuddy 本机状态")
                         .font(.headline)
                     Text(model.workBuddyConnectionState.detail)
                         .font(.caption)
