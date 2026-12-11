@@ -773,6 +773,7 @@ struct UsageCardView: View {
             chatRecordButton(source)
             if source == .codex { openCodexButton }
             if source == .muse { openMuseButton }
+            if source == .navi { openNaviButton }
             if source == .chatModel {
                 Button(action: onOpenChatModelSettings) {
                     Label("配置模型", systemImage: "gearshape")
@@ -799,6 +800,14 @@ struct UsageCardView: View {
         }
         .fixedSize()
         .help(codexDesktopURL == nil ? "打开 Codex 桌面端" : "在 Codex 桌面端打开当前对话")
+    }
+
+    private var openNaviButton: some View {
+        Button(action: openNaviDesktop) {
+            Label("打开 Navi", systemImage: "arrow.up.right.square")
+        }
+        .fixedSize()
+        .help("打开本机 Navi 桌面端")
     }
 
     private var openMuseButton: some View {
@@ -994,6 +1003,21 @@ struct UsageCardView: View {
         } else {
             codexDispatchModel.toolbarStatus = "无法打开 Codex 桌面端"
         }
+    }
+
+    private func openNaviDesktop() {
+        let workspace = NSWorkspace.shared
+        guard let application = workspace.urlForApplication(withBundleIdentifier: NaviDesktopBridge.bundleIdentifier) else {
+            naviConversation.refreshAvailability()
+            onOpenNaviSettings()
+            return
+        }
+        guard workspace.open(application) else {
+            naviModel.errorMessage = "无法打开本机 Navi 桌面端。"
+            onTranscriptVisibilityChanged(.navi)
+            return
+        }
+        onActionTriggered()
     }
 
     private func openMuseConversation() {
