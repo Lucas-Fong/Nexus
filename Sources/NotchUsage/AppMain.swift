@@ -196,7 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var tickTickSettingsWindow: TickTickSettingsWindowController?
     private var popupWorkspaceSettingsWindow: PopupWorkspaceSettingsWindowController?
     private var codexDirectoryPanel: NSOpenPanel?
-    private var codexAttachmentPanel: NSOpenPanel?
+    private var chatAttachmentPanel: NSOpenPanel?
     private var isChoosingCodexDirectory = false
 
     override init() {
@@ -1481,7 +1481,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showsTickTickContent: showsTickTickContent,
             hasCollectionStatus: collectionStatusModel.state.showsBottomStatus,
             calendarEventCount: WorkspaceCalendarEvent.upcoming(in: events).count,
-            showsCodexAttachmentRow: activeChat == .codex && codexDispatchModel.showsAttachmentRow
+            showsChatAttachmentRow: activeChat.flatMap { chatAttachmentDraft(for: $0) }?.wrappedValue.isVisible == true
         )
     }
 
@@ -1712,7 +1712,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     guard let self else { return false }
                     return await self.sendCodexTask(prompt, attachments: attachments)
                 },
-                onChooseCodexAttachments: { [weak self] in self?.chooseCodexAttachments() },
+                onChooseChatAttachments: { [weak self] source in self?.chooseChatAttachments(for: source) },
                 onSendChatModel: { [weak self] prompt in self?.sendChatModelMessage(prompt) ?? false },
                 onStopChatModel: { [weak self] in self?.stopChatModelReply() },
                 onNewChatModelConversation: { [weak self] in self?.resetChatModelConversation() },
@@ -1747,7 +1747,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func selectCodexDirectory(isDefault: Bool) {
-        guard !isChoosingCodexDirectory, codexAttachmentPanel == nil else { return }
+        guard !isChoosingCodexDirectory, chatAttachmentPanel == nil else { return }
         isChoosingCodexDirectory = true
         overlay.setModalInteractionActive(true)
         let panel = preparedCodexDirectoryPanel()
@@ -1771,24 +1771,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func chooseCodexAttachments() {
-        guard codexAttachmentPanel == nil, !isChoosingCodexDirectory else { return }
+    private func chatAttachmentDraft(for source: WorkspaceTranscriptSource) -> Binding<WorkspaceAttachmentDraft>? {
+        switch source {
+        case .codex:
+            Binding(get: { self.codexDispatchModel.attachmentDraft }, set: { self.codexDispatchModel.attachmentDraft = $0 })
+        case .dsh:
+            Binding(get: { self.dshChatModel.conversation.attachmentDraft }, set: { self.dshChatModel.conversation.attachmentDraft = $0 })
+        case .navi:
+            Binding(get: { self.naviConversation.model.attachmentDraft }, set: { self.naviConversation.model.attachmentDraft = $0 })
+        case .chatModel, .workBuddy, .muse: nil
+        }
+    }
+
+    private func chooseChatAttachments(for source: WorkspaceTranscriptSource) {
+        guard chatAttachmentPanel == nil, !isChoosingCodexDirectory,
+              let draft = chatAttachmentDraft(for: source) else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
-        panel.message = "为 Codex 消息选择附件"
+        let title = source == .dsh ? "DSH" : source.settingsSection.rawValue
+        panel.message = "为 \(title) 消息选择附件"
         panel.prompt = "添加"
-        codexAttachmentPanel = panel
+        chatAttachmentPanel = panel
         overlay.setModalInteractionActive(true)
         NSApp.activate(ignoringOtherApps: true)
         panel.begin { [weak self] result in
             Task { @MainActor in
-                guard let self, let panel = self.codexAttachmentPanel else { return }
-                if result == .OK { self.codexDispatchModel.addAttachments(panel.urls) }
-                self.codexAttachmentPanel = nil
+                guard let self, let panel = self.chatAttachmentPanel else { return }
+                if result == .OK { draft.wrappedValue.add(panel.urls) }
+                self.chatAttachmentPanel = nil
                 self.overlay.restoreChatComposerAfterModal()
-                self.codexDispatchModel.attachmentPickerReturnID = UUID()
+                draft.wrappedValue.pickerReturnID = UUID()
             }
         }
     }

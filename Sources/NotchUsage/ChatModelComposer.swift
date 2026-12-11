@@ -19,6 +19,7 @@ final class ChatModelDispatchModel: ObservableObject {
         }
     }
     @Published var draft = ""
+    @Published var attachmentDraft = WorkspaceAttachmentDraft()
     @Published var isSending = false
     @Published var isStopping = false
     @Published var errorMessage: String?

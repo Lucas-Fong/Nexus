@@ -4,6 +4,18 @@ import NotchUsageCore
 @MainActor
 enum DSHTaskRunnerTests {
     static func run() async {
+        TestCase.run("DSH 将可读取附件精确加入本轮任务，并拒绝已经删除的文件") {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("DSH 附件 \(UUID().uuidString).txt")
+            try Data("fixture".utf8).write(to: file)
+            defer { try? FileManager.default.removeItem(at: file) }
+            TestCase.expectEqual(try DSHChatAttachments.task(prompt: "核对内容", files: []), "核对内容")
+            let task = try DSHChatAttachments.task(prompt: "核对内容", files: [file, file])
+            let paths = try JSONDecoder().decode([String].self, from: Data(task.split(separator: "\n").last!.utf8))
+            TestCase.expectEqual(paths, [file.path])
+            try FileManager.default.removeItem(at: file)
+            TestCase.expectEqual((try? DSHChatAttachments.task(prompt: "核对内容", files: [file])) == nil, true)
+        }
+
         TestCase.run("DSH 配置会将 profile、JSON 模式和附加参数置于任务之前") {
             var configuration = DSHConfiguration(profile: "headless")
             configuration.extraArguments = "--patch /tmp/dsh.yml"

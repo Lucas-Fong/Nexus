@@ -17,6 +17,7 @@ final class DSHChatModel: ObservableObject {
     private let runner = DSHTaskRunner()
     private let connectionRunner = DSHTaskRunner()
     private let desktopDispatcher = DSHDesktopTaskDispatcher(automation: DSHDesktopAccessibilityBridge())
+    private var submittedAttachments: [URL] = []
     private var incomingSessionID: String?
     private var replyDeadline: Task<Void, Never>?
     private var connectionDeadline: Task<Void, Never>?
@@ -43,12 +44,19 @@ final class DSHChatModel: ObservableObject {
         connectionDetail = available ? "已找到 DSH CLI，尚未测试模型回复" : "尚未找到可执行的 DSH CLI"
     }
 
-    func send(_ prompt: String) -> Bool {
+    func send(_ prompt: String, attachments: [URL]) -> Bool {
         guard !conversation.isSending, !isOpeningDesktop, conversation.modelName != nil else { return false }
-        let turn = ChatModelTurn(prompt: prompt)
+        let turn = ChatModelTurn(prompt: prompt, attachmentNames: attachments.map(\.lastPathComponent))
+        let task: String
+        do {
+            task = try DSHChatAttachments.task(prompt: prompt, files: attachments)
+        } catch {
+            conversation.errorMessage = error.localizedDescription
+            return false
+        }
         do {
             try runner.run(
-                task: prompt, configuration: configuration, permissionMode: .readOnly,
+                task: task, configuration: configuration, permissionMode: .readOnly,
                 sessionID: sessionID, useHarnessCredentials: configuration.apiKeyFile.isEmpty
             ) {
                 [weak self] event in
@@ -65,6 +73,7 @@ final class DSHChatModel: ObservableObject {
             conversation.turns.removeLast()
         }
         conversation.turns.append(turn)
+        submittedAttachments = attachments
         conversation.errorMessage = nil
         desktopHandoffStatus = nil
         conversation.isSending = true
@@ -75,6 +84,17 @@ final class DSHChatModel: ObservableObject {
             guard !Task.isCancelled, let self else { return }
             stop()
             replyStatus = "等待 DSH 回复超时"
+        }
+        return true
+    }
+
+    func retry() -> Bool {
+        guard let turn = conversation.turns.last, !turn.completed else { return false }
+        let attachments = submittedAttachments
+        guard send(turn.prompt, attachments: attachments) else { return false }
+        if conversation.draft == turn.prompt && conversation.attachmentDraft.files == attachments {
+            conversation.draft = ""
+            conversation.attachmentDraft.clear()
         }
         return true
     }
@@ -103,6 +123,10 @@ final class DSHChatModel: ObservableObject {
                 connectionState = .error
                 connectionDetail = DSHErrorPresentation.message(for: error)
                 conversation.errorMessage = connectionDetail
+                if conversation.draft.isEmpty && conversation.attachmentDraft.files.isEmpty {
+                    conversation.draft = conversation.turns[index].prompt
+                    conversation.attachmentDraft.restore(submittedAttachments)
+                }
             }
             finishReply()
             replyStatus = nil
@@ -128,6 +152,7 @@ final class DSHChatModel: ObservableObject {
     func reset() {
         stop()
         sessionID = nil
+        submittedAttachments = []
         conversation.turns = []
         desktopHandoffStatus = nil
         conversation.errorMessage = nil

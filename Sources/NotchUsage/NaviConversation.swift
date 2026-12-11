@@ -22,7 +22,7 @@ final class NaviConversation: ObservableObject {
         if !model.isSending, !needsSendReview { model.errorMessage = nil }
     }
 
-    func send(_ prompt: String) -> Bool {
+    func send(_ prompt: String, attachments: [URL]) -> Bool {
         refreshAvailability()
         guard availability == .ready else { return false }
         guard !model.isSending, !needsSendReview else { return false }
@@ -30,7 +30,7 @@ final class NaviConversation: ObservableObject {
         model.errorMessage = nil
         model.activityMessage = "正在发送给 Navi…"
         model.isSending = true
-        model.turns.append(ChatModelTurn(prompt: prompt))
+        model.turns.append(ChatModelTurn(prompt: prompt, attachmentNames: attachments.map(\.lastPathComponent)))
         task = Task {
             var confirmed = false
             defer {
@@ -41,7 +41,7 @@ final class NaviConversation: ObservableObject {
             }
 
             do {
-                let turn = try await desktop.send(prompt, after: anchor)
+                let turn = try await desktop.send(prompt, attachments: attachments, after: anchor)
                 anchor = turn
                 confirmed = true
                 try await follow(turn)
@@ -54,10 +54,16 @@ final class NaviConversation: ObservableObject {
                         model.turns.removeLast()
                     }
                     if model.draft.isEmpty { model.draft = prompt }
+                    model.attachmentDraft.restore(attachments)
                 }
             }
         }
         return true
+    }
+
+    func checkDesktopConversation() async throws {
+        guard let anchor else { return }
+        _ = try await desktop.snapshot(for: anchor)
     }
 
     func stop() {

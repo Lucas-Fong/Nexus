@@ -26,6 +26,19 @@ enum NaviDesktopTranscriptTests {
             TestCase.expectEqual(snapshot.matches(turnCount: 2, latestPrompt: "另一段对话"), false)
         }
 
+        TestCase.run("Navi separates the attached file metadata from the prompt and reads a nested reply") {
+            let snapshot = NaviDesktopTranscript.parse([
+                group([text("10:25"), group([text("用户")]), group([text("请读测试附件")]),
+                       text("测试 附件.txt"), text("24 B"), text("刚刚"), button("复制用户消息")]),
+                group([button("Navi 回顾了 2 条历史"),
+                       group([group([]), group([text("Navi")]), group([text("验收码已读出")]),
+                              button("分享链接"), button("复制 Markdown"), text("刚刚")])]),
+                button("发送")
+            ])
+            TestCase.expectEqual(snapshot.matches(turnCount: 1, latestPrompt: "请读测试附件"), true)
+            TestCase.expectEqual(snapshot.turns.last?.reply, "验收码已读出")
+        }
+
         TestCase.run("Stopping Navi preserves the turn for a follow-up") {
             let stopped = NaviDesktopTranscript.parse([
                 group([text("请继续")]), text("刚刚"), button("复制用户消息"),

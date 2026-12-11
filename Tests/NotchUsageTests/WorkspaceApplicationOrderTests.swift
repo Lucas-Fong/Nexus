@@ -73,7 +73,7 @@ enum WorkspaceApplicationOrderTests {
             preferences.moveSection(.aiChat, by: -1)
             preferences.moveSection(.calendar, by: Int.max)
             preferences.moveConversation(.codex, by: Int.min)
-            preferences.moveConversation(.dsh, by: 1)
+            preferences.moveConversation(.navi, by: 1)
             TestCase.expectEqual(preferences.sectionOrder, [.aiChat, .tickTick, .notion, .calendar])
             TestCase.expectEqual(preferences.conversationOrder, [.codex, .chatModel, .workBuddy, .muse, .dsh, .navi])
             preferences.moveSection(.tickTick, by: -1)

@@ -27,7 +27,7 @@ public struct NotchCardLayout: Equatable, Sendable {
     public static let aiChatToolbarHeight: CGFloat = 18
     public static let aiChatSpacing: CGFloat = 5
     public static let aiChatSectionHeight = aiChatTabsHeight + composerHeight + aiChatToolbarHeight + aiChatSpacing * 2
-    public static let codexAttachmentRowHeight: CGFloat = 24
+    public static let chatAttachmentRowHeight: CGFloat = 24
     public static let notionQuickNoteFooterHeight: CGFloat = 20
     // The native button includes vertical chrome around its 20pt label.
     public static let notionQuickNoteButtonHeight: CGFloat = 28
@@ -69,7 +69,7 @@ public struct NotchCardLayout: Equatable, Sendable {
         showsTickTickContent: Bool = true,
         hasCollectionStatus: Bool = false,
         calendarEventCount: Int = 0,
-        showsCodexAttachmentRow: Bool = false
+        showsChatAttachmentRow: Bool = false
     ) -> NotchCardLayout {
         let preferences = preferences.normalized
         let sections = preferences.workspaceCardSections
@@ -95,8 +95,8 @@ public struct NotchCardLayout: Equatable, Sendable {
                 let hasTabs = !preferences.visibleConversationSources.isEmpty
                 let summaryHeight = preferences.showsCodexSummary ? Self.compactCodexSummaryHeight : 0
                 let spacing = hasTabs && preferences.showsCodexSummary ? Self.cardSectionSpacing : 0
-                let attachmentHeight = showsCodexAttachmentRow && preferences.visibleConversationSources.contains(.codex)
-                    ? Self.codexAttachmentRowHeight + Self.aiChatSpacing : 0
+                let attachmentHeight = showsChatAttachmentRow && hasTabs
+                    ? Self.chatAttachmentRowHeight + Self.aiChatSpacing : 0
                 return height + summaryHeight + spacing + attachmentHeight + (hasTabs ? Self.aiChatSectionHeight : 0)
             case .tickTick:
                 return height + taskHeight

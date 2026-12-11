@@ -1,11 +1,14 @@
 import AppKit
+import Carbon
 import ApplicationServices
 import Foundation
 import NotchUsageCore
 import OSLog
 
 enum NaviDesktopError: LocalizedError {
-    case permission, notRunning, noChat, busy, existingDraft, switched, couldNotStart, couldNotWrite, notConfirmed
+    case permission, notRunning, noChat, busy, existingDraft, switched, couldNotStart, couldNotWrite, backgroundFocusChanged, notConfirmed
+
+    case attachmentPermission, attachmentRejected(String)
 
     var errorDescription: String? {
         switch self {
@@ -16,13 +19,16 @@ enum NaviDesktopError: LocalizedError {
         case .existingDraft: "Navi 里有未发送的草稿，请先处理后再发送"
         case .switched: "Navi 已切到其他会话。请打开原会话，或在 Nexus 发起新对话"
         case .couldNotStart: "Navi 未能创建新对话"
-        case .couldNotWrite: "未能写入 Navi 输入框，消息保留在 Nexus"
+        case .couldNotWrite: "Navi 未接受后台输入，消息已保留在 Nexus"
+        case .backgroundFocusChanged: "Navi 请求切换到前台，消息已保留在 Nexus"
+        case .attachmentPermission: "Navi 需要辅助功能权限来选择附件。请在 Nexus 的应用权限中检查授权"
+        case .attachmentRejected(let name): "Navi 未确认添加“\(name)”。请检查文件类型、大小和 Navi 的当前草稿"
         case .notConfirmed: "Navi 未确认发送。请先查看 Navi 的会话记录"
         }
     }
 }
 
-/// Uses targeted accessibility actions. No application activation, synthetic keyboard events or clipboard access.
+/// Text turns use targeted accessibility actions. Selecting files uses Navi’s native file picker.
 actor NaviDesktopBridge {
     static let bundleIdentifier = "ai.entverse.navi"
     private let logger = Logger(subsystem: "com.lucasfong.codex-notch", category: "NaviChat")
@@ -38,6 +44,7 @@ actor NaviDesktopBridge {
 
     private struct Chat {
         let application: AXUIElement
+        let interface: AXUIElement
         let region: AXUIElement
         let input: AXUIElement
         let send: AXUIElement?
@@ -58,15 +65,22 @@ actor NaviDesktopBridge {
         _ = try chat(pid)
     }
 
-    func send(_ prompt: String, after anchor: Anchor?) async throws -> Anchor {
+    func send(_ prompt: String, attachments: [URL], after anchor: Anchor?) async throws -> Anchor {
         let pid = try await naviPID()
+        let previous = attachments.isEmpty ? nil : await MainActor.run { NSWorkspace.shared.frontmostApplication }
+        defer { if let previous { Self.restoreFocus(previous, from: pid) } }
         var chat = try await foregroundChecked("locate", pid: pid) { try self.chat(pid) }
         guard chat.stop == nil else { throw NaviDesktopError.busy }
-        guard normalized(draft(in: chat.input)).isEmpty else { throw NaviDesktopError.existingDraft }
+        guard openFileSheet(chat.application) == nil, normalized(draft(in: chat.input)).isEmpty,
+              attachmentControls(in: chat).isEmpty else { throw NaviDesktopError.existingDraft }
+        for file in attachments where !CodexChatAttachments.isReadableFile(file) {
+            throw NaviDesktopError.attachmentRejected(file.lastPathComponent)
+        }
+        if !attachments.isEmpty, !CGPreflightPostEventAccess() { throw NaviDesktopError.attachmentPermission }
         if let anchor {
             guard anchor.matches(transcript(in: chat)) else { throw NaviDesktopError.switched }
         } else {
-            guard let newChat = find(in: chat.application, limit: 180, where: { self.button($0, "新对话") }) else {
+            guard let newChat = find(in: chat.interface, limit: 180, where: { self.button($0, "新对话") }) else {
                 throw NaviDesktopError.couldNotStart
             }
             guard await foregroundChecked("new", pid: pid, operation: { self.press(newChat) }) else {
@@ -85,27 +99,54 @@ actor NaviDesktopBridge {
             guard opened else { throw NaviDesktopError.couldNotStart }
         }
 
+        if !attachments.isEmpty {
+            try await Self.activateNavi(pid)
+            try await Task.sleep(for: .milliseconds(150))
+            chat = try await attach(attachments, in: chat, pid: pid, after: anchor)
+        }
+
         let expected = Anchor(count: (anchor?.count ?? 0) + 1, prompt: prompt)
         let composer = chat.input
+        let wasForeground = await isForeground(pid)
+        let focused = await foregroundChecked("focus composer", pid: pid) {
+            AXUIElementSetAttributeValue(composer, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
+        }
+        logger.notice("Navi composer AX focus accepted=\(focused)")
+        let isNowForeground = await isForeground(pid)
+        guard wasForeground || !isNowForeground else { throw NaviDesktopError.backgroundFocusChanged }
+
         let wrote = await foregroundChecked("input", pid: pid) {
             AXUIElementSetAttributeValue(composer, kAXValueAttribute as CFString, prompt as CFString) == .success
         }
         guard wrote else { throw NaviDesktopError.couldNotWrite }
 
-        var sent = false
+        var attemptedSend = false
+        var matchedDraft = false
+        var enabledSend = false
         for _ in 0..<15 {
             try await Task.sleep(for: .milliseconds(100))
             guard let current = try? self.chat(pid) else { continue }
             let visible = transcript(in: current)
             guard anchor?.matches(visible) ?? visible.turns.isEmpty else { throw NaviDesktopError.switched }
+            let matchesDraft = normalized(draft(in: current.input)) == normalized(prompt)
+            matchedDraft = matchedDraft || matchesDraft
             guard current.stop == nil, let send = current.send, enabled(send) else { continue }
-            guard normalized(draft(in: current.input)) == normalized(prompt) else {
-                throw NaviDesktopError.couldNotWrite
+            let attached = attachmentControls(in: current).map { label($0) }.sorted()
+            guard attached == attachments.map({ "移除 " + $0.lastPathComponent }).sorted() else {
+                throw NaviDesktopError.notConfirmed
             }
-            sent = await foregroundChecked("send", pid: pid) { self.press(send) }
+            enabledSend = true
+            guard matchesDraft else { continue }
+            attemptedSend = true
+            guard await foregroundChecked("send", pid: pid, operation: { self.press(send) }) else {
+                throw NaviDesktopError.notConfirmed
+            }
             break
         }
-        guard sent else { throw NaviDesktopError.notConfirmed }
+        guard attemptedSend else {
+            logger.notice("Navi composer did not enable delivery; draft matched=\(matchedDraft) send enabled=\(enabledSend)")
+            throw NaviDesktopError.couldNotWrite
+        }
 
         // Once the button has been pressed, any uncertainty is reported instead of sending a second time.
         for _ in 0..<30 {
@@ -113,6 +154,148 @@ actor NaviDesktopBridge {
             if let current = try? self.chat(pid), expected.matches(transcript(in: current)) { return expected }
         }
         throw NaviDesktopError.notConfirmed
+    }
+
+    private func attach(_ files: [URL], in initial: Chat, pid: pid_t, after anchor: Anchor?) async throws -> Chat {
+        var chat = initial
+        var addedNames: [String] = []
+        var chooser: AXUIElement?
+        do {
+            for file in files {
+                guard anchor?.matches(transcript(in: chat)) ?? transcript(in: chat).turns.isEmpty,
+                      normalized(draft(in: chat.input)).isEmpty, chat.stop == nil
+                else { throw NaviDesktopError.switched }
+                let expectedName = "移除 " + file.lastPathComponent
+                guard openFileSheet(chat.application) == nil,
+                      let control = find(in: chat.region, limit: 300, where: { self.button($0, "添加资料") }),
+                      press(control)
+                else { throw NaviDesktopError.attachmentRejected(file.lastPathComponent) }
+
+                chooser = try await waitForUI { self.openFileSheet(chat.application) }
+                guard let sheet = chooser, await postKey(kVK_ANSI_G, flags: [.maskCommand, .maskShift], pid: pid)
+                else { throw NaviDesktopError.attachmentRejected(file.lastPathComponent) }
+
+                let path = try await waitForUI {
+                    self.find(in: sheet, limit: 80) {
+                        self.string($0, kAXIdentifierAttribute) == "PathTextField"
+                    }
+                }
+                guard let path, value(path, kAXFocusedAttribute) as? Bool == true,
+                      AXUIElementSetAttributeValue(path, kAXValueAttribute as CFString, file.path as CFString) == .success
+                else { throw NaviDesktopError.attachmentRejected(file.lastPathComponent) }
+                try await Task.sleep(for: .milliseconds(150))
+                guard value(path, kAXFocusedAttribute) as? Bool == true, await postKey(kVK_Return, pid: pid)
+                else { throw NaviDesktopError.attachmentRejected(file.lastPathComponent) }
+
+                let open = try await waitForUI {
+                    guard self.selectedFile(in: sheet, matches: file) else { return nil as AXUIElement? }
+                    return self.find(in: sheet, limit: 200) {
+                        self.string($0, kAXIdentifierAttribute) == "OKButton" && self.enabled($0)
+                    }
+                }
+                guard let open, press(open)
+                else { throw NaviDesktopError.attachmentRejected(file.lastPathComponent) }
+
+                addedNames.append(expectedName)
+                let expected = addedNames.sorted()
+                let refreshed = try await waitForUI {
+                    guard let current = try? self.chat(pid),
+                          anchor?.matches(self.transcript(in: current)) ?? self.transcript(in: current).turns.isEmpty,
+                          self.attachmentControls(in: current).map({ self.label($0) }).sorted() == expected
+                    else { return nil as Chat? }
+                    return current
+                }
+                guard let refreshed else { throw NaviDesktopError.attachmentRejected(file.lastPathComponent) }
+                chat = refreshed
+                chooser = nil
+            }
+            return chat
+        } catch {
+            if let chooser, let cancel = find(in: chooser, limit: 200, where: {
+                self.string($0, kAXIdentifierAttribute) == "CancelButton"
+            }) { _ = press(cancel) }
+            if let current = try? self.chat(pid),
+               anchor?.matches(transcript(in: current)) ?? transcript(in: current).turns.isEmpty,
+               normalized(draft(in: current.input)).isEmpty {
+                var remaining = addedNames
+                for control in attachmentControls(in: current) {
+                    if let index = remaining.firstIndex(of: label(control)) {
+                        _ = press(control)
+                        remaining.remove(at: index)
+                    }
+                }
+            }
+            throw error
+        }
+    }
+
+    private func openFileSheet(_ app: AXUIElement) -> AXUIElement? {
+        let windows = value(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        return windows.lazy.flatMap { self.children($0) }.first {
+            self.string($0, kAXIdentifierAttribute) == "open-panel"
+        }
+    }
+
+    private func attachmentControls(in chat: Chat) -> [AXUIElement] {
+        elements(in: chat.region, limit: 400).filter {
+            role($0) == "AXButton" && label($0).hasPrefix("移除 ")
+        }
+    }
+
+    private func selectedFile(in sheet: AXUIElement, matches file: URL) -> Bool {
+        let nodes = elements(in: sheet, limit: 100)
+        guard !nodes.contains(where: { string($0, kAXIdentifierAttribute) == "GoToWindow" }) else { return false }
+        let expected = file.resolvingSymlinksInPath().standardizedFileURL.path
+        for node in nodes {
+            for attribute in [kAXSelectedChildrenAttribute, kAXSelectedRowsAttribute] {
+                guard let selected = value(node, attribute) as? [AXUIElement], selected.count == 1,
+                      let item = selected.first else { continue }
+                if elements(in: item, limit: 16).contains(where: {
+                    (value($0, kAXURLAttribute) as? URL)?.resolvingSymlinksInPath().standardizedFileURL.path == expected
+                }) { return true }
+            }
+        }
+        return false
+    }
+
+    private func waitForUI<T>(_ inspect: () -> T?) async throws -> T? {
+        for _ in 0..<25 {
+            if let result = inspect() { return result }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        return nil
+    }
+
+    private nonisolated static func restoreFocus(_ previous: NSRunningApplication, from pid: pid_t) {
+        Task { @MainActor in
+            if previous.processIdentifier != pid, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+                previous.activate(options: [])
+            }
+        }
+    }
+
+    @MainActor
+    private static func activateNavi(_ pid: pid_t) async throws {
+        guard let navi = NSRunningApplication(processIdentifier: pid), let url = navi.bundleURL else {
+            throw NaviDesktopError.notRunning
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+    }
+
+    private func postKey(_ key: Int, flags: CGEventFlags = [], pid: pid_t) async -> Bool {
+        await MainActor.run {
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: true),
+                  let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: false)
+            else { return false }
+            down.flags = flags
+            up.flags = flags
+            down.post(tap: .cghidEventTap)
+            up.post(tap: .cghidEventTap)
+            return true
+        }
     }
 
     func snapshot(for anchor: Anchor) async throws -> NaviDesktopTranscript {
@@ -142,25 +325,35 @@ actor NaviDesktopBridge {
     private func chat(_ pid: pid_t) throws -> Chat {
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, 0.8)
-        guard let web = find(in: application, limit: 50, where: { self.role($0) == "AXWebArea" }),
-              let input = find(in: web, limit: 650, where: { element in
-                  guard self.role(element) == "AXTextArea" else { return false }
-                  let hint = self.string(element, "AXPlaceholderValue")
-                  return hint.contains("说事") || hint.contains("继续补充") || hint.contains("调用 Skill")
-              }) else { throw NaviDesktopError.noChat }
+        let windows = value(application, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        for window in windows + [application] {
+            guard let web = find(in: window, limit: 160, where: { self.role($0) == "AXWebArea" }) else { continue }
+            if let chat = composer(in: web, application: application) { return chat }
+        }
+        logger.notice("Navi chat controls unavailable; AX window count=\(windows.count)")
+        throw NaviDesktopError.noChat
+    }
 
-        var ancestor = element(input, kAXParentAttribute)
-        for _ in 0..<5 {
-            guard let region = ancestor, !CFEqual(region, web) else { break }
+    private func composer(in web: AXUIElement, application: AXUIElement) -> Chat? {
+        var queue = [web]
+        var offset = 0
+        while offset < queue.count && offset < 700 {
+            let region = queue[offset]
             let controls = children(region)
+            offset += 1
+            queue.append(contentsOf: controls)
             let send = controls.first { button($0, "发送") }
             let stop = controls.first { role($0) == "AXButton" && NaviDesktopTranscript.isStopLabel(label($0)) }
-            if send != nil || stop != nil {
-                return Chat(application: application, region: region, input: input, send: send, stop: stop)
-            }
-            ancestor = element(region, kAXParentAttribute)
+            guard send != nil || stop != nil else { continue }
+
+            let directInput = controls.first { role($0) == "AXTextArea" }
+            let input = directInput ?? find(in: region, limit: 55, where: {
+                self.role($0) == "AXTextArea" && NaviDesktopTranscript.isComposerHint(self.placeholder(in: $0))
+            })
+            guard let input else { continue }
+            return Chat(application: application, interface: web, region: region, input: input, send: send, stop: stop)
         }
-        throw NaviDesktopError.noChat
+        return nil
     }
 
     private func transcript(in chat: Chat) -> NaviDesktopTranscript {
@@ -184,13 +377,21 @@ actor NaviDesktopBridge {
     private func draft(in element: AXUIElement) -> String {
         let value = string(element, kAXValueAttribute)
         if !value.isEmpty { return value }
-        let placeholder = string(element, "AXPlaceholderValue")
+        let hint = placeholder(in: element)
         return children(element).lazy.map { self.string($0, kAXValueAttribute, kAXDescriptionAttribute, kAXTitleAttribute) }
-            .filter { $0 != placeholder }.joined()
+            .filter { $0 != hint && !NaviDesktopTranscript.isComposerHint($0) }.joined()
+    }
+
+    private func placeholder(in input: AXUIElement) -> String {
+        string(input, "AXPlaceholderValue")
     }
 
     private func normalized(_ text: String) -> String {
         text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    private func isForeground(_ pid: pid_t) async -> Bool {
+        await MainActor.run { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
     }
 
     private func foregroundChecked<T>(_ action: String, pid: pid_t, operation: () throws -> T) async rethrows -> T {
@@ -236,9 +437,14 @@ actor NaviDesktopBridge {
         value(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
     }
 
-    private func element(_ node: AXUIElement, _ attribute: String) -> AXUIElement? {
-        guard let result = value(node, attribute), CFGetTypeID(result) == AXUIElementGetTypeID() else { return nil }
-        return (result as! AXUIElement)
+    private func elements(in root: AXUIElement, limit: Int) -> [AXUIElement] {
+        var queue = [root]
+        var index = 0
+        while index < queue.count && index < limit {
+            queue.append(contentsOf: children(queue[index]))
+            index += 1
+        }
+        return Array(queue.prefix(limit))
     }
 
     private func find(in root: AXUIElement, limit: Int, where predicate: (AXUIElement) -> Bool) -> AXUIElement? {
