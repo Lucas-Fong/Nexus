@@ -80,7 +80,7 @@ struct MuseComposer: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            TextField("给 Muse 发消息…", text: $model.draft)
+            TextField("", text: $model.draft, prompt: isFocused ? nil : Text("给 Muse 发消息…"))
                 .textFieldStyle(.plain)
                 .font(.system(size: fontSize.points(13)))
                 .focused($isFocused)

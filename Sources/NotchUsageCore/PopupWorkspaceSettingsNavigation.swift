@@ -18,6 +18,7 @@ public enum PopupWorkspaceSettingsConnectedApplication: String, Equatable, Senda
     case tickTick
     case notion
     case feishu
+    case flomo
     case cubox
 
     public var bundledIconResourceName: String {
@@ -30,6 +31,7 @@ public enum PopupWorkspaceSettingsConnectedApplication: String, Equatable, Senda
         case .tickTick: "ticktick"
         case .notion: "notion"
         case .feishu: "feishu"
+        case .flomo: "flomo"
         case .cubox: "cubox"
         }
     }
@@ -57,6 +59,8 @@ public enum PopupWorkspaceSettingsSidebarIcon: Equatable, Sendable {
             "waveform"
         case .application(.feishu):
             "doc.on.doc"
+        case .application(.flomo):
+            "square.and.pencil"
         case .application(.cubox):
             "tray.full"
         }
@@ -78,9 +82,11 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
     case calendar = "日历"
     case notion = "Notion"
     case feishu = "飞书"
+    case flomo = "Flomo"
     case cubox = "Cubox"
     case collection = "网页收藏"
     case notes = "笔记与会议纪要"
+    case quickCapture = "速记"
 
     public var id: Self { self }
 
@@ -90,9 +96,9 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
             .common
         case .codex, .chatModel, .workBuddy, .muse, .dsh, .navi:
             .aiPlatforms
-        case .tickTick, .calendar, .notion, .feishu, .cubox:
+        case .tickTick, .calendar, .notion, .feishu, .flomo, .cubox:
             .tools
-        case .collection, .notes:
+        case .collection, .notes, .quickCapture:
             .featureEntries
         }
     }
@@ -117,8 +123,10 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .calendar: .system("calendar")
         case .collection: .system("bookmark")
         case .notes: .system("note.text")
+        case .quickCapture: .system("square.and.pencil")
         case .notion: .application(.notion)
         case .feishu: .application(.feishu)
+        case .flomo: .application(.flomo)
         case .cubox: .application(.cubox)
         }
     }
@@ -143,8 +151,10 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .calendar: "选择 macOS 本地日历或企业微信，在工作台查看下一场日程。"
         case .collection: "开启网页收藏并选择保存去向。"
         case .notes: "设置笔记和会议纪要的保存去向与全局快捷键。"
+        case .quickCapture: "选择速记的保存去向和全局快捷键。"
         case .notion: "管理 Notion 的笔记数据库和网页收藏接入。"
         case .feishu: "将网页收藏、笔记和会议纪要保存为飞书文档。"
+        case .flomo: "连接 Flomo 记录 API。配置后可从工作台的速记直接保存。"
         case .cubox: "设置 Cubox 收藏 API 和默认收藏夹。"
         }
     }

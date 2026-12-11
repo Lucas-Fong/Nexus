@@ -377,6 +377,17 @@ public struct FeishuClient: Sendable {
         )
     }
 
+    public func createQuickCaptureDocument(
+        _ note: QuickCaptureNote, configuration: FeishuConfiguration
+    ) async throws -> FeishuDocument {
+        let textBlock = note.bodyBlock.flatMap(Self.documentBlock).map { [$0] } ?? []
+        let images = note.images.map { DocumentBlock.image(.attachment($0)) }
+        return try await writeDocument(
+            title: note.title, blocks: textBlock + images,
+            folderURL: configuration.folderURL, configuration: configuration, destination: .note
+        )
+    }
+
     public func createArticleDocument(
         _ article: WebArticle, configuration: FeishuConfiguration
     ) async throws -> FeishuDocument {
@@ -413,11 +424,20 @@ public struct FeishuClient: Sendable {
 
     private struct DocumentBlock {
         let payload: [String: Any]
-        var imageURL: URL?
+        var imageSource: DocumentImageSource?
 
         static func image(_ url: URL) -> Self {
-            .init(payload: ["block_type": 27, "image": [String: String]()], imageURL: url)
+            image(.url(url))
         }
+
+        static func image(_ source: DocumentImageSource) -> Self {
+            .init(payload: ["block_type": 27, "image": [String: String]()], imageSource: source)
+        }
+    }
+
+    private enum DocumentImageSource {
+        case url(URL)
+        case attachment(QuickCaptureImage)
     }
 
     private func writeDocument(
@@ -439,7 +459,7 @@ public struct FeishuClient: Sendable {
               let url = URL(string: "https://\(folder.host)/docx/\(id)") else { throw FeishuError.invalidResponse }
 
         let blocksPath = "/docx/v1/documents/\(id)/blocks"
-        var images: [(blockID: String, source: URL)] = []
+        var images: [(blockID: String, source: DocumentImageSource)] = []
         do {
             for offset in stride(from: 0, to: blocks.count, by: 50) {
                 let batch = blocks[offset..<min(offset + 50, blocks.count)]
@@ -449,7 +469,7 @@ public struct FeishuClient: Sendable {
                 )
                 guard response.children.count == batch.count else { throw FeishuError.invalidResponse }
                 for (block, child) in zip(batch, response.children) {
-                    if let source = block.imageURL {
+                    if let source = block.imageSource {
                         guard FeishuResourceLink.isToken(child.block_id) else { throw FeishuError.invalidResponse }
                         images.append((child.block_id, source))
                     }
@@ -479,32 +499,13 @@ public struct FeishuClient: Sendable {
     }
 
     private func uploadDocumentImage(
-        from source: URL, referrer: URL?, documentID: String, blockID: String, token: String
+        from source: DocumentImageSource, referrer: URL?, documentID: String, blockID: String, token: String
     ) async throws -> String {
         try Task.checkCancellation()
-        let data: Data
-        if source.isFileURL {
-            data = try Data(contentsOf: source, options: .mappedIfSafe)
-        } else {
-            guard CollectionURLValidation.isPublicHTTPSLink(source.absoluteString) else {
-                throw FeishuError.articleImageUnavailable
-            }
-            var download = URLRequest(url: source, timeoutInterval: 25)
-            download.setValue(referrer?.absoluteString, forHTTPHeaderField: "Referer")
-            let (imageData, status) = try await send(download)
-            guard (200..<300).contains(status) else { throw FeishuError.articleImageUnavailable }
-            data = imageData
-        }
-        guard data.count <= 20 * 1_024 * 1_024,
-              let image = CGImageSourceCreateWithData(data as CFData, nil),
-              let format = CGImageSourceGetType(image),
-              let fileType = UTType(format as String),
-              let fileExtension = fileType.preferredFilenameExtension else {
-            throw FeishuError.articleImageUnavailable
-        }
-
+        let image = try await documentImage(from: source, referrer: referrer)
+        let data = image.data
+        let fileName = image.filename
         let boundary = UUID().uuidString
-        let fileName = "image.\(fileExtension)"
         let route = "{\"drive_route_token\":\"\(documentID)\"}"
         let fields = [
             ("file_name", fileName), ("parent_type", "docx_image"), ("parent_node", blockID),
@@ -514,8 +515,7 @@ public struct FeishuClient: Sendable {
         for (name, value) in fields {
             body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
         }
-        let mimeType = fileType.preferredMIMEType ?? "application/octet-stream"
-        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(fileName)\"\r\nContent-Type: \(mimeType)\r\n\r\n".utf8))
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(fileName)\"\r\nContent-Type: \(image.mimeType)\r\n\r\n".utf8))
         body.append(data)
         body.append(Data("\r\n--\(boundary)--\r\n".utf8))
 
@@ -532,6 +532,38 @@ public struct FeishuClient: Sendable {
         let mediaToken = try decode(APIResult<UploadedMedia>.self, from: response).data.file_token
         guard FeishuResourceLink.isToken(mediaToken) else { throw FeishuError.invalidResponse }
         return mediaToken
+    }
+
+    private func documentImage(
+        from source: DocumentImageSource, referrer: URL?
+    ) async throws -> (data: Data, filename: String, mimeType: String) {
+        let url: URL
+        switch source {
+        case let .attachment(image): return (image.data, image.filename, image.mimeType)
+        case let .url(imageURL): url = imageURL
+        }
+        let data: Data
+        if url.isFileURL {
+            data = try Data(contentsOf: url, options: .mappedIfSafe)
+        } else {
+            guard CollectionURLValidation.isPublicHTTPSLink(url.absoluteString) else {
+                throw FeishuError.articleImageUnavailable
+            }
+            var download = URLRequest(url: url, timeoutInterval: 25)
+            download.setValue(referrer?.absoluteString, forHTTPHeaderField: "Referer")
+            let (imageData, status) = try await send(download)
+            guard (200..<300).contains(status) else { throw FeishuError.articleImageUnavailable }
+            data = imageData
+        }
+        guard data.count <= 20 * 1_024 * 1_024,
+              let image = CGImageSourceCreateWithData(data as CFData, nil),
+              let format = CGImageSourceGetType(image),
+              let fileType = UTType(format as String),
+              let fileExtension = fileType.preferredFilenameExtension else {
+            throw FeishuError.articleImageUnavailable
+        }
+
+        return (data, "image.\(fileExtension)", fileType.preferredMIMEType ?? "application/octet-stream")
     }
 
     private func documentToken(_ configuration: FeishuConfiguration, destination: FeishuDocumentDestination) async throws -> String {

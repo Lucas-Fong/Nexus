@@ -58,6 +58,8 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
     public var notesProvider: WorkspaceNotesProvider
     public var notionMeetingNotesShortcut: NotionMeetingNotesShortcut
     public var notionNoteShortcut: NotionMeetingNotesShortcut
+    public var quickCaptureShortcut: NotionMeetingNotesShortcut
+    public var quickCaptureSaveShortcut: NotionMeetingNotesShortcut
     public var appearance: WorkspaceAppearance
     public var palette: WorkspacePalette
     public var fontSizes: [String: WorkspaceFontSize] = [:]
@@ -97,6 +99,8 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         notesProvider: WorkspaceNotesProvider = .notion,
         notionMeetingNotesShortcut: NotionMeetingNotesShortcut = .default,
         notionNoteShortcut: NotionMeetingNotesShortcut = .noteDefault,
+        quickCaptureShortcut: NotionMeetingNotesShortcut = .quickCaptureDefault,
+        quickCaptureSaveShortcut: NotionMeetingNotesShortcut = .quickCaptureSaveDefault,
         appearance: WorkspaceAppearance = .system,
         palette: WorkspacePalette = .classic,
         codexDefaultDirectoryPath: String? = nil,
@@ -130,6 +134,8 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         self.notesProvider = notesProvider
         self.notionMeetingNotesShortcut = notionMeetingNotesShortcut
         self.notionNoteShortcut = notionNoteShortcut
+        self.quickCaptureShortcut = quickCaptureShortcut
+        self.quickCaptureSaveShortcut = quickCaptureSaveShortcut
         self.appearance = appearance
         self.palette = palette
         self.codexDefaultDirectoryPath = codexDefaultDirectoryPath
@@ -167,6 +173,8 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         case notionMeetingNotesShortcut
         case notesProvider
         case notionNoteShortcut
+        case quickCaptureShortcut
+        case quickCaptureSaveShortcut
         case appearance
         case palette
         case fontSizes
@@ -213,6 +221,10 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         notesProvider = (try? container.decode(WorkspaceNotesProvider.self, forKey: .notesProvider)) ?? .notion
         notionMeetingNotesShortcut = try container.decodeIfPresent(NotionMeetingNotesShortcut.self, forKey: .notionMeetingNotesShortcut) ?? .default
         notionNoteShortcut = try container.decodeIfPresent(NotionMeetingNotesShortcut.self, forKey: .notionNoteShortcut) ?? .noteDefault
+        let savedQuickCaptureShortcut = try? container.decode(NotionMeetingNotesShortcut.self, forKey: .quickCaptureShortcut)
+        quickCaptureShortcut = savedQuickCaptureShortcut.flatMap { $0.isValid ? $0 : nil } ?? .quickCaptureDefault
+        let savedCaptureSaveShortcut = try? container.decode(NotionMeetingNotesShortcut.self, forKey: .quickCaptureSaveShortcut)
+        quickCaptureSaveShortcut = savedCaptureSaveShortcut.flatMap { $0.isValid ? $0 : nil } ?? .quickCaptureSaveDefault
         appearance = try container.decode(WorkspaceAppearance.self, forKey: .appearance)
         palette = (try? container.decode(WorkspacePalette.self, forKey: .palette)) ?? .classic
         let savedFontSizes = (try? container.decode([String: String].self, forKey: .fontSizes)) ?? [:]
@@ -232,7 +244,8 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         weComCalendarSourceID = savedCalendarProvider == nil ? nil
             : try container.decodeIfPresent(String.self, forKey: .weComCalendarSourceID)
         weComCLICalendarSourceID = try container.decodeIfPresent(String.self, forKey: .weComCLICalendarSourceID)
-        let legacyOrder = ((try? container.decode([String].self, forKey: .applicationOrder)) ?? [])
+        let storedLegacyOrder = (try? container.decode([String].self, forKey: .applicationOrder)) ?? []
+        let legacyOrder = storedLegacyOrder
             .map { $0 == "dsh" ? "chatModel" : $0 }
             .completingOrder(with: ["codex", "chatModel", "workBuddy", "tickTick", "notion", "muse"])
         let storedConversations = try? container.decode([String].self, forKey: .conversationOrder)
@@ -240,11 +253,16 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
             .compactMap(WorkspaceTranscriptSource.init(rawValue:))
             .completingOrder(with: WorkspaceTranscriptSource.allCases)
         if let storedSections = try? container.decode([String].self, forKey: .sectionOrder) {
-            sectionOrder = storedSections.compactMap(WorkspaceCardSection.init(rawValue:))
-                .completingOrder(with: WorkspaceCardSection.allCases)
+            let hasQuickCapturePosition = storedSections.contains(WorkspaceCardSection.quickCapture.rawValue)
+            sectionOrder = storedSections.compactMap { value -> WorkspaceCardSection? in
+                if value == "notion", !hasQuickCapturePosition { return .quickCapture }
+                return WorkspaceCardSection(rawValue: value)
+            }.completingOrder(with: WorkspaceCardSection.allCases)
         } else {
             sectionOrder = WorkspaceCardSection.allCases
-            sectionOrder = migratedSectionOrder(from: legacyOrder)
+            if !storedLegacyOrder.isEmpty {
+                sectionOrder = migratedSectionOrder(from: legacyOrder)
+            }
         }
     }
 
@@ -270,6 +288,8 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         try container.encode(notesProvider, forKey: .notesProvider)
         try container.encode(notionMeetingNotesShortcut, forKey: .notionMeetingNotesShortcut)
         try container.encode(notionNoteShortcut, forKey: .notionNoteShortcut)
+        try container.encode(quickCaptureShortcut, forKey: .quickCaptureShortcut)
+        try container.encode(quickCaptureSaveShortcut, forKey: .quickCaptureSaveShortcut)
         try container.encode(appearance, forKey: .appearance)
         try container.encode(palette, forKey: .palette)
         if !fontSizes.isEmpty { try container.encode(fontSizes, forKey: .fontSizes) }
@@ -326,6 +346,10 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         normalized.quickAddEnabled
     }
 
+    public var showsWorkspaceNoteActions: Bool {
+        codexUsageEnabled || notesProvider == .feishu
+    }
+
     public mutating func useWorkspaceOrder(from preferences: Self) {
         sectionOrder = preferences.sectionOrder
         conversationOrder = preferences.conversationOrder
@@ -371,7 +395,9 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         }
         let anchor = firstVisibleAI ?? legacyOrder.first { WorkspaceTranscriptSource(rawValue: $0) != nil }
         return legacyOrder.compactMap { value in
-            value == anchor ? .aiChat : WorkspaceCardSection(rawValue: value)
+            if value == anchor { return .aiChat }
+            if value == "notion" { return .quickCapture }
+            return WorkspaceCardSection(rawValue: value)
         }.completingOrder(with: WorkspaceCardSection.allCases)
     }
 }

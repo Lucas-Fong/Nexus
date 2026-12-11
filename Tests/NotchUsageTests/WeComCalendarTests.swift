@@ -422,7 +422,7 @@ enum WeComCalendarTests {
             let initial = NotchCardLayout.resolve(preferences: preferences, taskCount: 0, hasTickTickMessage: false)
             TestCase.expectEqual(preferences.workspaceCardSections.contains(.calendar), false)
             preferences.calendarEnabled = true
-            TestCase.expectEqual(preferences.workspaceCardSections.last, .calendar)
+            TestCase.expectEqual(Array(preferences.workspaceCardSections.suffix(2)), [.calendar, .quickCapture])
             let enabled = NotchCardLayout.resolve(preferences: preferences, taskCount: 0, hasTickTickMessage: false)
             TestCase.expectEqual(enabled.cardHeight - initial.cardHeight, 53)
             let one = NotchCardLayout.resolve(preferences: preferences, taskCount: 0, hasTickTickMessage: false,

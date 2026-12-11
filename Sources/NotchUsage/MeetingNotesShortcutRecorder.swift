@@ -75,6 +75,17 @@ final class MeetingNotesShortcutRecorderControl: NSTextField {
     }
 
     private func capture(_ event: NSEvent) {
+        let candidate = NotionMeetingNotesShortcut(event: event)
+        guard candidate.isValid else {
+            NSSound.beep()
+            return
+        }
+        onShortcutCaptured?(candidate)
+    }
+}
+
+extension NotionMeetingNotesShortcut {
+    init(event: NSEvent) {
         var modifiers: UInt32 = 0
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if flags.contains(.control) { modifiers |= UInt32(controlKey) }
@@ -82,14 +93,6 @@ final class MeetingNotesShortcutRecorderControl: NSTextField {
         if flags.contains(.shift) { modifiers |= UInt32(shiftKey) }
         if flags.contains(.command) { modifiers |= UInt32(cmdKey) }
 
-        let candidate = NotionMeetingNotesShortcut(
-            keyCode: UInt32(event.keyCode),
-            modifiers: modifiers
-        )
-        guard candidate.isValid else {
-            NSSound.beep()
-            return
-        }
-        onShortcutCaptured?(candidate)
+        self.init(keyCode: UInt32(event.keyCode), modifiers: modifiers)
     }
 }

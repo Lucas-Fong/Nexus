@@ -5,6 +5,10 @@ Task { @MainActor in
         NaviDesktopTranscriptTests.run()
         exit(TestCase.failureCount == 0 ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "quick-capture" {
+        await QuickCaptureTests.run()
+        exit(TestCase.failureCount == 0 ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "feishu" {
         await FeishuTests.run()
         exit(TestCase.failureCount == 0 ? 0 : 1)
@@ -248,7 +252,6 @@ Task { @MainActor in
     CollectionDestinationTests.run()
     NotionCollectionConfigurationTests.run()
     NotionConnectionStatusTests.run()
-    NotionQuickSectionLayoutTests.run()
     PicGoGitHubConfigurationTests.run()
     await NotionCLIAuthorizerTests.run()
     await NotionDataSourceDiscovererTests.run()
@@ -275,6 +278,7 @@ Task { @MainActor in
     NotionMeetingNotesGlobalHotKeyTests.run()
     NexusErrorLogTests.run()
     await FeishuTests.run()
+    await QuickCaptureTests.run()
     await NotchOverlayStateTests.run()
     exit(TestCase.failureCount == 0 ? 0 : 1)
 }

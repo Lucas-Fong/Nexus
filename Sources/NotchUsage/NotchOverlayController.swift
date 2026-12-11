@@ -34,6 +34,7 @@ final class NotchOverlayController: NSObject {
     var onTranscriptPlacementChanged: ((Int, CGFloat) -> Void)?
     var onFloatingBallPositionChanged: ((FloatingBallPosition, String?) -> Void)?
     var onOpenConfiguration: (() -> Void)?
+    var onDismissed: (() -> Void)?
 
     func positionTranscript(_ source: WorkspaceTranscriptSource?) {
         transcriptSource = source
@@ -343,7 +344,8 @@ final class NotchOverlayController: NSObject {
             auxiliaryTopLeftArea: screen.auxiliaryTopLeftArea,
             auxiliaryTopRightArea: screen.auxiliaryTopRightArea,
             leadingSection: preferences.workspaceCardSections.first,
-            showsTaskRefresh: preferences.tickTickTasksEnabled
+            showsTaskRefresh: preferences.tickTickTasksEnabled,
+            reservesCalendarSyncTime: preferences.calendarProvider == .weComCLI
         )
         guard let frame = NotchLayout.cardFrame(
             screenFrame: screen.frame, safeTopInset: screen.safeAreaInsets.top, cardHeight: cardHeight + contentTopInset
@@ -458,6 +460,18 @@ final class NotchOverlayController: NSObject {
         return true
     }
 
+    func showCardForEditing() -> Bool {
+        guard let cardPanel else { return false }
+        handle(.activatedTrigger)
+        guard activateChatComposer() else { return false }
+        if cardPanel.isKeyWindow { visibility.setCardHeldOpen(true) }
+        return true
+    }
+
+    func releaseEditingHold() {
+        visibility.setCardHeldOpen(false)
+    }
+
     func dismissCardAfterAction() {
         visibility.dismiss()
         // `dismiss()` normally reaches this panel through the visibility callback. External
@@ -476,11 +490,7 @@ final class NotchOverlayController: NSObject {
 
     func restoreChatComposerAfterModal() {
         setModalInteractionActive(false)
-        guard let cardPanel else { return }
-        handle(.activatedTrigger)
-        if activateChatComposer(), cardPanel.isKeyWindow {
-            visibility.setCardHeldOpen(true)
-        }
+        _ = showCardForEditing()
     }
 
     @objc private func cardDidResignKey(_ notification: Notification) {
@@ -541,6 +551,7 @@ final class NotchOverlayController: NSObject {
             pointerReconciliationTask?.cancel()
             pointerReconciliationTask = nil
             cardPanel?.orderOut(nil)
+            onDismissed?()
         }
     }
 
@@ -764,6 +775,9 @@ private final class KeyablePanel: NSPanel {
     override var canBecomeKey: Bool { true }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let editor = firstResponder as? QuickCaptureTextView, editor.handleQuickCaptureKey(event) {
+            return true
+        }
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let key = event.charactersIgnoringModifiers?.lowercased()
         if modifiers == [.command, .shift], key == "z",

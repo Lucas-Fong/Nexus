@@ -28,6 +28,7 @@ public final class HoverVisibilityMachine {
     private let hideDelay: TimeInterval
     private let isPointerOverTrigger: @MainActor () -> Bool
     private var isPointerInsideTrigger = false
+    private var suppressTriggerUntilExit = false
     private var isPointerInsideCard = false
     private var isModalInteractionActive = false
     private var isCardMenuTracking = false
@@ -54,6 +55,7 @@ public final class HoverVisibilityMachine {
         switch event {
         case .enteredTrigger:
             isPointerInsideTrigger = true
+            guard !suppressTriggerUntilExit else { return }
             if isVisible {
                 show()
             } else {
@@ -71,6 +73,7 @@ public final class HoverVisibilityMachine {
             break
         case .exitedTrigger:
             isPointerInsideTrigger = false
+            suppressTriggerUntilExit = false
             cancelPendingShow()
             scheduleHideIfNeeded()
         case .exitedCard:
@@ -111,6 +114,7 @@ public final class HoverVisibilityMachine {
         hideTask?.cancel()
         hideTask = nil
         isPointerInsideTrigger = false
+        suppressTriggerUntilExit = false
         isPointerInsideCard = false
         isModalInteractionActive = false
         isCardMenuTracking = false
@@ -139,8 +143,10 @@ public final class HoverVisibilityMachine {
         }
     }
 
-    public func dismiss() {
+    public func dismiss(suppressingTriggerUntilExit: Bool = false) {
+        let suppressTrigger = suppressingTriggerUntilExit && (isPointerInsideTrigger || suppressTriggerUntilExit)
         reset()
+        suppressTriggerUntilExit = suppressTrigger
     }
 
     private func scheduleShowIfNeeded() {
@@ -235,14 +241,16 @@ public enum NotchLayout {
         auxiliaryTopLeftArea: CGRect?,
         auxiliaryTopRightArea: CGRect?,
         leadingSection: WorkspaceCardSection?,
-        showsTaskRefresh: Bool
+        showsTaskRefresh: Bool,
+        reservesCalendarSyncTime: Bool = false
     ) -> CGFloat {
         guard let auxiliaryTopLeftArea, let auxiliaryTopRightArea, let leadingSection else {
             return safeTopInset
         }
 
-        let titleWidth = NotchCardLayout.titleWidth(for: leadingSection)
-        let actionsWidth = NotchCardLayout.headerActionsWidth(showsTaskRefresh: showsTaskRefresh)
+        let titleWidth = NotchCardLayout.titleWidth(for: leadingSection, reservesCalendarSyncTime: reservesCalendarSyncTime)
+        let showsRefresh = leadingSection == .calendar || showsTaskRefresh
+        let actionsWidth = NotchCardLayout.headerActionsWidth(showsTaskRefresh: showsRefresh)
         let headerHeightWithSpacing = NotchCardLayout.headerHeight + NotchCardLayout.cardSectionSpacing
 
         let contentHalfWidth = NotchCardLayout.cardWidth / 2 - NotchCardLayout.contentPadding

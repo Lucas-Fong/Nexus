@@ -27,12 +27,12 @@ enum PopupWorkspaceSettingsNavigationTests {
         let expectedSections: [[PopupWorkspaceSettingsSection]] = [
             [.display, .appearance, .permissions, .support],
             [.codex, .chatModel, .workBuddy, .muse, .dsh, .navi],
-            [.tickTick, .calendar, .notion, .feishu, .cubox],
-            [.collection, .notes]
+            [.tickTick, .calendar, .notion, .feishu, .flomo, .cubox],
+            [.collection, .notes, .quickCapture]
         ]
         TestCase.expectEqual(
             PopupWorkspaceSettingsSection.sections(in: .featureEntries).map(\.rawValue),
-            ["网页收藏", "笔记与会议纪要"]
+            ["网页收藏", "笔记与会议纪要", "速记"]
         )
         TestCase.expectEqual(groups.map(\.rawValue), ["公共设置", "AI 平台", "工具", "功能入口"])
         TestCase.expectEqual(groups.map { PopupWorkspaceSettingsSection.sections(in: $0) }, expectedSections)
@@ -77,6 +77,12 @@ enum PopupWorkspaceSettingsNavigationTests {
             nil
         }
         TestCase.expectEqual(feishuIconResource, "feishu")
+        let flomoIconResource: String? = if case let .application(application) = PopupWorkspaceSettingsSection.flomo.sidebarIcon {
+            application.bundledIconResourceName
+        } else {
+            nil
+        }
+        TestCase.expectEqual(flomoIconResource, "flomo")
     }
 
     private static func chatModelIsAnIndependentApplicationSetting() {

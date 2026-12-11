@@ -43,6 +43,19 @@ enum NotchOverlayStateTests {
             machine.reconcilePointer(isInsideTrigger: true, isInsideCard: false)
             TestCase.expectEqual(machine.isVisible, false)
         }
+        await TestCase.run("主动收起后，重复进入通知不会触发悬停，真正移出后可以重新展开") {
+            let machine = HoverVisibilityMachine()
+            machine.send(.activatedTrigger)
+            machine.dismiss(suppressingTriggerUntilExit: true)
+            machine.send(.enteredTrigger)
+            try await Task.sleep(for: .milliseconds(260))
+            TestCase.expectEqual(machine.isVisible, false)
+
+            machine.send(.exitedTrigger)
+            machine.send(.enteredTrigger)
+            try await Task.sleep(for: .milliseconds(260))
+            TestCase.expectEqual(machine.isVisible, true)
+        }
         await TestCase.run("activating the trigger opens immediately and clears pending hover") {
             let machine = HoverVisibilityMachine()
             machine.send(.enteredTrigger)

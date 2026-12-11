@@ -129,8 +129,47 @@ enum PopupWorkspacePreferencesTests {
             try store.save(updated)
             TestCase.expectEqual(try store.load(), updated)
         }
+        TestCase.run("旧版设置沿用速记默认快捷键，用户选的新快捷键可读回") {
+            let initialData = try JSONEncoder().encode(PopupWorkspacePreferences.default)
+            var legacy = try JSONSerialization.jsonObject(with: initialData) as? [String: Any] ?? [:]
+            legacy.removeValue(forKey: "quickCaptureShortcut")
+            let legacyData = try JSONSerialization.data(withJSONObject: legacy)
+            var preferences = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: legacyData)
+            TestCase.expectEqual(preferences.quickCaptureShortcut.compactDisplayName, "⌃⌥⇧N")
+            let chosen = NotionMeetingNotesShortcut(keyCode: UInt32(kVK_ANSI_J), modifiers: UInt32(controlKey | shiftKey))
+            preferences.quickCaptureShortcut = chosen
+            let (defaults, suiteName) = makeDefaults()
+            defer { removeDefaults(defaults, suiteName: suiteName) }
+            let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+            try store.save(preferences)
+            TestCase.expectEqual(try store.load().quickCaptureShortcut, chosen)
+        }
         TestCase.run("workspace settings default and persist Codex task composer visibility") {
             codexComposerVisibilityDefaultsAndRoundTrips()
+        }
+        TestCase.run("速记保存快捷键默认 Command Return，旧设置可迁移并独立保存改键") {
+            var stored = try JSONSerialization.jsonObject(
+                with: JSONEncoder().encode(PopupWorkspacePreferences.default)
+            ) as? [String: Any] ?? [:]
+            stored.removeValue(forKey: "quickCaptureSaveShortcut")
+            let original = try JSONSerialization.data(withJSONObject: stored)
+            var preferences = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: original)
+            TestCase.expectEqual(preferences.quickCaptureSaveShortcut.compactDisplayName, "⌘↩")
+            TestCase.expectEqual(preferences.quickCaptureSaveShortcut.matchesKeyPress(
+                keyCode: UInt32(kVK_ANSI_KeypadEnter), modifiers: UInt32(cmdKey)
+            ), true)
+            TestCase.expectEqual(preferences.quickCaptureSaveShortcut.matchesKeyPress(
+                keyCode: UInt32(kVK_Return), modifiers: UInt32(cmdKey | shiftKey)
+            ), false)
+            let custom = NotionMeetingNotesShortcut(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(cmdKey | optionKey))
+            preferences.quickCaptureSaveShortcut = custom
+            let (defaults, suiteName) = makeDefaults()
+            defer { removeDefaults(defaults, suiteName: suiteName) }
+            let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+            try store.save(preferences)
+            let restored = try store.load()
+            TestCase.expectEqual(restored.quickCaptureSaveShortcut, custom)
+            TestCase.expectEqual(restored.quickCaptureShortcut.compactDisplayName, "⌃⌥⇧N")
         }
         TestCase.run("workspace settings default and persist chat model composer visibility") {
             chatModelComposerVisibilityDefaultsAndRoundTrips()

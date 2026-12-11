@@ -9,15 +9,15 @@ enum MuseChatTests {
                 codexUsageEnabled: false, chatModelComposerEnabled: false,
                 workBuddyStatusEnabled: false, tickTickTasksEnabled: false
             )
-            TestCase.expectEqual(settings.workspaceCardSections, [])
+            TestCase.expectEqual(settings.workspaceCardSections, [.quickCapture])
             TestCase.expectEqual(WorkspaceTranscriptSource.muse.isEnabled(in: settings), false)
             settings.museComposerEnabled = true
-            TestCase.expectEqual(settings.workspaceCardSections, [.aiChat])
+            TestCase.expectEqual(settings.workspaceCardSections, [.aiChat, .quickCapture])
             TestCase.expectEqual(WorkspaceTranscriptSource.muse.isEnabled(in: settings), true)
             TestCase.expectEqual(WorkspaceTranscriptSource.codex.isEnabled(in: settings), false)
             let layout = NotchCardLayout.resolve(preferences: settings, taskCount: 0, hasTickTickMessage: false)
             TestCase.expectEqual(layout.showsCard, true)
-            TestCase.expectEqual(layout.cardHeight, 143)
+            TestCase.expectEqual(layout.cardHeight, 188)
             let saved = try JSONEncoder().encode(settings)
             let restored = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: saved)
             TestCase.expectEqual(restored.museComposerEnabled, true)

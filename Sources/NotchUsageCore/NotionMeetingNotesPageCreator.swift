@@ -75,12 +75,8 @@ struct NotionTemplatedPageCreator: Sendable {
         let templateID = try await metadataCache.templateID(for: purpose, configuration: configuration)
         var template = ["type": "template_id", "template_id": templateID]
         template["timezone"] = timeZone
-        let titleRun: [String: Any] = ["type": "text", "text": ["content": title]]
-        let properties = [configuration.titleProperty: ["title": [titleRun]]]
-        var body: [String: Any] = [
-            "parent": ["type": "data_source_id", "data_source_id": configuration.dataSourceID],
-            "properties": properties
-        ]
+        let properties = Self.titleProperties(title, configuration: configuration)
+        var body = Self.pageBody(properties: properties, configuration: configuration)
         if let calendarContext {
             // Notion does not accept children and a template in the same create request.
             body["children"] = calendarContext.blocks.map(NotionPageWriter.blockPayload(for:))
@@ -88,12 +84,7 @@ struct NotionTemplatedPageCreator: Sendable {
             body["template"] = template
         }
         let response = try await send(method: "POST", path: "/v1/pages", configuration: configuration, body: body)
-        guard let object = try? JSONSerialization.jsonObject(with: response.body) as? [String: Any],
-              object["object"] as? String == "page",
-              let rawURL = object["url"] as? String,
-              let pageURL = NotionMeetingNotesURLValidator.pageURL(from: rawURL) else {
-            throw NotionMeetingNotesPageCreationError.malformedResponse
-        }
+        let (pageURL, object) = try Self.page(from: response)
         if calendarContext != nil {
             guard let pageID = object["id"] as? String, UUID(uuidString: pageID) != nil else {
                 throw NotionMeetingNotesPageCreationError.templateApplicationFailed(pageURL: pageURL)
@@ -109,20 +100,84 @@ struct NotionTemplatedPageCreator: Sendable {
         return pageURL
     }
 
+    func createQuickCapturePage(
+        _ note: QuickCaptureNote, configuration: NotionMeetingNotesConfiguration
+    ) async throws -> URL {
+        guard configuration.isReady else { throw NotionMeetingNotesPageCreationError.invalidConfiguration }
+        let properties = Self.titleProperties(note.title, configuration: configuration)
+        var body = Self.pageBody(properties: properties, configuration: configuration)
+        var children = note.bodyBlock.map { [NotionPageWriter.blockPayload(for: $0)] } ?? []
+        for image in note.images {
+            let id = try await uploadQuickCaptureImage(image, configuration: configuration)
+            children.append([
+                "object": "block",
+                "type": "image",
+                "image": ["type": "file_upload", "file_upload": ["id": id]]
+            ])
+        }
+        body["children"] = children
+        let response = try await send(method: "POST", path: "/v1/pages", configuration: configuration, body: body)
+        return try Self.page(from: response).url
+    }
+
+    private func uploadQuickCaptureImage(
+        _ image: QuickCaptureImage, configuration: NotionMeetingNotesConfiguration
+    ) async throws -> String {
+        let created = try await send(method: "POST", path: "/v1/file_uploads", configuration: configuration, body: [
+            "mode": "single_part", "filename": image.filename, "content_type": image.mimeType
+        ])
+        guard let pending = try? JSONSerialization.jsonObject(with: created.body) as? [String: Any],
+              pending["object"] as? String == "file_upload", pending["status"] as? String == "pending",
+              let id = pending["id"] as? String, UUID(uuidString: id) != nil else {
+            throw NotionMeetingNotesPageCreationError.malformedResponse
+        }
+        let boundary = UUID().uuidString
+        var data = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(image.filename)\"\r\nContent-Type: \(image.mimeType)\r\n\r\n".utf8)
+        data.append(image.data)
+        data.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        var request = try makeRequest(method: "POST", path: "/v1/file_uploads/\(id)/send", configuration: configuration)
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.httpBody = data
+        let sent = try await send(request)
+        guard let uploaded = try? JSONSerialization.jsonObject(with: sent.body) as? [String: Any],
+              uploaded["object"] as? String == "file_upload", uploaded["id"] as? String == id,
+              uploaded["status"] as? String == "uploaded" else {
+            throw NotionMeetingNotesPageCreationError.malformedResponse
+        }
+        return id
+    }
+
+    private static func titleProperties(_ title: String, configuration: NotionMeetingNotesConfiguration) -> [String: Any] {
+        let titleRun: [String: Any] = ["type": "text", "text": ["content": title]]
+        return [configuration.titleProperty: ["title": [titleRun]]]
+    }
+
+    private static func pageBody(
+        properties: [String: Any], configuration: NotionMeetingNotesConfiguration
+    ) -> [String: Any] {
+        [
+            "parent": ["type": "data_source_id", "data_source_id": configuration.dataSourceID],
+            "properties": properties
+        ]
+    }
+
+    private static func page(from response: NotionHTTPResponse) throws -> (url: URL, payload: [String: Any]) {
+        guard let object = try? JSONSerialization.jsonObject(with: response.body) as? [String: Any],
+              object["object"] as? String == "page",
+              let rawURL = object["url"] as? String,
+              let pageURL = NotionMeetingNotesURLValidator.pageURL(from: rawURL) else {
+            throw NotionMeetingNotesPageCreationError.malformedResponse
+        }
+        return (pageURL, object)
+    }
+
     private func send(
         method: String,
         path: String,
         configuration: NotionMeetingNotesConfiguration,
         body: [String: Any]? = nil
     ) async throws -> NotionHTTPResponse {
-        var components = URLComponents(url: Self.apiBaseURL, resolvingAgainstBaseURL: false)!
-        components.path = path
-        guard let url = components.url else { throw NotionMeetingNotesPageCreationError.invalidConfiguration }
-        var request = URLRequest(url: url)
-        request.httpMethod = method
-        request.timeoutInterval = 30
-        request.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
-        request.setValue(Self.version, forHTTPHeaderField: "Notion-Version")
+        var request = try makeRequest(method: method, path: path, configuration: configuration)
         if let body {
             do {
                 request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -131,7 +186,24 @@ struct NotionTemplatedPageCreator: Sendable {
             }
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
+        return try await send(request)
+    }
 
+    private func makeRequest(
+        method: String, path: String, configuration: NotionMeetingNotesConfiguration
+    ) throws -> URLRequest {
+        var components = URLComponents(url: Self.apiBaseURL, resolvingAgainstBaseURL: false)!
+        components.path = path
+        guard let url = components.url else { throw NotionMeetingNotesPageCreationError.invalidConfiguration }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = 30
+        request.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
+        request.setValue(Self.version, forHTTPHeaderField: "Notion-Version")
+        return request
+    }
+
+    private func send(_ request: URLRequest) async throws -> NotionHTTPResponse {
         let response: NotionHTTPResponse
         do {
             response = try await transport.send(request)

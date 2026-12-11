@@ -79,12 +79,17 @@ struct UsageCardView: View {
     @ObservedObject var naviConversation: NaviConversation
     @ObservedObject var collectionStatusModel: CollectionStatusModel
     @ObservedObject var notionConnectionModel: NotionConnectionCardModel
+    @ObservedObject var quickCaptureModel: QuickCaptureModel
     @ObservedObject var localCalendarModel: LocalCalendarModel
     @ObservedObject var weComCalendarModel: WeComCalendarModel
     @ObservedObject var weComCLICalendarModel: WeComCLICalendarModel
     @Environment(\.colorScheme) private var colorScheme
     var preferences: PopupWorkspacePreferences
     let onOpenConfiguration: () -> Void
+    let onOpenQuickCapture: () -> Void
+    let onCloseQuickCapture: () -> Void
+    let onActivateQuickCapture: () -> Bool
+    let onOpenQuickCaptureSettings: () -> Void
     let onOpenCalendarSettings: () -> Void
     let onRefreshCalendar: () -> Void
     let onOpenCalendarEvent: (WorkspaceCalendarEvent, WorkspaceCalendarProvider) -> Void
@@ -134,11 +139,16 @@ struct UsageCardView: View {
         naviConversation: NaviConversation = NaviConversation(),
         collectionStatusModel: CollectionStatusModel = CollectionStatusModel(),
         notionConnectionModel: NotionConnectionCardModel = NotionConnectionCardModel(),
+        quickCaptureModel: QuickCaptureModel,
         localCalendarModel: LocalCalendarModel = LocalCalendarModel(),
         weComCalendarModel: WeComCalendarModel = WeComCalendarModel(),
         weComCLICalendarModel: WeComCLICalendarModel = WeComCLICalendarModel(),
         preferences: PopupWorkspacePreferences = .default,
         onOpenConfiguration: @escaping () -> Void = {},
+        onOpenQuickCapture: @escaping () -> Void = {},
+        onCloseQuickCapture: @escaping () -> Void = {},
+        onActivateQuickCapture: @escaping () -> Bool = { true },
+        onOpenQuickCaptureSettings: @escaping () -> Void = {},
         onOpenCalendarSettings: @escaping () -> Void = {},
         onRefreshCalendar: @escaping () -> Void = {},
         onOpenCalendarEvent: @escaping (WorkspaceCalendarEvent, WorkspaceCalendarProvider) -> Void = { _, _ in },
@@ -178,11 +188,16 @@ struct UsageCardView: View {
         self.naviModel = naviConversation.model
         self.collectionStatusModel = collectionStatusModel
         self.notionConnectionModel = notionConnectionModel
+        self.quickCaptureModel = quickCaptureModel
         self.localCalendarModel = localCalendarModel
         self.weComCalendarModel = weComCalendarModel
         self.weComCLICalendarModel = weComCLICalendarModel
         self.preferences = preferences.normalized
         self.onOpenConfiguration = onOpenConfiguration
+        self.onOpenQuickCapture = onOpenQuickCapture
+        self.onCloseQuickCapture = onCloseQuickCapture
+        self.onActivateQuickCapture = onActivateQuickCapture
+        self.onOpenQuickCaptureSettings = onOpenQuickCaptureSettings
         self.onOpenCalendarSettings = onOpenCalendarSettings
         self.onRefreshCalendar = onRefreshCalendar
         self.onOpenCalendarEvent = onOpenCalendarEvent
@@ -263,7 +278,9 @@ struct UsageCardView: View {
             showsTickTickContent: showsTickTickContent,
             hasCollectionStatus: collectionStatusModel.state.showsBottomStatus,
             calendarEventCount: calendarAgenda.count,
-            showsChatAttachmentRow: selectedConversation.flatMap { chatAttachmentBinding($0) }?.wrappedValue.isVisible == true
+            showsChatAttachmentRow: selectedConversation.flatMap { chatAttachmentBinding($0) }?.wrappedValue.isVisible == true,
+            quickCaptureExpanded: quickCaptureModel.isExpanded,
+            quickCaptureHasWarning: quickCaptureModel.warning != nil
         )
     }
 
@@ -308,9 +325,17 @@ struct UsageCardView: View {
                 workspaceContent(transcriptSource: source)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
-                ScrollView(axes) {
-                    workspaceContent(transcriptSource: source)
-                        .frame(width: contentWidth, height: contentHeight, alignment: .top)
+                ScrollViewReader { proxy in
+                    ScrollView(axes) {
+                        workspaceContent(transcriptSource: source)
+                            .frame(width: contentWidth, height: contentHeight, alignment: .top)
+                    }
+                    .onAppear {
+                        if quickCaptureModel.isExpanded { proxy.scrollTo(WorkspaceCardSection.quickCapture, anchor: .bottom) }
+                    }
+                    .onChange(of: quickCaptureModel.isExpanded) { expanded in
+                        if expanded { proxy.scrollTo(WorkspaceCardSection.quickCapture, anchor: .bottom) }
+                    }
                 }
             }
         }
@@ -366,8 +391,8 @@ struct UsageCardView: View {
                 switch section {
                 case .aiChat: aiChatSection
                 case .tickTick: tickTickSection
-                case .notion: notionSection
                 case .calendar: calendarSection
+                case .quickCapture: quickCaptureSection
                 }
             }
         }
@@ -391,14 +416,18 @@ struct UsageCardView: View {
 
     private func workspaceHeader(_ section: WorkspaceCardSection) -> some View {
         let fontSize: WorkspaceFontSize = switch section {
-        case .aiChat: .standard
+        case .aiChat, .quickCapture: .standard
         case .tickTick: tickTickFontSize
-        case .notion: notionFontSize
         case .calendar: calendarFontSize
         }
+        let title = switch section {
+        case .quickCapture: "工作台"
+        default: section.title
+        }
+        let reservesCalendarSyncTime = preferences.calendarProvider == .weComCLI
         return HStack {
             HStack(spacing: 4) {
-                Text(section == .notion ? preferences.notesProvider.title : section.title)
+                Text(title)
                     .font(fontSize == .standard ? .headline : .system(size: fontSize.points(13), weight: .semibold))
                     .fixedSize(horizontal: true, vertical: false)
                     .accessibilityAddTraits(.isHeader)
@@ -408,24 +437,28 @@ struct UsageCardView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
-                } else if section == .calendar, calendarAgenda.count > NotchCardLayout.maximumVisibleCalendarRows {
-                    Text(calendarAgenda.count.formatted())
-                        .font(.system(size: fontSize.points(11)))
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("共有 \(calendarAgenda.count) 条日程")
                 }
-            }
-            .frame(width: NotchCardLayout.titleWidth(for: section), alignment: .leading)
-            Spacer(minLength: 0)
-            if section == .calendar, preferences.calendarProvider == .weComCLI,
-               let updated = weComCLICalendarModel.lastSyncedAt {
-                Text("同步 \(updated.formatted(date: .omitted, time: .shortened))")
-                    .font(.system(size: fontSize.points(10)))
+                if section == .calendar, reservesCalendarSyncTime,
+                   let updated = weComCLICalendarModel.lastSyncedAt {
+                    let time = updated.formatted(date: .omitted, time: .shortened)
+                    ViewThatFits(in: .horizontal) {
+                        Text("同步 \(time)")
+                            .fixedSize(horizontal: true, vertical: false)
+                        Text(time)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .font(.system(size: fontSize.points(9)))
                     .foregroundStyle(weComCLICalendarModel.message == nil ? Color.secondary : Color.orange)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .accessibilityLabel("上次同步 \(time)")
                     .help(cliCalendarStatus.detail)
+                }
             }
+            .frame(
+                width: NotchCardLayout.titleWidth(for: section, reservesCalendarSyncTime: reservesCalendarSyncTime),
+                alignment: .leading
+            )
+            Spacer(minLength: 0)
             HStack(spacing: NotchCardLayout.headerActionSpacing) {
                 if section == .calendar || preferences.tickTickTasksEnabled {
                     let refreshLabel = section == .calendar ? "刷新日历" : "刷新滴答清单任务"
@@ -456,11 +489,11 @@ struct UsageCardView: View {
                 return sources.map { ($0.settingsSection.rawValue, chatStatus($0)) }
             case .tickTick:
                 return [(section.title, tickTickStatus)]
-            case .notion:
-                return [(preferences.notesProvider.title, notionStatus)]
             case .calendar:
                 let title = usesLocalCalendar ? "本地日历" : "企业微信日历"
                 return [(title, calendarStatus)]
+            case .quickCapture:
+                return preferences.showsWorkspaceNoteActions ? [(preferences.notesProvider.title, notionStatus)] : []
             }
         }
         let summary = WorkspaceStatus.summary(of: statuses.map(\.status.state))
@@ -856,83 +889,86 @@ struct UsageCardView: View {
         .frame(height: NotchCardLayout.compactCodexSummaryHeight)
     }
 
-    private var notionSection: some View {
+    private var quickCaptureSection: some View {
         VStack(alignment: .leading, spacing: NotchCardLayout.cardSectionSpacing) {
-            ForEach(
-                NotionQuickSectionLayout.rows(hasCollectionStatus: collectionStatusModel.state.showsBottomStatus),
-                id: \.self
-            ) { row in
-                switch row {
-                case .quickActions: notionQuickNoteFooter
-                case .collectionStatus: collectionStatus
+            HStack(spacing: 4) {
+                quickCaptureButton
+                if preferences.showsWorkspaceNoteActions {
+                    workspaceNoteButton(
+                        "笔记", shortcut: preferences.notionNoteShortcut, action: onCreateNotionNote
+                    )
+                    workspaceNoteButton(
+                        "会议纪要", shortcut: preferences.notionMeetingNotesShortcut, action: onCreateNotionMeetingRecord
+                    )
+                    Spacer(minLength: 0)
+                    Button(action: onCollectClipboard) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.system(size: 13))
+                            .frame(width: 32, height: NotchCardLayout.quickCaptureRowHeight)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("识别剪贴板中的链接、文字或图片")
+                    .help("公开网页链接用于收藏。待办识别会把文字发给已配置的模型，图片原图在本机处理。")
+                } else {
+                    Spacer(minLength: 0)
                 }
             }
-        }
-    }
+            .frame(height: NotchCardLayout.quickCaptureRowHeight)
 
-    private var notionQuickNoteFooter: some View {
-        HStack(spacing: 6) {
-            Button {
-                onCreateNotionMeetingRecord()
-                onActionTriggered()
-            } label: {
-                notionQuickActionLabel(
-                    target: .meetingRecord,
-                    symbolName: NotionDataSourceTemplatePurpose.meetingRecord.cardSymbolName,
-                    shortcut: preferences.notionMeetingNotesShortcut
+            if quickCaptureModel.isExpanded {
+                QuickCaptureComposer(
+                    model: quickCaptureModel,
+                    saveShortcut: preferences.quickCaptureSaveShortcut,
+                    activateEditor: onActivateQuickCapture,
+                    onClose: onCloseQuickCapture,
+                    onSettings: onOpenQuickCaptureSettings
                 )
             }
-            .buttonStyle(.borderedProminent)
-            .frame(maxWidth: .infinity)
-            .help("在\(preferences.notesProvider.title)中创建会议纪要")
-
-            Button {
-                onCreateNotionNote()
-                onActionTriggered()
-            } label: {
-                notionQuickActionLabel(
-                    target: .note,
-                    symbolName: NotionDataSourceTemplatePurpose.newTask.cardSymbolName,
-                    shortcut: preferences.notionNoteShortcut
-                )
+            if preferences.showsWorkspaceNoteActions, collectionStatusModel.state.showsBottomStatus {
+                collectionStatus
             }
-            .buttonStyle(.borderedProminent)
-            .frame(maxWidth: .infinity)
-            .help("在\(preferences.notesProvider.title)中创建笔记")
-
-            Button(action: onCollectClipboard) {
-                Image(systemName: "doc.on.clipboard")
-            }
-            .buttonStyle(.borderedProminent)
-            .frame(width: 32)
-            .accessibilityLabel("识别剪贴板中的链接、文字或图片")
-            .help("公开网页链接用于收藏。待办识别会把文字发给已配置的模型，图片原图在本机处理。")
         }
-        .font(.system(size: notionFontSize.points(12), weight: .medium))
-        .frame(maxWidth: .infinity, minHeight: NotchCardLayout.notionQuickNoteButtonHeight)
+        .id(WorkspaceCardSection.quickCapture)
     }
 
-    private func notionQuickActionLabel(
-        target: NotionQuickActionShortcutTarget,
-        symbolName: String,
-        shortcut: NotionMeetingNotesShortcut
+    private var quickCaptureButton: some View {
+        Button(action: quickCaptureModel.isExpanded ? onCloseQuickCapture : onOpenQuickCapture) {
+            HStack(spacing: 5) {
+                Label("速记", systemImage: "square.and.pencil")
+                    .font(.system(size: 12, weight: .medium))
+                Image(systemName: quickCaptureModel.isExpanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: NotchCardLayout.quickCaptureRowHeight)
+            .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 5))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover(perform: quickCaptureModel.rowHovered)
+        .help(quickCaptureModel.isExpanded ? "收起速记" : "打开速记（\(preferences.quickCaptureShortcut.compactDisplayName)）")
+        .accessibilityLabel("速记")
+        .accessibilityValue(quickCaptureModel.isExpanded ? "已展开" : "已收起")
+        .accessibilityIdentifier("workspace-quick-capture")
+    }
+
+    private func workspaceNoteButton(
+        _ title: String, shortcut: NotionMeetingNotesShortcut, action: @escaping () -> Void
     ) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: symbolName)
-            Text(target.cardActionTitle)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Spacer(minLength: 2)
-            Text(shortcut.compactDisplayName)
-                .font(.system(size: notionFontSize.points(9), weight: .semibold, design: .rounded))
-                .monospaced()
-                .lineLimit(1)
-                .foregroundStyle(cardForeground.opacity(0.72))
-                .padding(.horizontal, 4)
-                .padding(.vertical, 1)
-                .background(cardForeground.opacity(0.12), in: Capsule())
+        Button {
+            action()
+            onActionTriggered()
+        } label: {
+            Text(title)
+                .font(.system(size: notionFontSize.points(12), weight: .medium))
+                .padding(.horizontal, 8)
+                .frame(height: NotchCardLayout.quickCaptureRowHeight)
+                .contentShape(Rectangle())
         }
-        .frame(maxWidth: .infinity, minHeight: NotchCardLayout.notionQuickNoteFooterHeight)
+        .buttonStyle(.plain)
+        .help("在\(preferences.notesProvider.title)中新建\(title)（\(shortcut.compactDisplayName)）")
     }
 
     private var museInput: some View {
@@ -1331,7 +1367,7 @@ struct UsageCardView: View {
                 TextField(
                     "",
                     text: $draft,
-                    prompt: Text("添加任务…")
+                    prompt: composerFocused ? nil : Text("添加任务…")
                         .foregroundColor(cardForeground.opacity(colorScheme == .dark ? 0.4 : 0.28))
                 )
                     .textFieldStyle(.plain)
