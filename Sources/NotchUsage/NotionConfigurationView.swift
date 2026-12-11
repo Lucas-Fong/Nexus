@@ -72,12 +72,11 @@ struct NotionConfigurationView: View {
                 }
             }
         }
+    }
 
-        DisclosureGroup("模板与收藏字段") {
+    private var collectionFieldSettings: some View {
+        DisclosureGroup("收藏字段") {
             VStack(alignment: .leading, spacing: 10) {
-                Text("笔记数据库需保留「New task」模板。会议纪要数据库需保留包含 /meet 的「会议记录 @Now」模板。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 collectionField("手动数据源 ID", placeholder: "粘贴 Notion 数据源链接或 UUID", text: $collectionFields.dataSourceID)
                 collectionField("标题属性", placeholder: "Name", text: $collectionFields.titleProperty)
                 collectionField("链接属性", placeholder: "原链接", text: $collectionFields.linkProperty)
@@ -102,24 +101,36 @@ struct NotionConfigurationView: View {
         let name = id.flatMap { selected in choices.first(where: { $0.id == selected })?.title }
             ?? savedTitle(for: use)
             ?? (id == nil ? "选择数据库" : "已选择数据库")
-        return HStack(spacing: 12) {
-            Text(use.title)
-                .font(.subheadline.weight(.medium))
-            Spacer()
-            SearchableDestinationPicker(
-                title: use.title,
-                currentName: name,
-                currentID: id,
-                options: choices,
-                optionName: { $0.title },
-                isLoading: catalog?.isLoading ?? false,
-                message: token.isEmpty ? "请先授权 Notion。"
-                    : catalog?.message(hasChoices: !choices.isEmpty, collection: use == .collection),
-                onLoad: { loadCatalog(for: use, force: $0) },
-                onSave: { try save($0, for: use, token: token) },
-                onClear: hasSavedSettings ? { try clear(use) } : nil
-            )
-            .disabled(isAuthorizing || (token.isEmpty && !hasSavedSettings))
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(use.title)
+                        .font(.subheadline.weight(.medium))
+                    if let templateHint = use.templateHint {
+                        Text(templateHint)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                SearchableDestinationPicker(
+                    title: use.title,
+                    currentName: name,
+                    currentID: id,
+                    options: choices,
+                    optionName: { $0.title },
+                    isLoading: catalog?.isLoading ?? false,
+                    message: token.isEmpty ? "请先授权 Notion。"
+                        : catalog?.message(hasChoices: !choices.isEmpty, collection: use == .collection),
+                    onLoad: { loadCatalog(for: use, force: $0) },
+                    onSave: { try save($0, for: use, token: token) },
+                    onClear: hasSavedSettings ? { try clear(use) } : nil
+                )
+                .disabled(isAuthorizing || (token.isEmpty && !hasSavedSettings))
+            }
+            if use == .collection {
+                collectionFieldSettings
+            }
         }
         .padding(.vertical, 9)
         .padding(.horizontal, 4)
@@ -266,6 +277,14 @@ struct NotionConfigurationView: View {
 
         var id: Self { self }
         var title: String { rawValue }
+
+        var templateHint: String? {
+            switch self {
+            case .note: "数据库需保留「New task」模板。"
+            case .meeting: "数据库需保留包含 /meet 的「会议记录 @Now」模板。"
+            case .capture, .collection: nil
+            }
+        }
 
         var destination: NotionNoteDestination? {
             switch self {
