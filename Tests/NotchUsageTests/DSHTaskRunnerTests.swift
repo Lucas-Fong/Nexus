@@ -120,6 +120,22 @@ enum DSHTaskRunnerTests {
                 "DSH 消息输入区未接受自动输入"
             )
         }
+        await TestCase.run("在 DSH 中继续时只查找原会话，列表过期后刷新一次") {
+            let id = "session-d6d02721-1e4c-4716-a6bc-2b1ac8823726"
+            let automation = FakeDSHDesktopAutomation()
+            automation.sessionSearchResults = [.missing, .opened]
+            let outcome = await DSHDesktopTaskDispatcher(automation: automation).openExistingSession(id)
+            TestCase.expectEqual(outcome, .opened)
+            TestCase.expectEqual(automation.calls, ["trusted", "running", "activate", "session:\(id)", "refresh", "session:\(id)"])
+        }
+        await TestCase.run("DSH 会话搜索结果不唯一时不会刷新或打开其他会话") {
+            let id = "session-d6d02721-1e4c-4716-a6bc-2b1ac8823726"
+            let automation = FakeDSHDesktopAutomation()
+            automation.sessionSearchResults = [.unavailable]
+            let outcome = await DSHDesktopTaskDispatcher(automation: automation).openExistingSession(id)
+            TestCase.expectEqual(outcome, .searchUnavailable)
+            TestCase.expectEqual(automation.calls, ["trusted", "running", "activate", "session:\(id)"])
+        }
         TestCase.run("DSH 桌面控件同时兼容中英文无障碍标签") {
             TestCase.expectEqual(DSHDesktopAccessibilityLabels.isNewSession("新建会话"), true)
             TestCase.expectEqual(DSHDesktopAccessibilityLabels.isNewSession("New Session"), true)
@@ -408,6 +424,7 @@ private final class FakeDSHDesktopAutomation: DSHDesktopAutomation {
     var launchSucceeds: Bool
     var sendEnabled: Bool
     var calls: [String] = []
+    var sessionSearchResults: [DSHDesktopSessionSearch] = []
 
     init(
         isTrusted: Bool = true,
@@ -443,6 +460,16 @@ private final class FakeDSHDesktopAutomation: DSHDesktopAutomation {
 
     func activateDesktop() -> Bool {
         calls.append("activate")
+        return true
+    }
+
+    func findAndOpenSession(_ id: String) async -> DSHDesktopSessionSearch {
+        calls.append("session:\(id)")
+        return sessionSearchResults.isEmpty ? .unavailable : sessionSearchResults.removeFirst()
+    }
+
+    func refreshDesktopSessionList() async -> Bool {
+        calls.append("refresh")
         return true
     }
 

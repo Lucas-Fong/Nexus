@@ -132,7 +132,6 @@ struct UsageCardView: View {
     let onNewChatModelConversation: () -> Void
     let onOpenChatModelSettings: () -> Void
     let onOpenMuseSettings: () -> Void
-    let onOpenDSHSettings: () -> Void
     let onActionTriggered: () -> Void
     let onComposerFocusChanged: (Bool) -> Void
     let onActivateChatComposer: () -> Bool
@@ -183,7 +182,6 @@ struct UsageCardView: View {
         onStopChatModel: @escaping () -> Void = {},
         onNewChatModelConversation: @escaping () -> Void = {},
         onOpenChatModelSettings: @escaping () -> Void = {},
-        onOpenDSHSettings: @escaping () -> Void = {},
         onOpenMuseSettings: @escaping () -> Void = {},
         onActionTriggered: @escaping () -> Void = {},
         onComposerFocusChanged: @escaping (Bool) -> Void = { _ in },
@@ -225,7 +223,6 @@ struct UsageCardView: View {
         self.onNewChatModelConversation = onNewChatModelConversation
         self.onOpenChatModelSettings = onOpenChatModelSettings
         self.onOpenMuseSettings = onOpenMuseSettings
-        self.onOpenDSHSettings = onOpenDSHSettings
         self.onActionTriggered = onActionTriggered
         self.onComposerFocusChanged = onComposerFocusChanged
         self.onActivateChatComposer = onActivateChatComposer
@@ -625,7 +622,7 @@ struct UsageCardView: View {
             detail = workBuddyConversation.errorMessage ?? workBuddyModel.replyStatus ?? workBuddyModel.state.cardText
         case .dsh:
             state = dshChatModel.connectionState
-            detail = dshChatModel.replyStatus ?? dshChatModel.connectionDetail
+            detail = dshChatModel.desktopHandoffStatus ?? dshChatModel.replyStatus ?? dshChatModel.connectionDetail
         case .muse:
             state = museStatus
             detail = museChatModel.status
@@ -752,7 +749,7 @@ struct UsageCardView: View {
                     Label("新对话", systemImage: "square.and.pencil")
                 }
                 .fixedSize()
-                .disabled(dshConversation.isSending)
+                .disabled(dshConversation.isSending || dshChatModel.isOpeningDesktop)
                 if let turn = dshConversation.turns.last, !turn.completed, !dshConversation.isSending {
                     Button {
                         _ = sendDSH(turn.prompt)
@@ -768,10 +765,17 @@ struct UsageCardView: View {
             if source == .codex { openCodexButton }
             if source == .muse { openMuseButton }
             if source == .dsh {
-                Button(action: onOpenDSHSettings) {
-                    Label("DSH 设置", systemImage: "gearshape")
+                Button {
+                    Task { @MainActor in
+                        if await dshChatModel.continueInDesktop() { onActionTriggered() }
+                    }
+                } label: {
+                    Label("在 DSH 继续", systemImage: "arrow.up.right.square")
                 }
                 .fixedSize()
+                .disabled(dshChatModel.sessionID == nil || dshConversation.isSending || dshChatModel.isOpeningDesktop)
+                .help(dshChatModel.desktopHandoffStatus ?? (dshChatModel.sessionID == nil
+                    ? "先完成一轮 DSH 对话" : "在 DeepSeek Harness 桌面端打开当前会话"))
             }
             if source == .chatModel {
                 Button(action: onOpenChatModelSettings) {

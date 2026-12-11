@@ -10,10 +10,13 @@ final class DSHChatModel: ObservableObject {
     @Published private(set) var connectionDetail = "尚未测试 DSH 对话"
     @Published private(set) var replyStatus: String?
     @Published private(set) var isTesting = false
+    @Published private(set) var sessionID: String?
+    @Published private(set) var isOpeningDesktop = false
+    @Published private(set) var desktopHandoffStatus: String?
 
     private let runner = DSHTaskRunner()
     private let connectionRunner = DSHTaskRunner()
-    private var sessionID: String?
+    private let desktopDispatcher = DSHDesktopTaskDispatcher(automation: DSHDesktopAccessibilityBridge())
     private var incomingSessionID: String?
     private var replyDeadline: Task<Void, Never>?
     private var connectionDeadline: Task<Void, Never>?
@@ -41,7 +44,7 @@ final class DSHChatModel: ObservableObject {
     }
 
     func send(_ prompt: String) -> Bool {
-        guard !conversation.isSending, conversation.modelName != nil else { return false }
+        guard !conversation.isSending, !isOpeningDesktop, conversation.modelName != nil else { return false }
         let turn = ChatModelTurn(prompt: prompt)
         do {
             try runner.run(
@@ -63,6 +66,7 @@ final class DSHChatModel: ObservableObject {
         }
         conversation.turns.append(turn)
         conversation.errorMessage = nil
+        desktopHandoffStatus = nil
         conversation.isSending = true
         incomingSessionID = nil
         replyStatus = "正在连接 DSH…"
@@ -125,8 +129,36 @@ final class DSHChatModel: ObservableObject {
         stop()
         sessionID = nil
         conversation.turns = []
+        desktopHandoffStatus = nil
         conversation.errorMessage = nil
         replyStatus = nil
+    }
+
+    func continueInDesktop() async -> Bool {
+        guard let sessionID, !conversation.isSending, !isOpeningDesktop else { return false }
+        isOpeningDesktop = true
+        desktopHandoffStatus = "正在 DSH 中打开当前会话…"
+        defer { isOpeningDesktop = false }
+
+        switch await desktopDispatcher.openExistingSession(sessionID) {
+        case .opened:
+            desktopHandoffStatus = "已在 DSH 中打开当前会话"
+            return true
+        case .invalidSession:
+            desktopHandoffStatus = "这条 DSH 对话还没有可打开的会话"
+        case .accessibilityPermissionRequired:
+            desktopHandoffStatus = "请允许 Nexus 使用辅助功能，再次点击即可继续"
+            DSHDesktopAccessibilityBridge.requestAccessibilityPermission()
+        case .desktopUnavailable:
+            desktopHandoffStatus = "无法打开 DeepSeek Harness 桌面端"
+        case .searchUnavailable:
+            desktopHandoffStatus = "DSH 未能定位当前会话，请回到 DSH 工作区后重试"
+        case .refreshDeferred:
+            desktopHandoffStatus = "DSH 会话列表需要刷新。请处理 DSH 中的任务或草稿后重试"
+        case .sessionNotFound:
+            desktopHandoffStatus = "DSH 未找到这条会话"
+        }
+        return false
     }
 
     func testConnection() {

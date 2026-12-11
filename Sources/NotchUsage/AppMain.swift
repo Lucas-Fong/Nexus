@@ -1704,7 +1704,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onStopChatModel: { [weak self] in self?.stopChatModelReply() },
                 onNewChatModelConversation: { [weak self] in self?.resetChatModelConversation() },
                 onOpenChatModelSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .chatModel) },
-                onOpenDSHSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .dsh) },
                 onOpenMuseSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .muse) },
                 onActionTriggered: { [weak self] in self?.overlay.dismissCardAfterAction() },
                 onComposerFocusChanged: { [weak self] isFocused in self?.overlay.setComposerFocused(isFocused) },
