@@ -795,18 +795,15 @@ struct UsageCardView: View {
             ? workBuddyConversation.turns.last.flatMap { $0.completed ? nil : $0.prompt } : nil
         let dshRetry = source == .dsh && !dshConversation.isSending && dshConversation.turns.last?.completed == false
 
-        if source == .navi || source == .chatModel || workBuddyRetry != nil || dshRetry {
+        let naviNeedsPermission = source == .navi && naviConversation.availability == .authorizationRequired
+
+        if naviNeedsPermission || source == .chatModel || workBuddyRetry != nil || dshRetry {
             Menu {
                 if let chatModelRetry { Button("重试") { _ = onSendChatModel(chatModelRetry) } }
                 if let workBuddyRetry { Button("重试") { _ = sendWorkBuddy(workBuddyRetry) } }
                 if dshRetry { Button("重试") { if dshChatModel.retry() { onTranscriptVisibilityChanged(.dsh) } } }
                 if source == .chatModel { Button("配置模型", action: onOpenChatModelSettings) }
-                if source == .navi {
-                    if naviConversation.availability == .authorizationRequired {
-                        Button("应用权限", action: onOpenPermissionSettings)
-                    }
-                    Button("Navi 设置", action: onOpenNaviSettings)
-                }
+                if naviNeedsPermission { Button("应用权限", action: onOpenPermissionSettings) }
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 11, weight: .medium))
