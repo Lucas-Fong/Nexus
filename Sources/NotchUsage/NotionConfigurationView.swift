@@ -104,6 +104,7 @@ struct NotionConfigurationView: View {
                 .buttonStyle(.link)
                 .help("数据库未出现在列表时，可以手动指定数据源。")
             }
+            .id(isSpecifyingCollectionSource)
             .padding(.top, 8)
         }
     }
