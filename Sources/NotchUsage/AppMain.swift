@@ -1604,6 +1604,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         contentPreferences.tickTickTaskRange = workspacePreferences.tickTickTaskRange
         contentPreferences.tickTickIncludesOverdue = workspacePreferences.tickTickIncludesOverdue
         contentPreferences.fontSizes = workspacePreferences.fontSizes
+        contentPreferences.palette = workspacePreferences.palette
         contentPreferences.workspaceEntryMode = workspacePreferences.workspaceEntryMode
         contentPreferences.floatingBallPosition = workspacePreferences.floatingBallPosition
         contentPreferences.floatingBallDisplayID = workspacePreferences.floatingBallDisplayID

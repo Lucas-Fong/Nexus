@@ -2,6 +2,7 @@ import SwiftUI
 import NotchUsageCore
 
 struct WorkspaceCalendarTimeline: View {
+    @Environment(\.workspaceAccent) private var workspaceAccent
     let agenda: WorkspaceCalendarAgenda
     let now: Date
     let fontSize: WorkspaceFontSize
@@ -44,7 +45,7 @@ struct WorkspaceCalendarTimeline: View {
     }
 
     private func timelineTrack(for day: WorkspaceCalendarAgenda.Day) -> some View {
-        let color = day.isToday ? Color.accentColor : Color.secondary
+        let color = day.isToday ? workspaceAccent : Color.secondary
         let markerCenter: CGFloat = 11
         let markerSize: CGFloat = 7
         let groupHeight = rowHeight * CGFloat(day.events.count)
@@ -69,7 +70,7 @@ struct WorkspaceCalendarTimeline: View {
         return VStack(alignment: .leading, spacing: 2) {
             Text(day.isToday ? "今天" : date)
                 .font(.system(size: fontSize.points(11), weight: .semibold))
-                .foregroundStyle(day.isToday ? Color.accentColor : .primary)
+                .foregroundStyle(day.isToday ? workspaceAccent : .primary)
             Text(day.isToday ? date : weekday)
                 .font(.system(size: fontSize.points(10)))
                 .foregroundStyle(.secondary)

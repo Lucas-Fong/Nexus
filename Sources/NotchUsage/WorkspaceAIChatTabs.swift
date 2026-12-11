@@ -29,6 +29,7 @@ extension WorkspaceStatus {
 }
 
 struct WorkspaceAIChatTabs: View {
+    @Environment(\.workspaceAccent) private var workspaceAccent
     struct Tab: Identifiable {
         let id: WorkspaceTranscriptSource
         let title: String
@@ -66,11 +67,11 @@ struct WorkspaceAIChatTabs: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: NotchCardLayout.aiChatTabsHeight)
                     .background(
-                        shape.fill(isSelected ? Color.accentColor.opacity(0.19) : Color.primary.opacity(isHovered ? 0.16 : 0.10))
+                        shape.fill(isSelected ? workspaceAccent.opacity(0.19) : Color.primary.opacity(isHovered ? 0.16 : 0.10))
                     )
                     .overlay {
                         shape.strokeBorder(
-                            isSelected ? Color.accentColor.opacity(0.75) : Color.primary.opacity(isHovered ? 0.36 : 0.24),
+                            isSelected ? workspaceAccent.opacity(0.75) : Color.primary.opacity(isHovered ? 0.36 : 0.24),
                             lineWidth: 1
                         )
                         .allowsHitTesting(false)
