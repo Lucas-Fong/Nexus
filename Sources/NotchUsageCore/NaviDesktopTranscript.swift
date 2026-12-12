@@ -18,6 +18,30 @@ public struct NaviDesktopNode: Sendable {
         if children.isEmpty { return text }
         return children.map(\.readableText).filter { !$0.isEmpty }.joined(separator: "\n")
     }
+
+    fileprivate var replyContent: String {
+        switch role {
+        case "AXButton", "AXTextArea":
+            return ""
+        case "AXLineBreak":
+            return "\n"
+        case "AXListMarker":
+            return text.last?.isWhitespace == false ? text + " " : text
+        default:
+            if children.isEmpty { return text }
+        }
+
+        // WebKit exposes styled runs within a paragraph as neighboring inline nodes.
+        let separator = children.allSatisfy(\.isInlineReplyNode) ? "" : "\n"
+        return children.map(\.replyContent).filter { !$0.isEmpty }.joined(separator: separator)
+    }
+
+    private var isInlineReplyNode: Bool {
+        switch role {
+        case "AXStaticText", "AXLink", "AXImage", "AXLineBreak", "AXListMarker": true
+        default: false
+        }
+    }
 }
 
 public struct NaviDesktopTranscript: Equatable, Sendable {
@@ -125,7 +149,7 @@ public struct NaviDesktopTranscript: Equatable, Sendable {
         let body = node.children.prefix { child in
             child.role != "AXButton" || (child.text != "分享链接" && child.text != "复制 Markdown")
         }
-        let parts = body.map(\.readableText).filter { !$0.isEmpty }
+        let parts = body.map(\.replyContent).filter { !$0.isEmpty }
         let text = (node.children.isEmpty ? node.text : parts.joined(separator: "\n"))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.hasPrefix("Navi ") || text.hasPrefix("Navi\n") else { return nil }

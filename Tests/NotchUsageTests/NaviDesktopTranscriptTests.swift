@@ -44,6 +44,34 @@ enum NaviDesktopTranscriptTests {
             TestCase.expectEqual(snapshot.turns.last?.reply, "验收码已读出")
         }
 
+        TestCase.run("Navi joins inline text within each paragraph and keeps the real paragraph break") {
+            let snapshot = NaviDesktopTranscript.parse([
+                text("请说明"), text("刚刚"), button("复制用户消息"),
+                group([group([text("Navi")]),
+                       group([text("目前你"), text("没有权限查看本周的报告"), text("。请联系负责人。")]),
+                       group([text("查阅 "), .init(role: "AXLink", children: [text("Weekly Report")]), text(" 获取说明。")]),
+                       button("复制 Markdown")]),
+                button("发送")
+            ])
+            TestCase.expectEqual(snapshot.turns.last?.reply,
+                                 "目前你没有权限查看本周的报告。请联系负责人。\n查阅 Weekly Report 获取说明。")
+        }
+
+        TestCase.run("Navi keeps explicit line breaks and distinct list items") {
+            let snapshot = NaviDesktopTranscript.parse([
+                text("请列出来"), text("刚刚"), button("复制用户消息"),
+                group([group([text("Navi")]),
+                       group([text("第一行"), .init(role: "AXLineBreak"), text("第二行")]),
+                       .init(role: "AXList", children: [
+                           group([.init(role: "AXListMarker", text: "1."), text("事项一")]),
+                           group([.init(role: "AXListMarker", text: "2. "), text("事项二")])
+                       ]),
+                       button("复制 Markdown")]),
+                button("发送")
+            ])
+            TestCase.expectEqual(snapshot.turns.last?.reply, "第一行\n第二行\n1. 事项一\n2. 事项二")
+        }
+
         TestCase.run("Stopping Navi preserves the turn for a follow-up") {
             let stopped = NaviDesktopTranscript.parse([
                 group([text("请继续")]), text("刚刚"), button("复制用户消息"),
