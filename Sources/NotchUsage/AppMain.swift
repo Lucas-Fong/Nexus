@@ -336,6 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let application = NSMenuItem()
         let menu = NSMenu(title: "Nexus")
         addQuickCaptureItem(to: menu)
+        addTranscriptionItem(to: menu)
         let settings = menu.addItem(
             withTitle: "配置弹出工作台…",
             action: #selector(openPopupWorkspaceSettingsFromMenu),
@@ -401,6 +402,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateNotionNoteMenuShortcut()
 
         addQuickCaptureItem(to: menu)
+        addTranscriptionItem(to: menu)
 
         let openCodex = menu.addItem(withTitle: "打开 Codex", action: #selector(openCodex), keyEquivalent: "")
         openCodex.isEnabled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex") != nil
@@ -417,6 +419,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func addQuickCaptureItem(to menu: NSMenu) {
         let item = menu.addItem(withTitle: "速记…", action: #selector(openQuickCapture), keyEquivalent: "")
         item.target = self
+    }
+
+    private func addTranscriptionItem(to menu: NSMenu) {
+        let item = menu.addItem(withTitle: "转录音频或视频…", action: #selector(openMediaTranscription), keyEquivalent: "")
+        item.target = self
+    }
+
+    @objc private func openMediaTranscription() {
+        douyinVideoWindow.importFromMenu(defaultSpeechMode: workspacePreferences.douyinSpeechMode)
     }
 
     private func updateNotionMeetingNotesMenuShortcut() {
@@ -832,8 +843,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showClipboardCollectionStatus(.clipboardNotConfigured)
                 return
             }
+            guard douyinVideoWindow.transcribePastedShare(shareText, defaultSpeechMode: workspacePreferences.douyinSpeechMode) else {
+                showClipboardCollectionStatus(.failedWithMessage("当前转录正在处理，完成后可粘贴下一条。"))
+                return
+            }
             overlay.dismissCardAfterAction()
-            douyinVideoWindow.show(pastedShare: shareText, defaultSpeechMode: workspacePreferences.douyinSpeechMode)
         case let .content(.httpsURL(url)):
             let validator = CollectionDropMachine(
                 isCollectionEnabled: { [weak self] in self?.workspacePreferences.webCollectionEnabled ?? false },

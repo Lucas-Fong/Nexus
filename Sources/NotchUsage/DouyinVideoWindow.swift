@@ -27,15 +27,36 @@ final class DouyinVideoWindow {
         model = DouyinVideoModel(configurationStore: configurationStore, onSpeechModeSelected: onSpeechModeSelected)
     }
 
-    func show(pastedShare: String, defaultSpeechMode: DouyinSpeechMode) {
+    func transcribePastedShare(_ text: String, defaultSpeechMode: DouyinSpeechMode) -> Bool {
+        guard model.stage == nil, let link = DouyinVideoLink.parse(text) else { return false }
+        window.orderOut(nil)
+        model.acceptPastedLink(link, defaultSpeechMode: defaultSpeechMode) { [weak self] in
+            self?.show()
+        }
+        return true
+    }
+
+    func importFromMenu(defaultSpeechMode: DouyinSpeechMode) {
+        show()
+        guard model.stage == nil else { return }
+        model.applyDefaultSpeechMode(defaultSpeechMode)
+        model.importMedia(standalone: true)
+    }
+
+    private func show() {
+        window.title = model.sourceURL == nil ? "音频与视频转录" : "抖音视频转录"
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        model.acceptPastedShare(pastedShare, defaultSpeechMode: defaultSpeechMode)
     }
 }
 
 @MainActor
 private final class DouyinVideoModel: ObservableObject {
+    private enum Input {
+        case douyin(URL)
+        case local(URL, sourceURL: URL?)
+    }
+
     @Published var shareText = "" {
         didSet {
             if shareText != oldValue, note == nil || sourceURL != DouyinVideoLink.parse(oldValue) {
@@ -50,6 +71,7 @@ private final class DouyinVideoModel: ObservableObject {
     @Published private(set) var pageURL: URL?
     @Published private(set) var stage: String?
     @Published private(set) var errorMessage: String?
+    @Published private(set) var saveErrorMessage: String?
     @Published private(set) var isProcessing = false
 
     let speechStore = DouyinSpeechConfigurationStore()
@@ -68,21 +90,19 @@ private final class DouyinVideoModel: ObservableObject {
     var sourceURL: URL? { DouyinVideoLink.parse(shareText) }
     var canSave: Bool { note != nil && pageURL == nil && stage == nil && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    func acceptPastedShare(_ text: String, defaultSpeechMode: DouyinSpeechMode) {
-        guard let link = DouyinVideoLink.parse(text) else { return }
-        if stage != nil {
-            if link != sourceURL {
-                errorMessage = "当前视频正在处理，完成后可粘贴下一条。"
-            }
-            return
-        }
+    func acceptPastedLink(_ link: URL, defaultSpeechMode: DouyinSpeechMode, onFinished: @escaping () -> Void) {
         shareText = link.absoluteString
-        speechMode = defaultSpeechMode
+        applyDefaultSpeechMode(defaultSpeechMode)
         if note != nil {
             pageURL = nil
+            onFinished()
             return
         }
-        if !speechMode.isCloud { start(sourceURL: link, videoURL: nil) }
+        start(.douyin(link), onFinished: onFinished)
+    }
+
+    func applyDefaultSpeechMode(_ mode: DouyinSpeechMode) {
+        speechMode = mode
     }
 
     func selectSpeechMode(_ mode: DouyinSpeechMode) {
@@ -95,28 +115,32 @@ private final class DouyinVideoModel: ObservableObject {
         note = nil
         pageURL = nil
         errorMessage = nil
+        saveErrorMessage = nil
     }
 
-    func importVideo() {
-        guard let sourceURL, stage == nil else { return }
+    func importMedia(standalone: Bool = false) {
+        guard stage == nil else { return }
         let picker = NSOpenPanel()
-        picker.title = "选择抖音原视频"
-        picker.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie]
+        picker.title = "选择要转录的音频或视频"
+        picker.prompt = speechMode.isCloud ? "上传音轨并转录" : "转录"
+        picker.allowedContentTypes = [.audio, .movie]
         picker.canChooseDirectories = false
         picker.allowsMultipleSelection = false
-        guard picker.runModal() == .OK, let videoURL = picker.url else { return }
-        start(sourceURL: sourceURL, videoURL: videoURL, allowsCloudUpload: true)
+        guard picker.runModal() == .OK, let mediaURL = picker.url else { return }
+        if standalone { shareText = "" }
+        start(.local(mediaURL, sourceURL: sourceURL))
     }
 
     func startFromShareLink() {
         guard let sourceURL else { return }
-        start(sourceURL: sourceURL, videoURL: nil, allowsCloudUpload: true)
+        start(.douyin(sourceURL))
     }
 
-    private func start(sourceURL: URL, videoURL: URL?, allowsCloudUpload: Bool = false) {
-        guard stage == nil, allowsCloudUpload || !speechMode.isCloud else { return }
+    private func start(_ input: Input, onFinished: (() -> Void)? = nil) {
+        guard stage == nil else { return }
         guard #available(macOS 26, *) else {
             errorMessage = DouyinVideoProcessingError.osVersion.localizedDescription
+            onFinished?()
             return
         }
         let route: DouyinSpeechRoute
@@ -125,31 +149,38 @@ private final class DouyinVideoModel: ObservableObject {
             route = try configuration.route(for: speechMode)
         } catch is DouyinCloudSpeechError {
             serviceSettings = speechMode
+            onFinished?()
             return
         } catch {
             errorMessage = "无法读取本机的转录服务凭证。"
+            onFinished?()
             return
         }
         resetPreview()
-        stage = "正在准备视频"
+        stage = "正在准备转录"
         isProcessing = true
         processingTask = Task {
             defer {
                 stage = nil
                 isProcessing = false
                 processingTask = nil
+                onFinished?()
             }
             let update: @Sendable (String) async -> Void = { [weak self] value in
                 await self?.showStage(value)
             }
             do {
                 let prepared: DouyinVideoNote
-                if let videoURL {
+                switch input {
+                case let .local(mediaURL, sourceURL):
+                    let access = mediaURL.startAccessingSecurityScopedResource()
+                    defer { if access { mediaURL.stopAccessingSecurityScopedResource() } }
                     prepared = try await DouyinVideoProcessor.process(
-                        videoURL: videoURL, sourceURL: sourceURL,
-                        title: videoURL.deletingPathExtension().lastPathComponent, speech: route, onStage: update
+                        mediaURL: mediaURL, sourceURL: sourceURL,
+                        title: mediaURL.deletingPathExtension().lastPathComponent,
+                        requiresVideo: false, speech: route, onStage: update
                     )
-                } else {
+                case let .douyin(sourceURL):
                     prepared = try await DouyinPublicVideo.prepare(shareURL: sourceURL, speech: route, onStage: update)
                 }
                 try Task.checkCancellation()
@@ -182,14 +213,14 @@ private final class DouyinVideoModel: ObservableObject {
         guard let configuration = try? configurationStore.load(),
               configuration.isReady,
               configuration.dataSourceTitle.isEmpty || configuration.dataSourceTitle == "收藏笔记" else {
-            errorMessage = "请在 Nexus 设置的 Notion 网页收藏中连接并选择「收藏笔记」。"
+            saveErrorMessage = "请在 Nexus 设置的 Notion 网页收藏中连接并选择「收藏笔记」。"
             return
         }
         let editedNote = DouyinVideoNote(
             title: title, sourceURL: note.sourceURL, duration: note.duration,
             transcript: note.transcript, frames: note.frames, speechMode: note.speechMode
         )
-        errorMessage = nil
+        saveErrorMessage = nil
         stage = "正在保存到 Notion"
         Task {
             defer { stage = nil }
@@ -198,9 +229,9 @@ private final class DouyinVideoModel: ObservableObject {
                 let receipt = try await writer.writeDouyinVideo(editedNote)
                 pageURL = URL(string: "https://www.notion.so/\(receipt.pageID.replacingOccurrences(of: "-", with: ""))")
             } catch let error as NotionPageWriterError {
-                errorMessage = Self.saveError(error)
+                saveErrorMessage = Self.saveError(error)
             } catch {
-                errorMessage = "Notion 保存失败。预览已保留，可以重试。"
+                saveErrorMessage = "Notion 保存失败。预览已保留，可以重试。"
             }
         }
     }
@@ -227,12 +258,16 @@ private struct DouyinVideoView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
-                TextField("粘贴抖音分享链接或分享文字", text: $model.shareText)
-                    .textFieldStyle(.roundedBorder)
-                    .disabled(model.stage != nil)
-                    .onSubmit {
-                        if !model.speechMode.isCloud { model.startFromShareLink() }
-                    }
+                HStack {
+                    TextField("粘贴抖音分享链接或分享文字", text: $model.shareText)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit {
+                            if !model.speechMode.isCloud { model.startFromShareLink() }
+                        }
+                    Button("导入音频或视频…") { model.importMedia() }
+                        .fixedSize()
+                }
+                .disabled(model.stage != nil)
                 HStack {
                     Picker("转录方式", selection: Binding(
                         get: { model.speechMode },
@@ -251,8 +286,6 @@ private struct DouyinVideoView: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 HStack {
-                    Button(model.speechMode.isCloud ? "导入视频并上传音轨…" : "导入本地视频…", action: model.importVideo)
-                        .disabled(model.sourceURL == nil || model.stage != nil)
                     Spacer()
                     if model.isProcessing {
                         Button("取消", action: model.cancelProcessing)
@@ -262,13 +295,8 @@ private struct DouyinVideoView: View {
                         .keyboardShortcut(model.speechMode.isCloud ? nil : .defaultAction)
                         .disabled(model.sourceURL == nil || model.stage != nil)
                 }
-                if model.sourceURL == nil {
-                    Text("支持抖音短链和视频页链接。填写链接后也可导入本地 MP4 或 MOV。")
-                        .foregroundStyle(.secondary)
-                        .font(.callout)
-                }
             }
-            if let stage = model.stage {
+            if let stage = model.stage, model.isProcessing {
                 HStack(spacing: 9) {
                     ProgressView().controlSize(.small)
                     Text(stage).font(.callout)
@@ -291,7 +319,7 @@ private struct DouyinVideoView: View {
                 }
                 Divider()
                 HStack {
-                    Text("视频时长 \(DouyinVideoNote.timeLabel(note.duration.rounded())) · \(note.frames.count) 张截图 · \(note.speechMode.noteLabel)")
+                    Text(note.previewDetails)
                         .foregroundStyle(.secondary)
                     Spacer()
                     if let pageURL = model.pageURL {
@@ -302,11 +330,27 @@ private struct DouyinVideoView: View {
                             .disabled(!model.canSave)
                     }
                 }
+                if let stage = model.stage, !model.isProcessing {
+                    HStack(spacing: 9) {
+                        ProgressView().controlSize(.small)
+                        Text(stage).font(.callout)
+                    }
+                } else if let error = model.saveErrorMessage {
+                    Label(error, systemImage: "exclamationmark.circle")
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if model.pageURL != nil {
+                    Label("已保存到 Notion", systemImage: "checkmark.circle")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             } else {
                 Spacer()
-                Text("转录与选帧需要 macOS 26 或更新版本。")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                if #unavailable(macOS 26) {
+                    Text("转录需要 macOS 26 或更新版本。")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .padding(22)

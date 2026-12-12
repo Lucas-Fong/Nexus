@@ -4,6 +4,33 @@ import NotchUsageCore
 @MainActor
 enum NotionPageWriterTests {
     static func run() async {
+        await TestCase.run("本地音频：没有公开链接和截图也能保存完整转录") {
+            let note = DouyinVideoNote(
+                title: "本地录音", sourceURL: nil, duration: 5,
+                transcript: [.init(seconds: 0, endSeconds: 5, text: "这是一段录音。")],
+                frames: []
+            )
+            let children: [[String: Any]] = [
+                ["type": "paragraph", "paragraph": ["rich_text": [["plain_text": "音频时长 00:05 · 本机自动语音转录"]]]],
+                ["type": "heading_2", "heading_2": ["rich_text": [["plain_text": "完整转录"]]]],
+                ["type": "paragraph", "paragraph": ["rich_text": [["plain_text": "[00:00] 这是一段录音。"]]]]
+            ]
+            let transport = RecordingNotionTransport(responses: [
+                .json(schemaJSON()), .json(["id": "page-audio"]),
+                .json(["properties": ["Name": ["title": [["plain_text": note.title]]]]]),
+                .json(["results": children])
+            ])
+            let writer = NotionPageWriter(configuration: configuration(), transport: transport)
+            let receipt = try await writer.writeDouyinVideo(note)
+            TestCase.expectEqual(receipt.pageID, "page-audio")
+            let requests = await transport.requests
+            TestCase.expectEqual(requests.map { $0.httpMethod }, ["GET", "POST", "GET", "GET"])
+            let created = try requestBody(requests[1])
+            let properties = created["properties"] as? [String: Any]
+            TestCase.expectNil(properties?["Link"])
+            TestCase.expectNil(properties?["原文链接"])
+        }
+
         await TestCase.run("抖音转录：相同视频每次新建页面，原文和托管截图一并写入") {
             let id = UUID(uuidString: "28728a16-d330-4d8b-80b1-81b813fd7148")!
             let source = URL(string: "https://www.douyin.com/video/1234567890")!

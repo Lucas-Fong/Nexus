@@ -13,10 +13,10 @@ public enum DouyinVideoProcessingError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .osVersion: "视频转录需要 macOS 26 或更新版本。"
+        case .osVersion: "转录需要 macOS 26 或更新版本。"
         case .unsupportedSpeech: "本机暂时无法使用所选的语音模型。"
-        case .unreadableVideo: "无法读取完整的视频。请选择可播放的 MP4 或 MOV 文件。"
-        case .missingAudio: "这段视频没有可用的音轨。"
+        case .unreadableVideo: "无法读取完整的音频或视频。请选择可播放的媒体文件。"
+        case .missingAudio: "这个文件没有可用的音轨。"
         case .emptyTranscript: "已读完整段音轨，未识别到可转录的语音。"
         case .transcriptionFailed: "语音转录中断。请确认系统可以下载所选语言的语音模型后重试。"
         case .noFrames: "无法从这段视频提取画面。"
@@ -26,16 +26,18 @@ public enum DouyinVideoProcessingError: LocalizedError {
 
 public enum DouyinVideoProcessor {
     public static func process(
-        videoURL: URL,
-        sourceURL: URL,
+        mediaURL: URL,
+        sourceURL: URL?,
         title: String,
+        requiresVideo: Bool = true,
         speech: DouyinSpeechRoute = .onDevice(english: false),
         onStage: @Sendable (String) async -> Void = { _ in }
     ) async throws -> DouyinVideoNote {
         guard #available(macOS 26, *) else { throw DouyinVideoProcessingError.osVersion }
-        let asset = AVURLAsset(url: videoURL)
+        let asset = AVURLAsset(url: mediaURL)
         guard let duration = try? await asset.load(.duration).seconds, duration.isFinite, duration > 0,
-              let videoTracks = try? await asset.loadTracks(withMediaType: .video), !videoTracks.isEmpty else {
+              let videoTracks = try? await asset.loadTracks(withMediaType: .video),
+              !requiresVideo || !videoTracks.isEmpty else {
             throw DouyinVideoProcessingError.unreadableVideo
         }
         guard let audioTracks = try? await asset.loadTracks(withMediaType: .audio), !audioTracks.isEmpty else {
@@ -70,9 +72,14 @@ public enum DouyinVideoProcessor {
             transcript = try await DouyinCloudSpeechClient().transcribe(wave, duration: duration, using: speech, onStage: onStage)
         }
         guard !transcript.isEmpty else { throw DouyinVideoProcessingError.emptyTranscript }
-        await onStage("正在选取代表性画面")
-        let frames = try await DouyinKeyFrames.extract(from: asset, duration: duration)
-        guard !frames.isEmpty else { throw DouyinVideoProcessingError.noFrames }
+        let frames: [DouyinVideoFrame]
+        if videoTracks.isEmpty {
+            frames = []
+        } else {
+            await onStage("正在选取代表性画面")
+            frames = try await DouyinKeyFrames.extract(from: asset, duration: duration)
+            guard !frames.isEmpty else { throw DouyinVideoProcessingError.noFrames }
+        }
         return .init(
             title: title, sourceURL: sourceURL, duration: duration,
             transcript: transcript, frames: frames, speechMode: speech.mode

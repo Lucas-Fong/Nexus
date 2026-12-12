@@ -117,13 +117,16 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
     }
 
     public func writeDouyinVideo(_ note: DouyinVideoNote) async throws -> NotionPageWriteReceipt {
-        guard !note.title.isEmpty, !note.transcript.isEmpty, !note.frames.isEmpty,
-              let article = WebArticle.validated(
-                metadata: .init(title: note.title, sourceURL: note.sourceURL),
-                nodes: [.paragraph("完整转录")]
-              ) else { throw NotionPageWriterError.invalidConfiguration }
+        let article = note.sourceURL.flatMap {
+            WebArticle.validated(metadata: .init(title: note.title, sourceURL: $0), nodes: [.paragraph("完整转录")])
+        }
+        guard !note.title.isEmpty, !note.transcript.isEmpty, note.sourceURL == nil || article != nil else {
+            throw NotionPageWriterError.invalidConfiguration
+        }
         let schema = try await schema()
         let expected = note.notionBlocks()
+        let properties = article.map { self.properties(for: $0, schema: schema) }
+            ?? [schema.titleProperty: ["title": Self.richText(note.title)]]
 
         var uploads: [UUID] = []
         for (index, frame) in note.frames.enumerated() {
@@ -135,7 +138,7 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
         }
         let pageID: String
         do {
-            pageID = try await createPage(article: article, schema: schema, initialChildren: batches[0].map(Self.blockPayload))
+            pageID = try await createPage(properties: properties, initialChildren: batches[0].map(Self.blockPayload))
         } catch let error as NotionPageWriterError
             where error == .malformedResponse || error == .requestTimedOut || error == .transportFailed {
             throw NotionPageWriterError.videoCreateUnconfirmed
@@ -144,7 +147,10 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
             for batch in batches.dropFirst() {
                 try await append(batch, to: pageID)
             }
-            try await verify(pageID: pageID, article: article, schema: schema)
+            _ = try await verifyPage(
+                pageID: pageID, title: article?.metadata.title ?? note.title,
+                sourceURL: article?.metadata.sourceURL, schema: schema
+            )
             guard try await readBlocks(pageID: pageID).map(canonicalReadbackBlock) == expected else {
                 throw NotionPageWriterError.verificationFailed
             }
@@ -258,14 +264,26 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
         schema: NotionSchema,
         initialChildren: [[String: Any]]?
     ) async throws -> String {
+        try await createPage(
+            properties: properties(for: article, schema: schema), initialChildren: initialChildren,
+            iconURL: article.metadata.iconURL, coverURL: article.metadata.coverURL
+        )
+    }
+
+    private func createPage(
+        properties: [String: Any],
+        initialChildren: [[String: Any]]?,
+        iconURL: URL? = nil,
+        coverURL: URL? = nil
+    ) async throws -> String {
         var body: [String: Any] = [
             "parent": ["type": "data_source_id", "data_source_id": configuration.dataSourceID],
-            "properties": properties(for: article, schema: schema)
+            "properties": properties
         ]
-        if let iconURL = article.metadata.iconURL {
+        if let iconURL {
             body["icon"] = ["type": "external", "external": ["url": iconURL.absoluteString]]
         }
-        if let coverURL = article.metadata.coverURL {
+        if let coverURL {
             body["cover"] = ["type": "external", "external": ["url": coverURL.absoluteString]]
         }
         if let initialChildren {
@@ -289,24 +307,33 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
     }
 
     private func verify(pageID: String, article: WebArticle, schema: NotionSchema) async throws {
-        guard isSafeNotionID(pageID) else { throw NotionPageWriterError.malformedResponse }
-        let response = try await send(method: "GET", path: "/v1/pages/\(pageID)")
-        let object = try object(from: response.body)
-        guard let properties = object["properties"] as? [String: Any],
-              titleValue(properties[schema.titleProperty]) == article.metadata.title,
-              urlValue(properties[schema.linkProperty]) == article.metadata.sourceURL.absoluteString else {
-            throw NotionPageWriterError.verificationFailed
-        }
+        let page = try await verifyPage(
+            pageID: pageID, title: article.metadata.title, sourceURL: article.metadata.sourceURL, schema: schema
+        )
         if let field = schema.publicationDateProperty, let expected = article.metadata.publishedAt {
-            let property = properties[field] as? [String: Any]
+            let property = page.properties[field] as? [String: Any]
             let date = property?["date"] as? [String: Any]
             let saved = WebPublicationDate.normalized(date?["start"] as? String, sourceURL: article.metadata.sourceURL)
             guard saved == Self.notionPublicationDate(expected) else { throw NotionPageWriterError.verificationFailed }
         }
         if let coverURL = article.metadata.coverURL,
-           coverURLValue(object["cover"]) != coverURL.absoluteString {
+           coverURLValue(page.object["cover"]) != coverURL.absoluteString {
             throw NotionPageWriterError.verificationFailed
         }
+    }
+
+    private func verifyPage(
+        pageID: String, title: String, sourceURL: URL?, schema: NotionSchema
+    ) async throws -> (object: [String: Any], properties: [String: Any]) {
+        guard isSafeNotionID(pageID) else { throw NotionPageWriterError.malformedResponse }
+        let response = try await send(method: "GET", path: "/v1/pages/\(pageID)")
+        let object = try object(from: response.body)
+        guard let properties = object["properties"] as? [String: Any],
+              titleValue(properties[schema.titleProperty]) == title,
+              urlValue(properties[schema.linkProperty]) == sourceURL?.absoluteString else {
+            throw NotionPageWriterError.verificationFailed
+        }
+        return (object, properties)
     }
 
     private func send(

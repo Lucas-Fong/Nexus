@@ -74,14 +74,14 @@ public enum DouyinVideoEntry: Sendable {
 
 public struct DouyinVideoNote: Sendable {
     public let title: String
-    public let sourceURL: URL
+    public let sourceURL: URL?
     public let duration: Double
     public let transcript: [DouyinTranscriptSegment]
     public let frames: [DouyinVideoFrame]
     public let speechMode: DouyinSpeechMode
 
     public init(
-        title: String, sourceURL: URL, duration: Double, transcript: [DouyinTranscriptSegment],
+        title: String, sourceURL: URL?, duration: Double, transcript: [DouyinTranscriptSegment],
         frames: [DouyinVideoFrame], speechMode: DouyinSpeechMode = .mandarin
     ) {
         self.title = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240))
@@ -163,10 +163,20 @@ public struct DouyinVideoNote: Sendable {
         return (lines + pictures).sorted { $0.0 < $1.0 }.map(\.1)
     }
 
+    private var durationLabel: String { frames.isEmpty ? "音频时长" : "视频时长" }
+
+    public var previewDetails: String {
+        var details = ["\(durationLabel) \(Self.timeLabel(duration.rounded()))"]
+        if !frames.isEmpty { details.append("\(frames.count) 张截图") }
+        details.append(speechMode.noteLabel)
+        return details.joined(separator: " · ")
+    }
+
     func notionBlocks(uploadIDs: [UUID]? = nil) -> [NotionPageBlock] {
-        let header: [NotionPageBlock] = [
-            .link(text: "观看抖音原视频", externalURL: sourceURL),
-            .paragraph("视频时长 \(Self.timeLabel(duration)) · \(speechMode.noteLabel)"),
+        var header: [NotionPageBlock] = []
+        if let sourceURL { header.append(.link(text: "观看抖音原视频", externalURL: sourceURL)) }
+        header += [
+            .paragraph("\(durationLabel) \(Self.timeLabel(duration)) · \(speechMode.noteLabel)"),
             .heading(level: 2, text: "完整转录")
         ]
         return header + timeline.flatMap { entry -> [NotionPageBlock] in

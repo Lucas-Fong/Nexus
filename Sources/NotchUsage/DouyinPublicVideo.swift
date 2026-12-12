@@ -60,7 +60,7 @@ enum DouyinPublicVideo {
         }
 
         return try await DouyinVideoProcessor.process(
-            videoURL: localURL, sourceURL: watchURL,
+            mediaURL: localURL, sourceURL: watchURL,
             title: playback.title ?? "抖音视频 · \(watchURL.lastPathComponent)",
             speech: speech, onStage: onStage
         )

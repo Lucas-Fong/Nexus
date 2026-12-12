@@ -30,8 +30,8 @@ struct DouyinCollectionSettingsView: View {
                     Text(credentialStatus).font(.caption).foregroundStyle(.secondary)
                 }
                 Text(defaultMode.isCloud
-                    ? "从工作台粘贴后，可预览来源链接并确认上传音轨。全文和截图可保存到 Notion「收藏笔记」。"
-                    : "使用 macOS 的系统语音模型。全文和关键截图可保存到 Notion「收藏笔记」。")
+                    ? "粘贴抖音链接会在后台上传音轨并按所选服务计费。转录完成后弹出预览，由你确认是否保存。"
+                    : "粘贴抖音链接会使用 macOS 语音模型后台转录，完成后弹出预览，由你确认是否保存。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
