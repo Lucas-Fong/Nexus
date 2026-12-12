@@ -16,7 +16,7 @@ struct ConversationTranscriptCard: View {
     @Environment(\.workspaceAccent) private var workspaceAccent
     let title: String
     let turns: [ChatModelTurn]
-    let status: WorkspaceStatusDetail
+    let status: WorkspaceAIChatStatus
     let codexUsage: UsageSnapshot?
     let foreground: Color
     let background: Color
@@ -49,7 +49,7 @@ struct ConversationTranscriptCard: View {
         ) {
             if let notice {
                 Text(notice)
-                    .foregroundStyle(status.state == .error || status.state == .warning ? .orange : .secondary)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("nexus-navi-transcript-status")
             }
@@ -118,7 +118,7 @@ struct ConversationTranscriptPanel<Header: View, Content: View>: View {
     let title: String
     let hasMessages: Bool
     let transcriptText: () -> String
-    let status: WorkspaceStatusDetail
+    let status: WorkspaceAIChatStatus
     let foreground: Color
     let background: Color
     let fontSize: WorkspaceFontSize

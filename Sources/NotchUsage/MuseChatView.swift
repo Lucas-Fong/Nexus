@@ -7,7 +7,7 @@ struct MuseChatView: View {
     @Binding var selectsText: Bool
     let foreground: Color
     let background: Color
-    let status: WorkspaceStatusDetail
+    let status: WorkspaceAIChatStatus
     let fontSize: WorkspaceFontSize
     let onClose: () -> Void
     let onFocusTranscript: () -> Void

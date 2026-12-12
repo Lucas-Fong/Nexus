@@ -1873,11 +1873,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func sendCodexTask(_ prompt: String, attachments: [URL]) async -> Bool {
         guard let directory = codexDispatchModel.directory, !codexDispatchModel.isSending else { return false }
         codexDispatchModel.toolbarStatus = nil
+        codexDispatchModel.replyFailed = false
         if workspacePreferences.codexDefaultDirectoryPath == nil && directory == workspacePreferences.codexDefaultDirectoryURL {
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             } catch {
                 codexDispatchModel.replyStatus = "无法创建默认目录，请选择其他目录"
+                codexDispatchModel.replyFailed = true
                 setTranscript(.codex)
                 return false
             }
@@ -1917,6 +1919,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                 case .needsAttention:
                     needsAttention = true
+                    codexDispatchModel.replyFailed = true
                     if !codexDispatchModel.isStopping { codexDispatchModel.replyStatus = "本轮需要额外确认" }
                 }
             }
@@ -1926,9 +1929,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         } catch {
             let chatError = error as? CodexChatError
+            let wasStopped = chatError == .interrupted && codexDispatchModel.isStopping
+            codexDispatchModel.replyFailed = !wasStopped
             if !codexDispatchModel.isStopping { errorLog.record(.codexDispatchFailed) }
             if !accepted { codexDispatchModel.turns.removeLast() }
-            if chatError == .interrupted && codexDispatchModel.isStopping {
+            if wasStopped {
                 codexDispatchModel.replyStatus = "已停止本轮"
             } else if chatError == .timedOut {
                 codexDispatchModel.replyStatus = "长时间无响应，可继续追问"
