@@ -237,7 +237,9 @@ private struct DouyinVideoView: View {
                 TextField("粘贴抖音分享链接或分享文字", text: $model.shareText)
                     .textFieldStyle(.roundedBorder)
                     .disabled(model.stage != nil)
-                    .onSubmit { model.startFromShareLink() }
+                    .onSubmit {
+                        if !model.speechMode.isCloud { model.startFromShareLink() }
+                    }
                 HStack {
                     Picker("转录方式", selection: $model.speechMode) {
                         ForEach(DouyinSpeechMode.allCases) { mode in Text(mode.title).tag(mode) }
@@ -261,7 +263,7 @@ private struct DouyinVideoView: View {
                     }
                     Button(model.speechMode.isCloud ? "上传音轨并提取" : "提取原文和画面", action: model.startFromShareLink)
                         .buttonStyle(.borderedProminent)
-                        .keyboardShortcut(.defaultAction)
+                        .keyboardShortcut(model.speechMode.isCloud ? nil : .defaultAction)
                         .disabled(model.sourceURL == nil || model.stage != nil)
                 }
                 if model.sourceURL == nil {
