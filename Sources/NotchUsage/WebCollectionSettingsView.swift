@@ -4,12 +4,18 @@ import NotchUsageCore
 struct WebCollectionSettingsView: View {
     @Binding var isEnabled: Bool
     let destinationStore: any CollectionDestinationStoring
+    let douyinSettings: DouyinCollectionSettingsView
     @State private var destination: CollectionDestination
     @State private var destinationSaveFailed = false
 
-    init(isEnabled: Binding<Bool>, destinationStore: any CollectionDestinationStoring) {
+    init(
+        isEnabled: Binding<Bool>,
+        destinationStore: any CollectionDestinationStoring,
+        douyinSettings: DouyinCollectionSettingsView
+    ) {
         _isEnabled = isEnabled
         self.destinationStore = destinationStore
+        self.douyinSettings = douyinSettings
         _destination = State(initialValue: (try? destinationStore.load()) ?? .disabled)
     }
 
@@ -40,6 +46,12 @@ struct WebCollectionSettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
+
+                Divider()
+
+                douyinSettings
+                    .padding(.leading, 16)
+                    .disabled(!isEnabled)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 4)

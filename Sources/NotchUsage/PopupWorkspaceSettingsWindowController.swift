@@ -650,12 +650,12 @@ private struct PopupWorkspaceSettingsView: View {
     private var collectionSettingsSection: some View {
         WebCollectionSettingsView(
             isEnabled: preferenceBinding(\.webCollectionEnabled),
-            destinationStore: collectionDestinationStore
-        )
-        DouyinCollectionSettingsView(
-            enabled: preferenceBinding(\.pasteRouting.douyin),
-            defaultMode: preferenceBinding(\.douyinSpeechMode),
-            openNotionSettings: { model.selectedSection = .notion }
+            destinationStore: collectionDestinationStore,
+            douyinSettings: DouyinCollectionSettingsView(
+                enabled: preferenceBinding(\.pasteRouting.douyin),
+                defaultMode: preferenceBinding(\.douyinSpeechMode),
+                openNotionSettings: { model.selectedSection = .notion }
+            )
         )
         PicGoCollectionSettingsView(store: picGoCollectionConfigurationStore)
     }
