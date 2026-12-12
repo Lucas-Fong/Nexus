@@ -41,12 +41,17 @@ final class DouyinVideoWindow {
         guard model.stage == nil else { return }
         model.applyDefaultSpeechMode(defaultSpeechMode)
         model.importMedia(standalone: true)
+        updateTitle()
     }
 
     private func show() {
-        window.title = model.sourceURL == nil ? "音频与视频转录" : "抖音视频转录"
+        updateTitle()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func updateTitle() {
+        window.title = model.sourceURL == nil ? "音频与视频转录" : "抖音视频转录"
     }
 }
 
