@@ -331,7 +331,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let application = NSMenuItem()
         let menu = NSMenu(title: "Nexus")
         addQuickCaptureItem(to: menu)
-        addDouyinVideoItem(to: menu)
         let settings = menu.addItem(
             withTitle: "配置弹出工作台…",
             action: #selector(openPopupWorkspaceSettingsFromMenu),
@@ -355,15 +354,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(edit)
 
         NSApp.mainMenu = mainMenu
-    }
-
-    private func addDouyinVideoItem(to menu: NSMenu) {
-        let item = menu.addItem(withTitle: "抖音视频转录…", action: #selector(openDouyinVideoWindow), keyEquivalent: "")
-        item.target = self
-    }
-
-    @objc private func openDouyinVideoWindow() {
-        douyinVideoWindow.show()
     }
 
     private func configureStatusItem() {
@@ -406,7 +396,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateNotionNoteMenuShortcut()
 
         addQuickCaptureItem(to: menu)
-        addDouyinVideoItem(to: menu)
 
         let openCodex = menu.addItem(withTitle: "打开 Codex", action: #selector(openCodex), keyEquivalent: "")
         openCodex.isEnabled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex") != nil
@@ -818,14 +807,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshCollectionQueueStatus()
     }
 
-    private func collectClipboardLink() {
-        guard let content = IncomingContentReader.read(from: NSPasteboard.general) else {
+    private func pasteWorkspaceContent() {
+        let pasteboard = NSPasteboard.general
+        let intent = WorkspacePasteIntent.resolve(rawText: pasteboard.string(forType: .string)) {
+            IncomingContentReader.read(from: pasteboard)
+        }
+        guard let intent else {
             showClipboardCollectionStatus(.clipboardEmpty)
             return
         }
+        guard workspacePreferences.pasteRouting[intent.route] else {
+            showClipboardCollectionStatus(.clipboardRouteDisabled(intent.route))
+            return
+        }
 
-        switch content {
-        case let .httpsURL(url):
+        switch intent {
+        case let .douyin(shareText):
+            overlay.dismissCardAfterAction()
+            douyinVideoWindow.show(pastedShare: shareText)
+        case let .content(.httpsURL(url)):
             let validator = CollectionDropMachine(
                 isCollectionEnabled: { [weak self] in self?.workspacePreferences.webCollectionEnabled ?? false },
                 isConfigured: { [weak self] in self?.hasCollectionConfiguration ?? false }
@@ -841,12 +841,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return
             }
-            processIncomingContent(content)
-
-        case .invalidURL:
-            processIncomingContent(content)
-
-        case .text, .images, .invalidImage:
+            processIncomingContent(.httpsURL(url))
+        case let .content(content):
             processIncomingContent(content)
         }
     }
@@ -1772,7 +1768,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onAdd: { [weak self] title, projectID in self?.addTickTickTask(title, projectID: projectID) },
                 onCreateNotionMeetingRecord: { [weak self] in self?.createNotionMeetingRecord() },
                 onCreateNotionNote: { [weak self] in self?.createNotionNote() },
-                onCollectClipboard: { [weak self] in self?.collectClipboardLink() },
+                onPasteClipboard: { [weak self] in self?.pasteWorkspaceContent() },
                 onSendCodex: { [weak self] prompt, attachments in
                     guard let self else { return false }
                     return await self.sendCodexTask(prompt, attachments: attachments)

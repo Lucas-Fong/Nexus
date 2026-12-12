@@ -429,6 +429,11 @@ private struct PopupWorkspaceSettingsView: View {
                 weComCLISourceID: calendarSourceBinding(\.weComCLICalendarSourceID),
                 openPermissions: { model.selectedSection = .permissions }
             )
+        case .paste:
+            WorkspacePasteSettingsView(
+                routing: preferenceBinding(\.pasteRouting),
+                openSection: { model.selectedSection = $0 }
+            )
         case .collection:
             collectionSettingsSection
         case .notes:

@@ -24,19 +24,20 @@ final class DouyinVideoWindow {
         model = DouyinVideoModel(configurationStore: configurationStore)
     }
 
-    func show() {
-        if model.shareText.isEmpty, let clipboard = NSPasteboard.general.string(forType: .string),
-           DouyinVideoLink.parse(clipboard) != nil {
-            model.shareText = clipboard
-        }
+    func show(pastedShare: String) {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        model.acceptPastedShare(pastedShare)
     }
 }
 
 @MainActor
 private final class DouyinVideoModel: ObservableObject {
-    @Published var shareText = ""
+    @Published var shareText = "" {
+        didSet {
+            if shareText != oldValue { resetPreview() }
+        }
+    }
     @Published var title = ""
     @Published var existingPageLink = ""
     @Published var showsExistingPageField = false
@@ -56,7 +57,20 @@ private final class DouyinVideoModel: ObservableObject {
     var sourceURL: URL? { DouyinVideoLink.parse(shareText) }
     var canSave: Bool { note != nil && pageURL == nil && stage == nil && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    func resetPreview() {
+    func acceptPastedShare(_ text: String) {
+        guard let link = DouyinVideoLink.parse(text) else { return }
+        if stage != nil {
+            if link != sourceURL {
+                errorMessage = "当前视频正在处理，完成后可粘贴下一条。"
+            }
+            return
+        }
+        if link == sourceURL, note != nil { return }
+        shareText = text
+        start(sourceURL: link, videoURL: nil)
+    }
+
+    private func resetPreview() {
         note = nil
         pageURL = nil
         errorMessage = nil
@@ -109,6 +123,7 @@ private final class DouyinVideoModel: ObservableObject {
                     prepared = try await DouyinPublicVideo.prepare(shareURL: sourceURL, onStage: update)
                 }
                 try Task.checkCancellation()
+                errorMessage = nil
                 title = prepared.title
                 note = prepared
             } catch is CancellationError {
@@ -200,7 +215,6 @@ private struct DouyinVideoView: View {
                 TextField("粘贴抖音分享链接或分享文字", text: $model.shareText)
                     .textFieldStyle(.roundedBorder)
                     .disabled(model.stage != nil)
-                    .onChange(of: model.shareText) { _ in model.resetPreview() }
                     .onSubmit { model.startFromShareLink() }
                 HStack {
                     Button("导入本地视频…", action: model.importVideo)

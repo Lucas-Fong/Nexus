@@ -16,6 +16,7 @@ public enum CollectionDropState: Equatable, Sendable {
     case clipboardEmpty
     case clipboardInvalidLink
     case clipboardNotConfigured
+    case clipboardRouteDisabled(WorkspacePasteRoute)
     case readyTask
     case taskInputUnavailable
     case recognizingTask
@@ -33,7 +34,7 @@ public extension CollectionDropState {
         case .ready, .readyTask, .notConfigured, .invalidLink, .taskInputUnavailable:
             true
         case .idle, .submitting, .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage,
-             .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .recognizingTask,
+             .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled, .recognizingTask,
              .taskAdded, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
             false
         }
@@ -43,7 +44,7 @@ public extension CollectionDropState {
     var showsBottomStatus: Bool {
         switch self {
         case .submitting, .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage,
-             .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .taskInputUnavailable,
+             .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled, .taskInputUnavailable,
              .recognizingTask, .taskAdded, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
             true
         case .idle, .ready, .readyTask, .notConfigured, .invalidLink:
@@ -79,6 +80,9 @@ public struct CollectionDropPresentation: Equatable, Sendable {
         case .clipboardNotConfigured:
             title = "请在设置中开启并配置网页收藏"
             detail = ""
+        case let .clipboardRouteDisabled(route):
+            title = "\(route.title)的粘贴分流已关闭"
+            detail = "可在「功能入口 → 粘贴」开启"
         case .readyTask:
             title = "松开识别为待办"
             detail = "文字会发送给已配置的模型，图片原图留在本机"
@@ -165,7 +169,7 @@ public final class CollectionDropMachine {
         case .ready, .readyTask, .notConfigured, .invalidLink, .taskInputUnavailable:
             state = .idle
         case .idle, .submitting, .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage,
-             .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .recognizingTask,
+             .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled, .recognizingTask,
              .taskAdded, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
             break
         }
@@ -246,7 +250,7 @@ private extension CollectionDropState {
              .imageTextNotFound, .unreadableImage, .taskFailed:
             true
         case .idle, .ready, .notConfigured, .invalidLink, .submitting, .submitted, .savedToNotion, .savedToFeishu,
-             .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured:
+             .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled:
             false
         }
     }

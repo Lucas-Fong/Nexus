@@ -55,6 +55,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
     public var tickTickIncludesOverdue: Bool
     public var quickAddEnabled: Bool
     public var webCollectionEnabled: Bool
+    public var pasteRouting = WorkspacePasteRouting()
     public var notesProvider: WorkspaceNotesProvider
     public var notionMeetingNotesShortcut: NotionMeetingNotesShortcut
     public var notionNoteShortcut: NotionMeetingNotesShortcut
@@ -167,6 +168,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         case tickTickIncludesOverdue
         case quickAddEnabled
         case webCollectionEnabled = "collectionDragEnabled"
+        case pasteRouting
         case notionMeetingNotesShortcut
         case notesProvider
         case notionNoteShortcut
@@ -214,6 +216,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
             ?? (storedTaskRange == nil)
         quickAddEnabled = try container.decode(Bool.self, forKey: .quickAddEnabled)
         webCollectionEnabled = try container.decodeIfPresent(Bool.self, forKey: .webCollectionEnabled) ?? true
+        pasteRouting = try container.decodeIfPresent(WorkspacePasteRouting.self, forKey: .pasteRouting) ?? .init()
         notesProvider = (try? container.decode(WorkspaceNotesProvider.self, forKey: .notesProvider)) ?? .notion
         notionMeetingNotesShortcut = try container.decodeIfPresent(NotionMeetingNotesShortcut.self, forKey: .notionMeetingNotesShortcut) ?? .default
         notionNoteShortcut = try container.decodeIfPresent(NotionMeetingNotesShortcut.self, forKey: .notionNoteShortcut) ?? .noteDefault
@@ -279,6 +282,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         try container.encode(tickTickIncludesOverdue, forKey: .tickTickIncludesOverdue)
         try container.encode(quickAddEnabled, forKey: .quickAddEnabled)
         try container.encode(webCollectionEnabled, forKey: .webCollectionEnabled)
+        try container.encode(pasteRouting, forKey: .pasteRouting)
         try container.encode(notesProvider, forKey: .notesProvider)
         try container.encode(notionMeetingNotesShortcut, forKey: .notionMeetingNotesShortcut)
         try container.encode(notionNoteShortcut, forKey: .notionNoteShortcut)

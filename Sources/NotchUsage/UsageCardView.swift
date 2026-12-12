@@ -97,7 +97,7 @@ struct UsageCardView: View {
     let onAdd: (String, String) -> Void
     let onCreateNotionMeetingRecord: () -> Void
     let onCreateNotionNote: () -> Void
-    let onCollectClipboard: () -> Void
+    let onPasteClipboard: () -> Void
     let onSendCodex: (String, [URL]) async -> Bool
     let onChooseChatAttachments: (WorkspaceTranscriptSource) -> Void
     let onSendChatModel: (String) -> Bool
@@ -154,7 +154,7 @@ struct UsageCardView: View {
         onAdd: @escaping (String, String) -> Void = { _, _ in },
         onCreateNotionMeetingRecord: @escaping () -> Void = {},
         onCreateNotionNote: @escaping () -> Void = {},
-        onCollectClipboard: @escaping () -> Void = {},
+        onPasteClipboard: @escaping () -> Void = {},
         onSendCodex: @escaping (String, [URL]) async -> Bool = { _, _ in false },
         onChooseChatAttachments: @escaping (WorkspaceTranscriptSource) -> Void = { _ in },
         onSendChatModel: @escaping (String) -> Bool = { _ in false },
@@ -201,7 +201,7 @@ struct UsageCardView: View {
         self.onAdd = onAdd
         self.onCreateNotionMeetingRecord = onCreateNotionMeetingRecord
         self.onCreateNotionNote = onCreateNotionNote
-        self.onCollectClipboard = onCollectClipboard
+        self.onPasteClipboard = onPasteClipboard
         self.onSendCodex = onSendCodex
         self.onChooseChatAttachments = onChooseChatAttachments
         self.onSendChatModel = onSendChatModel
@@ -905,19 +905,18 @@ struct UsageCardView: View {
                         "会议纪要", symbol: "person.2",
                         shortcut: preferences.notionMeetingNotesShortcut, action: onCreateNotionMeetingRecord
                     )
-                    Spacer(minLength: 0)
-                    Button(action: onCollectClipboard) {
-                        Image(systemName: "doc.on.clipboard")
-                            .font(.system(size: 13))
-                            .frame(width: 32, height: NotchCardLayout.quickCaptureRowHeight)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("识别剪贴板中的链接、文字或图片")
-                    .help("公开网页链接用于收藏。待办识别会把文字发给已配置的模型，图片原图在本机处理。")
-                } else {
-                    Spacer(minLength: 0)
                 }
+                Spacer(minLength: 0)
+                Button(action: onPasteClipboard) {
+                    Label("粘贴", systemImage: "doc.on.clipboard")
+                        .font(.system(size: 12))
+                        .padding(.horizontal, 6)
+                        .frame(height: NotchCardLayout.quickCaptureRowHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("workspace-paste")
+                .help("粘贴抖音分享、网页链接、文本或图片")
             }
             .frame(height: NotchCardLayout.quickCaptureRowHeight)
 
@@ -929,7 +928,7 @@ struct UsageCardView: View {
                     onClose: onCloseQuickCapture
                 )
             }
-            if preferences.showsWorkspaceNoteActions, collectionStatusModel.state.showsBottomStatus {
+            if collectionStatusModel.state.showsBottomStatus {
                 collectionStatus
             }
         }
@@ -1246,7 +1245,7 @@ struct UsageCardView: View {
         switch state {
         case .submitted, .savedToNotion, .savedToFeishu, .taskAdded:
             "checkmark.circle.fill"
-        case .savedLinkOnly, .failed, .failedWithMessage, .unconfirmed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured:
+        case .savedLinkOnly, .failed, .failedWithMessage, .unconfirmed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled:
             "exclamationmark.triangle.fill"
         case .taskInputUnavailable, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
             "exclamationmark.triangle.fill"
@@ -1261,7 +1260,7 @@ struct UsageCardView: View {
         switch state {
         case .submitted, .savedToNotion, .savedToFeishu, .taskAdded:
             .green
-        case .savedLinkOnly, .failed, .failedWithMessage, .unconfirmed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured:
+        case .savedLinkOnly, .failed, .failedWithMessage, .unconfirmed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled:
             .orange
         case .taskInputUnavailable, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
             .orange

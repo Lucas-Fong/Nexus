@@ -18,6 +18,11 @@ Task { @MainActor in
         await MuseReconnectTests.run()
         exit(TestCase.failureCount == 0 ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "workspace-paste" {
+        WorkspacePasteTests.run()
+        PopupWorkspaceSettingsNavigationTests.run()
+        exit(TestCase.failureCount == 0 ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "collection-configuration" {
         CollectionConfigurationTests.run()
         exit(TestCase.failureCount == 0 ? 0 : 1)
@@ -215,6 +220,7 @@ Task { @MainActor in
     CodexComposerPresentationTests.run()
     TickTickModelsTests.run()
     PasteShortcutTests.run()
+    WorkspacePasteTests.run()
     PopupWorkspacePreferencesTests.run()
     PopupWorkspaceSettingsNavigationTests.run()
     WorkspaceApplicationOrderTests.run()

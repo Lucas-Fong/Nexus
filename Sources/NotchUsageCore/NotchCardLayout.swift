@@ -111,7 +111,7 @@ public struct NotchCardLayout: Equatable, Sendable {
             case .calendar:
                 return height + Self.calendarViewportHeight(eventCount: calendarEventCount, fontSize: preferences.fontSize(for: .calendar))
             case .quickCapture:
-                let statusHeight = hasCollectionStatus && preferences.showsWorkspaceNoteActions ? Self.collectionStatusHeight : 0
+                let statusHeight = hasCollectionStatus ? Self.collectionStatusHeight : 0
                 let collapsedHeight = height + Self.quickCaptureRowHeight + statusHeight
                 guard quickCaptureExpanded else { return collapsedHeight }
                 let editorHeight = Self.cardSectionSpacing + Self.quickCaptureEditorHeight

@@ -84,6 +84,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
     case feishu = "飞书"
     case flomo = "Flomo"
     case cubox = "Cubox"
+    case paste = "粘贴"
     case collection = "网页收藏"
     case notes = "笔记与会议纪要"
     case quickCapture = "速记"
@@ -98,7 +99,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
             .aiPlatforms
         case .tickTick, .calendar, .notion, .feishu, .flomo, .cubox:
             .tools
-        case .collection, .notes, .quickCapture:
+        case .paste, .collection, .notes, .quickCapture:
             .featureEntries
         }
     }
@@ -121,6 +122,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .workBuddy: .application(.codeBuddy)
         case .tickTick: .application(.tickTick)
         case .calendar: .system("calendar")
+        case .paste: .system("doc.on.clipboard")
         case .collection: .system("bookmark")
         case .notes: .system("note.text")
         case .quickCapture: .system("square.and.pencil")
@@ -149,6 +151,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .workBuddy: "检测本机 CodeBuddy CLI，设置默认模型和工作台显示。"
         case .tickTick: "管理 Open API 连接、默认清单和工作台任务。"
         case .calendar: "选择 macOS 本地日历或企业微信，在工作台查看下一场日程。"
+        case .paste: "设置工作台粘贴按钮如何处理文本、图片和链接。"
         case .collection: "开启网页收藏并选择保存去向。"
         case .notes: "设置笔记和会议纪要的保存去向与全局快捷键。"
         case .quickCapture: "选择速记的保存去向和保存快捷键。"
