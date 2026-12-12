@@ -653,8 +653,7 @@ private struct PopupWorkspaceSettingsView: View {
             destinationStore: collectionDestinationStore,
             douyinSettings: DouyinCollectionSettingsView(
                 enabled: preferenceBinding(\.pasteRouting.douyin),
-                defaultMode: preferenceBinding(\.douyinSpeechMode),
-                openNotionSettings: { model.selectedSection = .notion }
+                defaultMode: preferenceBinding(\.douyinSpeechMode)
             )
         )
         PicGoCollectionSettingsView(store: picGoCollectionConfigurationStore)

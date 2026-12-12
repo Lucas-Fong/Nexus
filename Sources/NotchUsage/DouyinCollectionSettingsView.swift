@@ -4,7 +4,6 @@ import SwiftUI
 struct DouyinCollectionSettingsView: View {
     @Binding var enabled: Bool
     @Binding var defaultMode: DouyinSpeechMode
-    let openNotionSettings: () -> Void
 
     private let store = DouyinSpeechConfigurationStore()
     @State private var serviceSettings: DouyinSpeechMode?
@@ -23,11 +22,8 @@ struct DouyinCollectionSettingsView: View {
             }
             .pickerStyle(.menu)
             .accessibilityIdentifier("douyin-default-speech-service")
-            HStack {
-                if defaultMode.isCloud {
-                    Button("设置转录服务凭证…") { serviceSettings = defaultMode }
-                }
-                Button("设置 Notion", action: openNotionSettings)
+            if defaultMode.isCloud {
+                Button("设置转录服务凭证…") { serviceSettings = defaultMode }
             }
             if let credentialStatus {
                 Text(credentialStatus).font(.caption).foregroundStyle(.secondary)
