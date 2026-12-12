@@ -4,7 +4,7 @@ import NotchUsageCore
 @MainActor
 enum NotionPageWriterTests {
     static func run() async {
-        await TestCase.run("抖音转录：原文和截图写入 Notion，截图由 Notion 托管") {
+        await TestCase.run("抖音转录：相同视频每次新建页面，原文和托管截图一并写入") {
             let id = UUID(uuidString: "28728a16-d330-4d8b-80b1-81b813fd7148")!
             let source = URL(string: "https://www.douyin.com/video/1234567890")!
             let note = DouyinVideoNote(
@@ -27,22 +27,29 @@ enum NotionPageWriterTests {
                 ]],
                 ["type": "paragraph", "paragraph": ["rich_text": text("[00:14] 这是后面的原文。")]]
             ]
-            let transport = RecordingNotionTransport(responses: [
-                .json(schemaJSON()), .json(["results": []]),
-                .json(["id": id.uuidString, "status": "pending"]),
-                .json(["id": id.uuidString, "status": "uploaded"]),
-                .json(["id": "page-123"]),
-                .json(readbackJSON(title: note.title, sourceURL: source.absoluteString)),
-                .json(["results": children])
-            ])
+            let pageIDs = ["page-123", "page-456"]
+            let transport = RecordingNotionTransport(responses: pageIDs.flatMap { pageID -> [RecordingNotionTransport.Response] in
+                [
+                    .json(schemaJSON()),
+                    .json(["id": id.uuidString, "status": "pending"]),
+                    .json(["id": id.uuidString, "status": "uploaded"]),
+                    .json(["id": pageID]),
+                    .json(readbackJSON(title: note.title, sourceURL: source.absoluteString)),
+                    .json(["results": children])
+                ]
+            })
             let writer = NotionPageWriter(configuration: configuration(), transport: transport)
-            let receipt = try await writer.writeDouyinVideo(note)
-            TestCase.expectEqual(receipt.pageID, "page-123")
+            let first = try await writer.writeDouyinVideo(note)
+            let second = try await writer.writeDouyinVideo(note)
+            TestCase.expectEqual([first.pageID, second.pageID], pageIDs)
             let requests = await transport.requests
-            TestCase.expectEqual(requests[2].url?.path, "/v1/file_uploads")
-            TestCase.expectEqual(requests[3].url?.path, "/v1/file_uploads/\(id.uuidString.lowercased())/send")
-            TestCase.expectEqual(requests[3].value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary="), true)
-            let created = try requestBody(requests[4])
+            TestCase.expectEqual(requests.filter { $0.url?.path.hasSuffix("/query") == true }.count, 0)
+            TestCase.expectEqual(requests.filter { $0.url?.path == "/v1/pages" && $0.httpMethod == "POST" }.count, 2)
+            TestCase.expectEqual(requests.filter { $0.httpMethod == "PATCH" || $0.httpMethod == "DELETE" }.count, 0)
+            TestCase.expectEqual(requests[1].url?.path, "/v1/file_uploads")
+            TestCase.expectEqual(requests[2].url?.path, "/v1/file_uploads/\(id.uuidString.lowercased())/send")
+            TestCase.expectEqual(requests[2].value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary="), true)
+            let created = try requestBody(requests[3])
             TestCase.expectNil((created["properties"] as? [String: Any])?["AI 总结"])
             let blocks = created["children"] as? [[String: Any]]
             TestCase.expectEqual(blocks?.map { $0["type"] as? String }, ["paragraph", "paragraph", "heading_2", "paragraph", "image", "paragraph"])
@@ -51,106 +58,32 @@ enum NotionPageWriterTests {
             TestCase.expectEqual(upload?["id"], id.uuidString.lowercased())
         }
 
-        await TestCase.run("抖音转录：在原笔记中插入并验证截图，再移除旧位置") {
-            let source = URL(string: "https://www.douyin.com/video/1234567890")!
-            let frameData = Data([0xff, 0xd8, 0xff, 0xd9])
-            let uploadID = "28728a16-d330-4d8b-80b1-81b813fd7148"
-            let pageID = UUID(uuidString: "630c53b7-c212-4acf-ad54-578806b213c9")!
-            let originalID = pageID.uuidString.lowercased()
+        await TestCase.run("抖音转录：创建超时时不重发写入或把历史页面当成本次结果") {
+            let id = UUID(uuidString: "28728a16-d330-4d8b-80b1-81b813fd7148")!
             let note = DouyinVideoNote(
-                title: "本次预览标题", sourceURL: source, duration: 25,
-                transcript: [.init(seconds: 0, endSeconds: 25, text: "来自本次识别。")],
-                frames: [.init(seconds: 8, jpeg: frameData)]
-            )
-            let settings = configuration()
-            func textBlock(_ id: String, _ type: String, _ text: String, link: URL? = nil) -> [String: Any] {
-                var run: [String: Any] = ["plain_text": text]
-                if let link { run["text"] = ["link": ["url": link.absoluteString]] }
-                return ["id": id, "type": type, type: ["rich_text": [run]]]
-            }
-            func image(_ id: String) -> [String: Any] {
-                ["id": id, "type": "image", "image": [
-                    "type": "file", "file": ["url": "https://secure.notion-static.com/frame.jpg?signature=x"],
-                    "caption": [["plain_text": "视频画面 · 00:08"]]
-                ]]
-            }
-            let savedBody = [
-                textBlock("source", "paragraph", "观看抖音原视频", link: source),
-                textBlock("metadata", "paragraph", "视频时长 00:25 · 千问云端语音转录"),
-                textBlock("transcript", "heading_2", "完整转录"),
-                textBlock("first", "paragraph", "[00:00] Greg Brockman 已校正。"),
-                textBlock("second", "paragraph", "[00:14] 作者手动保留的文字。")
-            ]
-            let legacy = [textBlock("footer", "heading_2", "关键画面"), image("old-image")]
-            var interleaved = savedBody
-            interleaved.insert(image("new-image"), at: 4)
-            let before = ["results": savedBody + legacy]
-            let transport = RecordingNotionTransport(responses: [
-                .json(schemaJSON()),
-                .json([
-                    "id": originalID, "parent": ["data_source_id": settings.dataSourceID],
-                    "properties": ["Link": ["url": source.absoluteString]]
-                ]),
-                .json(before), .json(before), .body(frameData),
-                .json(["id": uploadID, "status": "pending"]),
-                .json(["id": uploadID, "status": "uploaded"]), .empty(statusCode: 200),
-                .json(["results": interleaved + legacy]),
-                .empty(statusCode: 200), .empty(statusCode: 200),
-                .json(["results": interleaved])
-            ])
-            let writer = NotionPageWriter(configuration: settings, transport: transport)
-            let receipt = try await writer.writeDouyinVideo(note, existingPageID: pageID)
-            TestCase.expectEqual(receipt.reusedExistingVideoPage, true)
-            TestCase.expectEqual(receipt.pageID, originalID)
-            let requests = await transport.requests
-            TestCase.expectEqual(requests[1].httpMethod, "GET")
-            TestCase.expectEqual(requests[1].url?.path, "/v1/pages/\(originalID)")
-            TestCase.expectEqual(requests.filter { $0.url?.path == "/v1/pages" }.count, 0)
-            TestCase.expectNil(requests[4].value(forHTTPHeaderField: "Authorization"))
-            let position = try requestBody(requests[7])["position"] as? [String: Any]
-            TestCase.expectEqual((position?["after_block"] as? [String: String])?["id"], "first")
-            TestCase.expectEqual(requests.filter { $0.httpMethod == "DELETE" }.compactMap { $0.url?.lastPathComponent }, ["old-image", "footer"])
-        }
-
-        await TestCase.run("抖音转录：同链接有多条笔记时不发起写入") {
-            let source = URL(string: "https://www.douyin.com/video/1234567890")!
-            let note = DouyinVideoNote(
-                title: "抖音原文", sourceURL: source, duration: 23,
+                title: "抖音原文", sourceURL: URL(string: "https://www.douyin.com/video/1234567890")!, duration: 23,
                 transcript: [.init(seconds: 0, endSeconds: 23, text: "原文。")],
                 frames: [.init(seconds: 8, jpeg: Data([0xff, 0xd8, 0xff, 0xd9]))]
             )
             let transport = RecordingNotionTransport(responses: [
-                .json(schemaJSON()), .json(["results": [["id": "one"], ["id": "two"]]])
+                .json(schemaJSON()),
+                .json(["id": id.uuidString, "status": "pending"]),
+                .json(["id": id.uuidString, "status": "uploaded"]),
+                .urlError(.timedOut)
             ])
             do {
                 _ = try await NotionPageWriter(configuration: configuration(), transport: transport).writeDouyinVideo(note)
                 TestCase.expectEqual(true, false)
             } catch let error as NotionPageWriterError {
-                TestCase.expectEqual(error, .ambiguousVideoPage)
+                TestCase.expectEqual(error, .videoCreateUnconfirmed)
             }
             let requests = await transport.requests
-            TestCase.expectEqual(requests.count, 2)
-            TestCase.expectEqual(requests.last?.url?.lastPathComponent, "query")
-        }
-
-        await TestCase.run("抖音 Notion：TLS 读失败切换客户端，连接中断的写入不重放") {
-            let primary = RecordingNotionTransport(responses: [.urlError(.secureConnectionFailed)])
-            let alternate = RecordingNotionTransport(responses: [.empty(statusCode: 200), .urlError(.timedOut)])
-            let transport = NotionVideoHTTPTransport(primary: primary, alternate: alternate)
-            let url = URL(string: "https://api.notion.com/v1/data_sources/a")!
-            _ = try await transport.send(URLRequest(url: url))
-            var write = URLRequest(url: URL(string: "https://api.notion.com/v1/pages")!)
-            write.httpMethod = "POST"
-            do {
-                _ = try await transport.send(write)
-                TestCase.expectEqual(true, false)
-            } catch let error as URLError {
-                TestCase.expectEqual(error.code, .timedOut)
-            }
-            let primaryRequests = await primary.requests
-            let alternateRequests = await alternate.requests
-            TestCase.expectEqual(primaryRequests.map(\.httpMethod), ["GET"])
-            TestCase.expectEqual(alternateRequests.map(\.httpMethod), ["GET", "POST"])
+            TestCase.expectEqual(requests.map { $0.url?.path }, [
+                "/v1/data_sources/\(configuration().dataSourceID)",
+                "/v1/file_uploads",
+                "/v1/file_uploads/\(id.uuidString.lowercased())/send",
+                "/v1/pages"
+            ])
         }
 
         await TestCase.run("Notion 写入：按日期字段的分钟精度保存并回读发布时间") {
@@ -765,7 +698,6 @@ private actor RecordingNotionTransport: NotionHTTPTransport {
         case json([String: AnySendable])
         case empty(statusCode: Int)
         case urlError(URLError.Code)
-        case body(Data)
     }
 
     private var remaining: [Response]
@@ -785,8 +717,6 @@ private actor RecordingNotionTransport: NotionHTTPTransport {
             return .init(statusCode: 200, body: try JSONSerialization.data(withJSONObject: nativeObject))
         case let .empty(statusCode):
             return .init(statusCode: statusCode, body: Data())
-        case let .body(data):
-            return .init(statusCode: 200, body: data)
         case let .urlError(code):
             throw URLError(code)
         }

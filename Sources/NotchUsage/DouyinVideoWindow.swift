@@ -20,8 +20,11 @@ final class DouyinVideoWindow {
         return window
     }()
 
-    init(configurationStore: any NotionCollectionConfigurationStoring) {
-        model = DouyinVideoModel(configurationStore: configurationStore)
+    init(
+        configurationStore: any NotionCollectionConfigurationStoring,
+        onSpeechModeSelected: @escaping (DouyinSpeechMode) -> Void
+    ) {
+        model = DouyinVideoModel(configurationStore: configurationStore, onSpeechModeSelected: onSpeechModeSelected)
     }
 
     func show(pastedShare: String, defaultSpeechMode: DouyinSpeechMode) {
@@ -35,27 +38,31 @@ final class DouyinVideoWindow {
 private final class DouyinVideoModel: ObservableObject {
     @Published var shareText = "" {
         didSet {
-            if shareText != oldValue { resetPreview() }
+            if shareText != oldValue, note == nil || sourceURL != DouyinVideoLink.parse(oldValue) {
+                resetPreview()
+            }
         }
     }
     @Published var title = ""
-    @Published var speechMode: DouyinSpeechMode = .mandarin
+    @Published private(set) var speechMode: DouyinSpeechMode = .mandarin
     @Published var serviceSettings: DouyinSpeechMode?
-    @Published var existingPageLink = ""
-    @Published var showsExistingPageField = false
     @Published private(set) var note: DouyinVideoNote?
     @Published private(set) var pageURL: URL?
-    @Published private(set) var reusedExistingVideoPage = false
     @Published private(set) var stage: String?
     @Published private(set) var errorMessage: String?
     @Published private(set) var isProcessing = false
 
     let speechStore = DouyinSpeechConfigurationStore()
     private let configurationStore: any NotionCollectionConfigurationStoring
+    private let onSpeechModeSelected: (DouyinSpeechMode) -> Void
     private var processingTask: Task<Void, Never>?
 
-    init(configurationStore: any NotionCollectionConfigurationStoring) {
+    init(
+        configurationStore: any NotionCollectionConfigurationStoring,
+        onSpeechModeSelected: @escaping (DouyinSpeechMode) -> Void
+    ) {
         self.configurationStore = configurationStore
+        self.onSpeechModeSelected = onSpeechModeSelected
     }
 
     var sourceURL: URL? { DouyinVideoLink.parse(shareText) }
@@ -69,22 +76,25 @@ private final class DouyinVideoModel: ObservableObject {
             }
             return
         }
-        if link == sourceURL, note != nil {
-            speechMode = defaultSpeechMode
+        shareText = link.absoluteString
+        speechMode = defaultSpeechMode
+        if note != nil {
+            pageURL = nil
             return
         }
-        shareText = text
-        speechMode = defaultSpeechMode
         if !speechMode.isCloud { start(sourceURL: link, videoURL: nil) }
+    }
+
+    func selectSpeechMode(_ mode: DouyinSpeechMode) {
+        guard stage == nil, mode != speechMode else { return }
+        speechMode = mode
+        onSpeechModeSelected(mode)
     }
 
     private func resetPreview() {
         note = nil
         pageURL = nil
-        reusedExistingVideoPage = false
         errorMessage = nil
-        existingPageLink = ""
-        showsExistingPageField = false
     }
 
     func importVideo() {
@@ -175,12 +185,6 @@ private final class DouyinVideoModel: ObservableObject {
             errorMessage = "请在 Nexus 设置的 Notion 网页收藏中连接并选择「收藏笔记」。"
             return
         }
-        let preferredPage = existingPageLink.trimmingCharacters(in: .whitespacesAndNewlines)
-        let existingPageID = Self.notionPageID(from: preferredPage)
-        guard preferredPage.isEmpty || existingPageID != nil else {
-            errorMessage = "请输入有效的 Notion 笔记链接。"
-            return
-        }
         let editedNote = DouyinVideoNote(
             title: title, sourceURL: note.sourceURL, duration: note.duration,
             transcript: note.transcript, frames: note.frames, speechMode: note.speechMode
@@ -191,27 +195,14 @@ private final class DouyinVideoModel: ObservableObject {
             defer { stage = nil }
             do {
                 let writer = NotionPageWriter(configuration: configuration, transport: NotionVideoHTTPTransport())
-                let receipt = try await writer.writeDouyinVideo(editedNote, existingPageID: existingPageID)
-                reusedExistingVideoPage = receipt.reusedExistingVideoPage
+                let receipt = try await writer.writeDouyinVideo(editedNote)
                 pageURL = URL(string: "https://www.notion.so/\(receipt.pageID.replacingOccurrences(of: "-", with: ""))")
             } catch let error as NotionPageWriterError {
-                if error == .ambiguousVideoPage { showsExistingPageField = true }
                 errorMessage = Self.saveError(error)
             } catch {
                 errorMessage = "Notion 保存失败。预览已保留，可以重试。"
             }
         }
-    }
-
-    private static func notionPageID(from value: String) -> UUID? {
-        if let id = UUID(uuidString: value) { return id }
-        guard let url = URL(string: value), url.scheme == "https",
-              ["notion.so", "www.notion.so", "app.notion.com"].contains(url.host?.lowercased() ?? "") else { return nil }
-        let path = url.lastPathComponent
-        let pattern = #"(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$"#
-        guard let range = path.range(of: pattern, options: .regularExpression),
-              let normalized = NotionCollectionConfiguration.dataSourceID(from: String(path[range])) else { return nil }
-        return UUID(uuidString: normalized)
     }
 
     private static func saveError(_ error: NotionPageWriterError) -> String {
@@ -222,10 +213,8 @@ private final class DouyinVideoModel: ObservableObject {
             "Notion 请求过于频繁。预览已保留，请稍后重试。"
         case .verificationFailed:
             "Notion 正文或画面与提交内容不一致。预览已保留，可以重试。"
-        case .ambiguousVideoPage:
-            "收藏笔记中有多条同链接记录。请指定要更新的 Notion 笔记。"
-        case .mismatchedVideoPage:
-            "指定页面的来源链接或收藏库与当前视频不一致。请核对笔记链接。"
+        case .videoCreateUnconfirmed:
+            "Notion 未确认新笔记是否创建。请先查看「收藏笔记」，再决定是否重试。"
         default:
             "Notion 保存未能确认。预览已保留，可以重试。"
         }
@@ -245,7 +234,10 @@ private struct DouyinVideoView: View {
                         if !model.speechMode.isCloud { model.startFromShareLink() }
                     }
                 HStack {
-                    Picker("转录方式", selection: $model.speechMode) {
+                    Picker("转录方式", selection: Binding(
+                        get: { model.speechMode },
+                        set: { model.selectSpeechMode($0) }
+                    )) {
                         ForEach(DouyinSpeechMode.allCases) { mode in Text(mode.title).tag(mode) }
                     }
                     .fixedSize()
@@ -298,15 +290,6 @@ private struct DouyinVideoView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Divider()
-                if model.showsExistingPageField, model.pageURL == nil {
-                    TextField("粘贴已有 Notion 笔记链接", text: $model.existingPageLink)
-                        .textFieldStyle(.roundedBorder)
-                        .disabled(model.stage != nil)
-                }
-                if model.reusedExistingVideoPage {
-                    Text("已复用原笔记，保留了其中的转录正文。")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
                 HStack {
                     Text("视频时长 \(DouyinVideoNote.timeLabel(note.duration.rounded())) · \(note.frames.count) 张截图 · \(note.speechMode.noteLabel)")
                         .foregroundStyle(.secondary)
@@ -314,10 +297,6 @@ private struct DouyinVideoView: View {
                     if let pageURL = model.pageURL {
                         Link("在 Notion 打开", destination: pageURL)
                     } else {
-                        if !model.showsExistingPageField {
-                            Button("指定已有笔记…") { model.showsExistingPageField = true }
-                                .disabled(model.stage != nil)
-                        }
                         Button("保存到收藏笔记", action: model.save)
                             .buttonStyle(.borderedProminent)
                             .disabled(!model.canSave)

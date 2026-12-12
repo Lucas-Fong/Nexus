@@ -58,9 +58,7 @@ public struct NotionCurlHTTPTransport: NotionHTTPTransport {
     private static func perform(_ request: URLRequest) throws -> NotionHTTPResponse {
         guard let url = request.url, url.scheme == "https", url.user == nil,
               url.password == nil, url.port == nil,
-              url.host == "api.notion.com" ||
-                (NotionHostedVideoFile.isValid(url) && request.httpMethod == "GET" &&
-                 request.value(forHTTPHeaderField: "Authorization") == nil) else {
+              url.host == "api.notion.com" else {
             throw NotionPageWriterError.invalidConfiguration
         }
 
@@ -84,7 +82,7 @@ public struct NotionCurlHTTPTransport: NotionHTTPTransport {
         }
         process.arguments = arguments
 
-        // Keep authorization headers and signed file URLs out of the command line and diagnostics.
+        // Keep authorization headers out of the command line and diagnostics.
         let input = Pipe()
         let output = Pipe()
         process.standardInput = input
@@ -115,16 +113,5 @@ public struct NotionCurlHTTPTransport: NotionHTTPTransport {
             .replacingOccurrences(of: "\r", with: "")
             .replacingOccurrences(of: "\n", with: "")
         return "\""+escaped+"\""
-    }
-}
-
-enum NotionHostedVideoFile {
-    static func isValid(_ url: URL) -> Bool {
-        guard url.scheme == "https", url.user == nil, url.password == nil, url.port == nil,
-              let host = url.host?.lowercased() else { return false }
-        return host == "prod-files-secure.s3.us-west-2.amazonaws.com" ||
-            host == "secure.notion-static.com" || host.hasSuffix(".notion-static.com") ||
-            (host.hasSuffix(".amazonaws.com") &&
-             (url.path.hasPrefix("/secure.notion-static.com/") || url.path.hasPrefix("/prod-files-secure/")))
     }
 }

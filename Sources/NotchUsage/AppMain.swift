@@ -124,7 +124,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let collectionDestinationStore = FileCollectionDestinationStore()
     private let collectionConfigurationStore = FileCollectionConfigurationStore()
     private let notionCollectionConfigurationStore = FileNotionCollectionConfigurationStore()
-    private lazy var douyinVideoWindow = DouyinVideoWindow(configurationStore: notionCollectionConfigurationStore)
+    private lazy var douyinVideoWindow = DouyinVideoWindow(
+        configurationStore: notionCollectionConfigurationStore,
+        onSpeechModeSelected: { [weak self] mode in
+            self?.rememberDouyinSpeechMode(mode)
+        }
+    )
     private let feishuConfigurationStore = FileFeishuConfigurationStore()
     private let feishuClient = FeishuClient()
     private let flomoConfigurationStore = FileFlomoConfigurationStore()
@@ -1653,6 +1658,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func saveFloatingBallPosition(_ position: FloatingBallPosition, displayID: String?) {
         workspacePreferences.floatingBallPosition = position
         workspacePreferences.floatingBallDisplayID = displayID
+        try? workspacePreferencesStore.save(workspacePreferences)
+        updatePopupWorkspaceSettingsWindow()
+    }
+
+    private func rememberDouyinSpeechMode(_ mode: DouyinSpeechMode) {
+        guard mode != workspacePreferences.douyinSpeechMode else { return }
+        workspacePreferences.douyinSpeechMode = mode
         try? workspacePreferencesStore.save(workspacePreferences)
         updatePopupWorkspaceSettingsWindow()
     }

@@ -42,8 +42,7 @@ public enum NotionPageWriterError: Error, Equatable, Sendable {
     case invalidSchema
     case malformedResponse
     case verificationFailed
-    case ambiguousVideoPage
-    case mismatchedVideoPage
+    case videoCreateUnconfirmed
 }
 
 public enum NotionWriteOutcome: Equatable, Sendable {
@@ -51,14 +50,12 @@ public enum NotionWriteOutcome: Equatable, Sendable {
     case minimumLinkSaved
 }
 
-/// Identifies the Notion page verified by a full write or existing video layout update.
+/// Identifies the Notion page verified by a full write.
 public struct NotionPageWriteReceipt: Equatable, Sendable {
     public let pageID: String
-    public let reusedExistingVideoPage: Bool
 
-    public init(pageID: String, reusedExistingVideoPage: Bool = false) {
+    public init(pageID: String) {
         self.pageID = pageID
-        self.reusedExistingVideoPage = reusedExistingVideoPage
     }
 }
 
@@ -119,9 +116,7 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
         }
     }
 
-    public func writeDouyinVideo(
-        _ note: DouyinVideoNote, existingPageID: UUID? = nil
-    ) async throws -> NotionPageWriteReceipt {
+    public func writeDouyinVideo(_ note: DouyinVideoNote) async throws -> NotionPageWriteReceipt {
         guard !note.title.isEmpty, !note.transcript.isEmpty, !note.frames.isEmpty,
               let article = WebArticle.validated(
                 metadata: .init(title: note.title, sourceURL: note.sourceURL),
@@ -129,22 +124,6 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
               ) else { throw NotionPageWriterError.invalidConfiguration }
         let schema = try await schema()
         let expected = note.notionBlocks()
-
-        let existingPage: String?
-        if let existingPageID {
-            let id = existingPageID.uuidString.lowercased()
-            let result = try await send(method: "GET", path: "/v1/pages/\(id)")
-            let page = try object(from: result.body)
-            guard page["id"] as? String == id else { throw NotionPageWriterError.mismatchedVideoPage }
-            try verifyVideoPage(page, sourceURL: note.sourceURL, schema: schema)
-            existingPage = id
-        } else {
-            existingPage = try await findDouyinPage(sourceURL: note.sourceURL, schema: schema)
-        }
-        if let existingPage {
-            try await placeSavedVideoFrames(pageID: existingPage, sourceURL: note.sourceURL)
-            return .init(pageID: existingPage, reusedExistingVideoPage: true)
-        }
 
         var uploads: [UUID] = []
         for (index, frame) in note.frames.enumerated() {
@@ -159,12 +138,7 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
             pageID = try await createPage(article: article, schema: schema, initialChildren: batches[0].map(Self.blockPayload))
         } catch let error as NotionPageWriterError
             where error == .malformedResponse || error == .requestTimedOut || error == .transportFailed {
-            if let saved = try? await findDouyinPage(sourceURL: note.sourceURL, schema: schema),
-               let readback = try? await readBlocks(pageID: saved),
-               readback.map(canonicalReadbackBlock) == expected {
-                return .init(pageID: saved)
-            }
-            throw error
+            throw NotionPageWriterError.videoCreateUnconfirmed
         }
         do {
             for batch in batches.dropFirst() {
@@ -178,90 +152,6 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
         } catch {
             try? await archivePage(pageID: pageID)
             throw error
-        }
-    }
-
-    private func findDouyinPage(sourceURL: URL, schema: NotionSchema) async throws -> String? {
-        let properties = [schema.linkProperty] + (schema.originalLinkProperty.map { [$0] } ?? [])
-        let filters = properties.map { ["property": $0, "url": ["equals": sourceURL.absoluteString]] as [String: Any] }
-        let filter = filters.count == 1 ? filters[0] : ["or": filters]
-        let response = try await send(
-            method: "POST", path: "/v1/data_sources/\(configuration.dataSourceID)/query",
-            body: ["filter": filter]
-        )
-        let object = try object(from: response.body)
-        guard let results = object["results"] as? [[String: Any]] else {
-            throw NotionPageWriterError.malformedResponse
-        }
-        guard object["has_more"] as? Bool != true, results.count <= 1 else {
-            throw NotionPageWriterError.ambiguousVideoPage
-        }
-        guard let page = results.first else { return nil }
-        guard let pageID = page["id"] as? String, isSafeNotionID(pageID) else {
-            throw NotionPageWriterError.malformedResponse
-        }
-        try verifyVideoPage(page, sourceURL: sourceURL, schema: schema)
-        return pageID
-    }
-
-    private func verifyVideoPage(_ page: [String: Any], sourceURL: URL, schema: NotionSchema) throws {
-        let properties = [schema.linkProperty] + (schema.originalLinkProperty.map { [$0] } ?? [])
-        let values = page["properties"] as? [String: Any] ?? [:]
-        guard let parent = page["parent"] as? [String: Any],
-              parent["data_source_id"] as? String == configuration.dataSourceID,
-              page["in_trash"] as? Bool != true, page["archived"] as? Bool != true,
-              properties.contains(where: { urlValue(values[$0]) == sourceURL.absoluteString }) else {
-            throw NotionPageWriterError.mismatchedVideoPage
-        }
-    }
-
-    private func placeSavedVideoFrames(pageID: String, sourceURL: URL) async throws {
-        let original = try await videoBlocks(pageID: pageID)
-        let plan = try SavedDouyinLayout(blocks: original, sourceURL: sourceURL)
-        guard let footer = plan.footer else { return }
-
-        for (index, move) in plan.moves.enumerated() {
-            if plan.containsInlineCopy(of: move, in: original) { continue }
-            let current = try await videoBlocks(pageID: pageID)
-            if plan.containsInlineCopy(of: move, in: current) { continue }
-            guard let anchor = plan.insertionAnchor(for: move, in: current),
-                  let url = move.frame.fileURL, NotionHostedVideoFile.isValid(url) else {
-                throw NotionPageWriterError.verificationFailed
-            }
-            let bytes = try await transport.send(URLRequest(url: url, timeoutInterval: 15))
-            guard bytes.statusCode == 200, bytes.body.count <= 5_000_000,
-                  bytes.body.starts(with: [0xff, 0xd8, 0xff]) else {
-                throw NotionPageWriterError.verificationFailed
-            }
-            let uploaded = try await uploadDouyinFrame(.init(seconds: Double(move.seconds), jpeg: bytes.body), index: index)
-            do {
-                try await append([.notionHostedImage(uploadID: uploaded, caption: move.caption)], to: pageID, after: anchor)
-            } catch {
-                // The server may have inserted the copy even if the response was lost.
-                guard let saved = try? await videoBlocks(pageID: pageID),
-                      plan.containsInlineCopy(of: move, in: saved) else { throw error }
-            }
-        }
-
-        let copied = try await videoBlocks(pageID: pageID)
-        guard plan.matchesAfterInsertion(copied) else { throw NotionPageWriterError.verificationFailed }
-        for oldBlock in plan.moves.map(\.frame) + [footer] {
-            _ = try await send(method: "DELETE", path: "/v1/blocks/\(oldBlock.id)")
-        }
-        let final = try await videoBlocks(pageID: pageID)
-        guard plan.matchesAfterRemoval(final) else { throw NotionPageWriterError.verificationFailed }
-    }
-
-    private func videoBlocks(pageID: String) async throws -> [SavedDouyinLayout.Block] {
-        try await readRawBlocks(pageID: pageID).map { raw in
-            guard let id = raw["id"] as? String, isSafeNotionID(id) else {
-                throw NotionPageWriterError.malformedResponse
-            }
-            let image = raw["image"] as? [String: Any]
-            let file = image?["file"] as? [String: Any]
-            let url = (file?["url"] as? String).flatMap { URL(string: $0) }
-            return .init(id: id, value: block(fromReadback: raw).map(canonicalReadbackBlock),
-                         fileURL: url, hasChildren: raw["has_children"] as? Bool ?? false)
         }
     }
 
@@ -390,13 +280,12 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
         return pageID
     }
 
-    private func append(_ blocks: [NotionPageBlock], to pageID: String, after anchor: String? = nil) async throws {
+    private func append(_ blocks: [NotionPageBlock], to pageID: String) async throws {
         guard isSafeNotionID(pageID) else { throw NotionPageWriterError.malformedResponse }
-        var body: [String: Any] = ["children": blocks.map(Self.blockPayload(for:))]
-        if let anchor {
-            body["position"] = ["type": "after_block", "after_block": ["id": anchor]] as [String: Any]
-        }
-        _ = try await send(method: "PATCH", path: "/v1/blocks/\(pageID)/children", body: body)
+        _ = try await send(
+            method: "PATCH", path: "/v1/blocks/\(pageID)/children",
+            body: ["children": blocks.map(Self.blockPayload(for:))]
+        )
     }
 
     private func verify(pageID: String, article: WebArticle, schema: NotionSchema) async throws {
