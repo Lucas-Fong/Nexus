@@ -130,7 +130,7 @@ public enum NexusCollectionLogDetail: Equatable, Sendable {
             "Notion 数据源字段不符合收藏配置"
         case .malformedResponse:
             "Notion 返回的数据无法校验"
-        case .verificationFailed:
+        case .verificationFailed, .mismatchedVideoPage, .ambiguousVideoPage:
             "Notion 写后回读与原内容不一致"
         }
     }

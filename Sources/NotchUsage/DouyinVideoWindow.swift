@@ -38,6 +38,8 @@ final class DouyinVideoWindow {
 private final class DouyinVideoModel: ObservableObject {
     @Published var shareText = ""
     @Published var title = ""
+    @Published var existingPageLink = ""
+    @Published var showsExistingPageField = false
     @Published private(set) var note: DouyinVideoNote?
     @Published private(set) var pageURL: URL?
     @Published private(set) var stage: String?
@@ -58,6 +60,8 @@ private final class DouyinVideoModel: ObservableObject {
         note = nil
         pageURL = nil
         errorMessage = nil
+        existingPageLink = ""
+        showsExistingPageField = false
     }
 
     func importVideo() {
@@ -131,6 +135,12 @@ private final class DouyinVideoModel: ObservableObject {
             errorMessage = "请在 Nexus 设置的 Notion 网页收藏中连接并选择「收藏笔记」。"
             return
         }
+        let preferredPage = existingPageLink.trimmingCharacters(in: .whitespacesAndNewlines)
+        let existingPageID = Self.notionPageID(from: preferredPage)
+        guard preferredPage.isEmpty || existingPageID != nil else {
+            errorMessage = "请输入有效的 Notion 笔记链接。"
+            return
+        }
         let editedNote = DouyinVideoNote(
             title: title, sourceURL: note.sourceURL, duration: note.duration,
             transcript: note.transcript, frames: note.frames
@@ -140,14 +150,27 @@ private final class DouyinVideoModel: ObservableObject {
         Task {
             defer { stage = nil }
             do {
-                let receipt = try await NotionPageWriter(configuration: configuration).writeDouyinVideo(editedNote)
+                let writer = NotionPageWriter(configuration: configuration, transport: NotionVideoHTTPTransport())
+                let receipt = try await writer.writeDouyinVideo(editedNote, existingPageID: existingPageID)
                 pageURL = URL(string: "https://www.notion.so/\(receipt.pageID.replacingOccurrences(of: "-", with: ""))")
             } catch let error as NotionPageWriterError {
+                if error == .ambiguousVideoPage { showsExistingPageField = true }
                 errorMessage = Self.saveError(error)
             } catch {
                 errorMessage = "Notion 保存失败。预览已保留，可以重试。"
             }
         }
+    }
+
+    private static func notionPageID(from value: String) -> UUID? {
+        if let id = UUID(uuidString: value) { return id }
+        guard let url = URL(string: value), url.scheme == "https",
+              ["notion.so", "www.notion.so", "app.notion.com"].contains(url.host?.lowercased() ?? "") else { return nil }
+        let path = url.lastPathComponent
+        let pattern = #"(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$"#
+        guard let range = path.range(of: pattern, options: .regularExpression),
+              let normalized = NotionCollectionConfiguration.dataSourceID(from: String(path[range])) else { return nil }
+        return UUID(uuidString: normalized)
     }
 
     private static func saveError(_ error: NotionPageWriterError) -> String {
@@ -158,6 +181,10 @@ private final class DouyinVideoModel: ObservableObject {
             "Notion 请求过于频繁。预览已保留，请稍后重试。"
         case .verificationFailed:
             "Notion 正文或画面与提交内容不一致。预览已保留，可以重试。"
+        case .ambiguousVideoPage:
+            "收藏笔记中有多条同链接记录。请指定要更新的 Notion 笔记。"
+        case .mismatchedVideoPage:
+            "指定页面的来源链接或收藏库与当前视频不一致。请核对笔记链接。"
         default:
             "Notion 保存未能确认。预览已保留，可以重试。"
         }
@@ -215,6 +242,11 @@ private struct DouyinVideoView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Divider()
+                if model.showsExistingPageField, model.pageURL == nil {
+                    TextField("粘贴已有 Notion 笔记链接", text: $model.existingPageLink)
+                        .textFieldStyle(.roundedBorder)
+                        .disabled(model.stage != nil)
+                }
                 HStack {
                     Text("时长 \(DouyinVideoNote.timeLabel(note.duration)) · \(note.frames.count) 张画面")
                         .foregroundStyle(.secondary)
@@ -222,6 +254,10 @@ private struct DouyinVideoView: View {
                     if let pageURL = model.pageURL {
                         Link("在 Notion 打开", destination: pageURL)
                     } else {
+                        if !model.showsExistingPageField {
+                            Button("指定已有笔记…") { model.showsExistingPageField = true }
+                                .disabled(model.stage != nil)
+                        }
                         Button("保存到收藏笔记", action: model.save)
                             .buttonStyle(.borderedProminent)
                             .disabled(!model.canSave)
@@ -241,32 +277,34 @@ private struct DouyinVideoView: View {
     private func preview(_ note: DouyinVideoNote) -> some View {
         VStack(alignment: .leading, spacing: 11) {
             Text("完整转录").font(.headline)
-            ForEach(Array(note.transcript.enumerated()), id: \.offset) { _, segment in
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(DouyinVideoNote.timeLabel(segment.seconds))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    Text(segment.text)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Text("关键画面").font(.headline).padding(.top, 8)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: 12)], spacing: 12) {
-                ForEach(Array(note.frames.enumerated()), id: \.offset) { _, frame in
+            ForEach(Array(note.timeline.enumerated()), id: \.offset) { _, entry in
+                switch entry {
+                case let .transcript(segment):
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(DouyinVideoNote.timeLabel(segment.seconds))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Text(segment.text)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                case let .frame(index):
+                    let frame = note.frames[index]
                     if let image = NSImage(data: frame.jpeg) {
-                        VStack(spacing: 5) {
+                        VStack(alignment: .leading, spacing: 5) {
                             Image(nsImage: image)
                                 .resizable()
                                 .scaledToFit()
-                                .frame(height: 168)
-                            Text(DouyinVideoNote.timeLabel(frame.seconds))
+                                .frame(maxHeight: 240)
+                            Text(frame.caption)
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
+                        .padding(.leading, 43)
                     }
                 }
             }
+
         }
         .padding(.vertical, 4)
     }

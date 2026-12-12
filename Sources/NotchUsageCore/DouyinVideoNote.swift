@@ -67,6 +67,11 @@ public struct DouyinVideoFrame: Sendable {
     public var caption: String { "视频画面 · \(DouyinVideoNote.timeLabel(seconds))" }
 }
 
+public enum DouyinVideoEntry: Sendable {
+    case transcript(DouyinTranscriptSegment)
+    case frame(Int)
+}
+
 public struct DouyinVideoNote: Sendable {
     public let title: String
     public let sourceURL: URL
@@ -133,22 +138,36 @@ public struct DouyinVideoNote: Sendable {
         return String(format: "%02d:%02d", minutes, value % 60)
     }
 
-    var textBlocks: [NotionPageBlock] {
-        [
+    public var timeline: [DouyinVideoEntry] {
+        let lines: [(Double, DouyinVideoEntry)] = transcript.map { ($0.seconds, .transcript($0)) }
+        let pictures: [(Double, DouyinVideoEntry)] = frames.enumerated().map { ($0.element.seconds, .frame($0.offset)) }
+        // Swift sorting is stable, so a paragraph comes before a frame at the same time.
+        return (lines + pictures).sorted { $0.0 < $1.0 }.map(\.1)
+    }
+
+    func notionBlocks(uploadIDs: [UUID]? = nil) -> [NotionPageBlock] {
+        let header: [NotionPageBlock] = [
             .link(text: "观看抖音原视频", externalURL: sourceURL),
             .paragraph("视频时长 \(Self.timeLabel(duration)) · 本机自动语音转录"),
             .heading(level: 2, text: "完整转录")
-        ] + transcript.flatMap { segment -> [NotionPageBlock] in
-            var text = "[\(Self.timeLabel(segment.seconds))] \(segment.text)"
-            var chunks: [NotionPageBlock] = []
-            while !text.isEmpty {
-                let chunk = text.prefix(900)
-                chunks.append(.paragraph(String(chunk)))
-                text.removeFirst(chunk.count)
+        ]
+        return header + timeline.flatMap { entry -> [NotionPageBlock] in
+            switch entry {
+            case let .frame(index):
+                return [.notionHostedImage(uploadID: uploadIDs?[index], caption: frames[index].caption)]
+            case let .transcript(segment):
+                var text = "[\(Self.timeLabel(segment.seconds))] \(segment.text)"
+                var chunks: [NotionPageBlock] = []
+                while !text.isEmpty {
+                    let chunk = text.prefix(900)
+                    chunks.append(.paragraph(String(chunk)))
+                    text.removeFirst(chunk.count)
+                }
+                return chunks
             }
-            return chunks
-        } + [.heading(level: 2, text: "关键画面")]
+        }
     }
+
 }
 
 private extension String {
