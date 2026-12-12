@@ -78,16 +78,21 @@ public struct DouyinVideoNote: Sendable {
     public let duration: Double
     public let transcript: [DouyinTranscriptSegment]
     public let frames: [DouyinVideoFrame]
+    public let speechMode: DouyinSpeechMode
 
-    public init(title: String, sourceURL: URL, duration: Double, transcript: [DouyinTranscriptSegment], frames: [DouyinVideoFrame]) {
+    public init(
+        title: String, sourceURL: URL, duration: Double, transcript: [DouyinTranscriptSegment],
+        frames: [DouyinVideoFrame], speechMode: DouyinSpeechMode = .mandarin
+    ) {
         self.title = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240))
         self.sourceURL = sourceURL
         self.duration = duration
         self.transcript = transcript
         self.frames = frames
+        self.speechMode = speechMode
     }
 
-    public static func paragraphs(from segments: [DouyinTranscriptSegment]) -> [DouyinTranscriptSegment] {
+    public static func paragraphs(from segments: [DouyinTranscriptSegment], english: Bool = false) -> [DouyinTranscriptSegment] {
         var paragraphs: [DouyinTranscriptSegment] = []
         var start: Double?
         var end = 0.0
@@ -95,11 +100,12 @@ public struct DouyinVideoNote: Sendable {
         var reachedSentenceEnd = false
         let endMarks = "。！？!?"
         let closingMarks = "”’」』）】"
+        let fullStop: Character = english ? "." : "。"
 
         func finish(addFullStop: Bool) {
             var text = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
             if let start, let last = text.last {
-                if addFullStop, !last.isPunctuation { text.append("。") }
+                if addFullStop, !last.isPunctuation { text.append(fullStop) }
                 paragraphs.append(.init(seconds: start, endSeconds: end, text: text))
             }
             start = nil
@@ -112,6 +118,9 @@ public struct DouyinVideoNote: Sendable {
             for character in segment.text {
                 if reachedSentenceEnd, !character.isWhitespace,
                    !endMarks.contains(character), !closingMarks.contains(character) {
+                    finish(addFullStop: false)
+                }
+                if english, character.isUppercase, Self.endsEnglishSentence(sentence) {
                     finish(addFullStop: false)
                 }
                 if start == nil {
@@ -127,6 +136,15 @@ public struct DouyinVideoNote: Sendable {
         }
         finish(addFullStop: true)
         return paragraphs
+    }
+
+    private static func endsEnglishSentence(_ sentence: String) -> Bool {
+        guard sentence.last?.isWhitespace == true else { return false }
+        let tail = sentence.reversed().drop(while: \.isWhitespace).drop(while: { "\"”’)]".contains($0) })
+        guard tail.first == "." else { return false }
+        let word = String(tail.dropFirst().prefix(while: { $0.isLetter || $0 == "." }).reversed()).lowercased()
+        let abbreviations = ["mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs"]
+        return word.count != 1 && !word.contains(".") && !abbreviations.contains(word)
     }
 
     public static func timeLabel(_ seconds: Double) -> String {
@@ -148,7 +166,7 @@ public struct DouyinVideoNote: Sendable {
     func notionBlocks(uploadIDs: [UUID]? = nil) -> [NotionPageBlock] {
         let header: [NotionPageBlock] = [
             .link(text: "观看抖音原视频", externalURL: sourceURL),
-            .paragraph("视频时长 \(Self.timeLabel(duration)) · 本机自动语音转录"),
+            .paragraph("视频时长 \(Self.timeLabel(duration)) · \(speechMode.noteLabel)"),
             .heading(level: 2, text: "完整转录")
         ]
         return header + timeline.flatMap { entry -> [NotionPageBlock] in

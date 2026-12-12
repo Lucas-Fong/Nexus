@@ -76,7 +76,7 @@ enum NotionPageWriterTests {
             }
             let savedBody = [
                 textBlock("source", "paragraph", "观看抖音原视频", link: source),
-                textBlock("metadata", "paragraph", "视频时长 00:25 · 本机自动语音转录"),
+                textBlock("metadata", "paragraph", "视频时长 00:25 · 千问云端语音转录"),
                 textBlock("transcript", "heading_2", "完整转录"),
                 textBlock("first", "paragraph", "[00:00] Greg Brockman 已校正。"),
                 textBlock("second", "paragraph", "[00:14] 作者手动保留的文字。")

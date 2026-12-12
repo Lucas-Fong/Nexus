@@ -41,5 +41,14 @@ enum DouyinVideoTests {
             TestCase.expectEqual(paragraphs.map(\.seconds), [0, 1, 10, 40])
             TestCase.expectEqual(DouyinVideoNote.timeLabel(3661), "1:01:01")
         }
+
+        TestCase.run("抖音英文转录：逐句分段，保留称谓和小数") {
+            let paragraphs = DouyinVideoNote.paragraphs(from: [
+                .init(seconds: 0, endSeconds: 2, text: "Dr. Smith used version 3.14. "),
+                .init(seconds: 2, endSeconds: 4, text: "The next sentence starts here")
+            ], english: true)
+            TestCase.expectEqual(paragraphs.map(\.text), ["Dr. Smith used version 3.14.", "The next sentence starts here."])
+            TestCase.expectEqual(paragraphs.map(\.seconds), [0, 2])
+        }
     }
 }

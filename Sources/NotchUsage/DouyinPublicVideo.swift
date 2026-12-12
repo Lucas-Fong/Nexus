@@ -24,6 +24,7 @@ enum DouyinPublicVideo {
 
     static func prepare(
         shareURL: URL,
+        speech: DouyinSpeechRoute,
         onStage: @Sendable (String) async -> Void
     ) async throws -> DouyinVideoNote {
         await onStage("正在打开抖音公开视频")
@@ -61,7 +62,7 @@ enum DouyinPublicVideo {
         return try await DouyinVideoProcessor.process(
             videoURL: localURL, sourceURL: watchURL,
             title: playback.title ?? "抖音视频 · \(watchURL.lastPathComponent)",
-            onStage: onStage
+            speech: speech, onStage: onStage
         )
     }
 
