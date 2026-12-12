@@ -8,7 +8,7 @@ import OSLog
 enum NaviDesktopError: LocalizedError {
     case permission, notRunning, noChat, busy, existingDraft, switched, couldNotStart, couldNotWrite, backgroundFocusChanged, notConfirmed
 
-    case attachmentPermission, attachmentRejected(String)
+    case conversationUpdated, attachmentPermission, attachmentRejected(String)
 
     var errorDescription: String? {
         switch self {
@@ -17,7 +17,8 @@ enum NaviDesktopError: LocalizedError {
         case .noChat: "Navi 的聊天控件暂不可用。请检查 Navi 是否已登录并显示主窗口"
         case .busy: "Navi 正在处理另一轮。请等它完成，再回到 Nexus 发送"
         case .existingDraft: "Navi 里有未发送的草稿，请先处理后再发送"
-        case .switched: "Navi 已切到其他会话。请打开原会话，或在 Nexus 发起新对话"
+        case .switched: "未能匹配原 Navi 会话。请打开原会话后刷新回复"
+        case .conversationUpdated: "Navi 会话有新消息，请刷新回复后再试"
         case .couldNotStart: "Navi 未能创建新对话"
         case .couldNotWrite: "Navi 未接受后台输入，消息已保留在 Nexus"
         case .backgroundFocusChanged: "Navi 请求切换到前台，消息已保留在 Nexus"
@@ -33,14 +34,7 @@ actor NaviDesktopBridge {
     static let bundleIdentifier = "ai.entverse.navi"
     private let logger = Logger(subsystem: "com.lucasfong.codex-notch", category: "NaviChat")
 
-    struct Anchor: Sendable {
-        let count: Int
-        let prompt: String
-
-        func matches(_ transcript: NaviDesktopTranscript) -> Bool {
-            transcript.matches(turnCount: count, latestPrompt: prompt)
-        }
-    }
+    typealias Anchor = NaviDesktopTranscript.Anchor
 
     private struct Chat {
         let application: AXUIElement
@@ -78,7 +72,7 @@ actor NaviDesktopBridge {
         }
         if !attachments.isEmpty, !CGPreflightPostEventAccess() { throw NaviDesktopError.attachmentPermission }
         if let anchor {
-            guard anchor.matches(transcript(in: chat)) else { throw NaviDesktopError.switched }
+            try checkCurrentTurns(anchor, in: transcript(in: chat))
         } else {
             guard let newChat = find(in: chat.interface, limit: 180, where: { self.button($0, "新对话") }) else {
                 throw NaviDesktopError.couldNotStart
@@ -105,7 +99,7 @@ actor NaviDesktopBridge {
             chat = try await attach(attachments, in: chat, pid: pid, after: anchor)
         }
 
-        let expected = Anchor(count: (anchor?.count ?? 0) + 1, prompt: prompt)
+        let expected = anchor?.appending(prompt: prompt) ?? Anchor(prompt: prompt)
         let composer = chat.input
         let wasForeground = await isForeground(pid)
         let focused = await foregroundChecked("focus composer", pid: pid) {
@@ -127,7 +121,7 @@ actor NaviDesktopBridge {
             try await Task.sleep(for: .milliseconds(100))
             guard let current = try? self.chat(pid) else { continue }
             let visible = transcript(in: current)
-            guard anchor?.matches(visible) ?? visible.turns.isEmpty else { throw NaviDesktopError.switched }
+            try checkCurrentTurns(anchor, in: visible)
             let matchesDraft = normalized(draft(in: current.input)) == normalized(prompt)
             matchedDraft = matchedDraft || matchesDraft
             guard current.stop == nil, let send = current.send, enabled(send) else { continue }
@@ -151,7 +145,8 @@ actor NaviDesktopBridge {
         // Once the button has been pressed, any uncertainty is reported instead of sending a second time.
         for _ in 0..<30 {
             try await Task.sleep(for: .milliseconds(150))
-            if let current = try? self.chat(pid), expected.matches(transcript(in: current)) { return expected }
+            if let current = try? self.chat(pid),
+               expected.matches(transcript(in: current), allowingFollowUps: true) { return expected }
         }
         throw NaviDesktopError.notConfirmed
     }
@@ -162,9 +157,9 @@ actor NaviDesktopBridge {
         var chooser: AXUIElement?
         do {
             for file in files {
-                guard anchor?.matches(transcript(in: chat)) ?? transcript(in: chat).turns.isEmpty,
-                      normalized(draft(in: chat.input)).isEmpty, chat.stop == nil
-                else { throw NaviDesktopError.switched }
+                try checkCurrentTurns(anchor, in: transcript(in: chat))
+                guard normalized(draft(in: chat.input)).isEmpty else { throw NaviDesktopError.existingDraft }
+                guard chat.stop == nil else { throw NaviDesktopError.busy }
                 let expectedName = "移除 " + file.lastPathComponent
                 guard openFileSheet(chat.application) == nil,
                       let control = find(in: chat.region, limit: 300, where: { self.button($0, "添加资料") }),
@@ -300,14 +295,21 @@ actor NaviDesktopBridge {
 
     func snapshot(for anchor: Anchor) async throws -> NaviDesktopTranscript {
         let snapshot = try transcript(in: chat(await naviPID()))
-        guard anchor.matches(snapshot) else { throw NaviDesktopError.switched }
+        guard anchor.matches(snapshot, allowingFollowUps: true) else { throw NaviDesktopError.switched }
         return snapshot
+    }
+
+    private func checkCurrentTurns(_ anchor: Anchor?, in snapshot: NaviDesktopTranscript) throws {
+        guard anchor?.matches(snapshot, allowingFollowUps: true) ?? snapshot.turns.isEmpty else {
+            throw NaviDesktopError.switched
+        }
+        if let anchor, anchor.count < snapshot.turns.count { throw NaviDesktopError.conversationUpdated }
     }
 
     func stop(_ anchor: Anchor) async throws {
         let pid = try await naviPID()
         let current = try chat(pid)
-        guard anchor.matches(transcript(in: current)) else { throw NaviDesktopError.switched }
+        try checkCurrentTurns(anchor, in: transcript(in: current))
         guard let control = current.stop else { return }
         guard await foregroundChecked("stop", pid: pid, operation: { self.press(control) }) else {
             throw NaviDesktopError.noChat

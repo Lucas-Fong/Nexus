@@ -21,6 +21,38 @@ public struct NaviDesktopNode: Sendable {
 }
 
 public struct NaviDesktopTranscript: Equatable, Sendable {
+    public struct Anchor: Equatable, Sendable {
+        private let prompts: [String]
+        private let firstReply: String?
+
+        public var count: Int { prompts.count }
+
+        public init(prompt: String) {
+            self.init(prompts: [Self.normalized(prompt)], firstReply: nil)
+        }
+
+        fileprivate init(prompts: [String], firstReply: String?) {
+            self.prompts = prompts
+            self.firstReply = firstReply
+        }
+
+        public func appending(prompt: String) -> Self {
+            Self(prompts: prompts + [Self.normalized(prompt)], firstReply: firstReply)
+        }
+
+        public func matches(_ transcript: NaviDesktopTranscript, allowingFollowUps: Bool = false) -> Bool {
+            guard transcript.turns.count == count ||
+                    (allowingFollowUps && transcript.turns.count > count) else { return false }
+            guard zip(prompts, transcript.turns).allSatisfy({ $0 == Self.normalized($1.prompt) }) else { return false }
+            guard let firstReply, let observed = transcript.turns.first?.reply else { return true }
+            return firstReply == Self.normalized(observed)
+        }
+
+        fileprivate static func normalized(_ text: String) -> String {
+            text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+    }
+
     public struct Turn: Equatable, Sendable {
         public let prompt: String
         public let reply: String
@@ -30,6 +62,13 @@ public struct NaviDesktopTranscript: Equatable, Sendable {
     public let turns: [Turn]
     public let isGenerating: Bool
     public let activity: String?
+
+    public var anchor: Anchor? {
+        guard let first = turns.first else { return nil }
+        let finishedFirst = turns.count > 1 || !isGenerating
+        let firstReply = finishedFirst && !first.reply.isEmpty ? Anchor.normalized(first.reply) : nil
+        return Anchor(prompts: turns.map { Anchor.normalized($0.prompt) }, firstReply: firstReply)
+    }
 
     public func matches(turnCount: Int, latestPrompt: String) -> Bool {
         guard turns.count == turnCount, let last = turns.last else { return false }

@@ -54,6 +54,32 @@ enum NaviDesktopTranscriptTests {
             TestCase.expectEqual(stopped.isGenerating, false)
         }
 
+        TestCase.run("Navi recognizes a desktop follow-up as part of the same conversation") {
+            let original = [
+                text("原问题"), text("刚刚"), button("复制用户消息"), group([text("Navi 原回复")])
+            ]
+            let anchor = NaviDesktopTranscript.parse(original + [button("发送")]).anchor
+            let continued = NaviDesktopTranscript.parse(original + [
+                text("测试"), text("刚刚"), button("复制用户消息"),
+                group([text("Navi 测试正常")]), button("发送")
+            ])
+
+            TestCase.expectEqual(anchor?.matches(continued, allowingFollowUps: true), true)
+            TestCase.expectEqual(anchor?.matches(continued), false)
+            TestCase.expectEqual(continued.turns.last?.reply, "测试正常")
+        }
+
+        TestCase.run("Navi rejects a different conversation that starts with the same prompt") {
+            let original = NaviDesktopTranscript.parse([
+                text("测试"), text("刚刚"), button("复制用户消息"), group([text("Navi 原回复")]), button("发送")
+            ])
+            let different = NaviDesktopTranscript.parse([
+                text("测试"), text("刚刚"), button("复制用户消息"), group([text("Navi 其他回复")]),
+                text("追问"), text("刚刚"), button("复制用户消息"), group([text("Navi 其他答案")]), button("发送")
+            ])
+            TestCase.expectEqual(original.anchor?.matches(different, allowingFollowUps: true), false)
+        }
+
         TestCase.run("Navi keeps following an unchanged research status until the late reply") {
             let prompt = [text("请分析"), text("刚刚"), button("复制用户消息")]
             let researching = NaviDesktopTranscript.parse(prompt + [
