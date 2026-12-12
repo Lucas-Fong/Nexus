@@ -102,21 +102,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let collectionStatusModel = CollectionStatusModel()
     private let notionConnectionCardModel = NotionConnectionCardModel()
     private var cardHostingView: FirstMouseHostingView<UsageCardView>?
-    private var collectionSubmissionQueue = CollectionSubmissionQueue<CollectionSubmission>()
-    private struct DouyinSubmission: Sendable {
-        let link: URL
-        let mode: DouyinSpeechMode
+    private enum QueuedCollection: Sendable {
+        case web(CollectionSubmission)
+        case transcription(link: URL, mode: DouyinSpeechMode)
+
+        var kind: CollectionQueueKind {
+            switch self {
+            case .web: .web
+            case .transcription: .transcription
+            }
+        }
     }
-    private var douyinSubmissionQueue = CollectionSubmissionQueue<DouyinSubmission>()
+    private var collectionSubmissionQueue = CollectionSubmissionQueue<QueuedCollection>(kind: { $0.kind })
     private var queuedDouyinLinks: Set<URL> = []
     private var activeDouyinStage = ""
     private var recentDouyinStatus: CollectionDropState = .idle
     private var douyinStatusDismissTask: Task<Void, Never>?
     private var douyinPreviewWindows: [(id: UUID, window: DouyinVideoWindow)] = []
-    private var collectionSubmissionTask: Task<Void, Never>?
     private var collectionQueueFailureCount = 0
     private var backgroundCollectionStatus: CollectionDropState = .idle
-    private var backgroundCollectionQueueProgress: CollectionQueueProgress?
     private var activeTaskStatus: CollectionDropState?
     private var activeCollectionDomain = ""
     private var activeCollectionArticleTitle = ""
@@ -831,9 +835,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func submitCollection(_ sourceText: String) {
         guard workspacePreferences.webCollectionEnabled,
               URL(string: sourceText)?.host != nil else { return }
-        collectionSubmissionQueue.enqueue(.init(sourceText: sourceText, target: collectionTarget))
-        startNextCollectionSubmissionIfNeeded()
-        refreshCollectionQueueStatus()
+        collectionSubmissionQueue.enqueue(.web(.init(sourceText: sourceText, target: collectionTarget)))
+        startNextCollectionSubmissions()
     }
 
     private func pasteWorkspaceContent() {
@@ -860,10 +863,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             cancelTaskRecognition()
             setTaskStatus(.idle)
             if queuedDouyinLinks.insert(link).inserted {
-                douyinSubmissionQueue.enqueue(.init(link: link, mode: workspacePreferences.douyinSpeechMode))
-                startNextDouyinSubmission()
+                collectionSubmissionQueue.enqueue(.transcription(link: link, mode: workspacePreferences.douyinSpeechMode))
+                startNextCollectionSubmissions()
             }
-            refreshCollectionStatusPresentation()
         case let .content(.httpsURL(url)):
             let validator = CollectionDropMachine(
                 isCollectionEnabled: { [weak self] in self?.workspacePreferences.webCollectionEnabled ?? false },
@@ -1036,22 +1038,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showClipboardCollectionStatus(_ state: CollectionDropState) {
         clipboardStatusDismissTask?.cancel()
-        clipboardStatusDismissTask = nil
         setCollectionStatus(state)
-        guard collectionSubmissionQueue.progress == nil else { return }
 
         clipboardStatusDismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 1_800_000_000)
             guard !Task.isCancelled, let self else { return }
             defer { self.clipboardStatusDismissTask = nil }
-            guard self.collectionSubmissionQueue.progress == nil,
-                  self.backgroundCollectionStatus == state else { return }
+            guard self.backgroundCollectionStatus == state else { return }
             self.setCollectionStatus(.idle)
         }
     }
 
-    private func startNextDouyinSubmission() {
-        guard let job = douyinSubmissionQueue.startNext() else { return }
+    private func startNextCollectionSubmissions() {
+        while let item = collectionSubmissionQueue.startNext() {
+            switch item {
+            case let .web(submission):
+                startWebCollection(submission)
+            case let .transcription(link, mode):
+                startDouyinSubmission(link: link, mode: mode)
+            }
+        }
+        refreshCollectionStatusPresentation()
+    }
+
+    private func startDouyinSubmission(link: URL, mode: DouyinSpeechMode) {
         let id = UUID()
         activeDouyinStage = "正在准备转录"
         let preview = makeDouyinVideoWindow { [weak self] in
@@ -1059,17 +1069,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // The next job has its own window, so it cannot replace an unsaved preview.
         douyinPreviewWindows.append((id, preview))
-        preview.transcribePastedLink(job.link, defaultSpeechMode: job.mode) { [weak self] stage in
+        preview.transcribePastedLink(link, defaultSpeechMode: mode) { [weak self] stage in
             self?.activeDouyinStage = stage
             self?.refreshCollectionStatusPresentation()
         } onFinished: { [weak self] succeeded in
-            guard let self else { return }
-            queuedDouyinLinks.remove(job.link)
-            if douyinSubmissionQueue.finishCurrent() {
-                showDouyinStatus(succeeded ? .transcriptionReady : .transcriptionFailed)
-            } else {
-                startNextDouyinSubmission()
-                refreshCollectionStatusPresentation()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                queuedDouyinLinks.remove(link)
+                if collectionSubmissionQueue.finishCurrent(in: .transcription) {
+                    showDouyinStatus(succeeded ? .transcriptionReady : .transcriptionFailed)
+                }
+                startNextCollectionSubmissions()
             }
         }
     }
@@ -1105,11 +1115,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         preview.window.showPreview()
     }
 
-    private func startNextCollectionSubmissionIfNeeded() {
-        guard collectionSubmissionTask == nil,
-              let submission = collectionSubmissionQueue.startNext() else {
-            return
-        }
+    private func startWebCollection(_ submission: CollectionSubmission) {
+        backgroundCollectionStatus = .idle
         let sourceText = submission.sourceText
         activeCollectionDomain = URL(string: sourceText)?.host ?? "网页"
         activeCollectionArticleTitle = ""
@@ -1122,13 +1129,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         }
         activeCollectionLogTask = logTask
-        refreshCollectionQueueStatus()
-        collectionSubmissionTask = Task { @MainActor [weak self] in
+        Task { @MainActor [weak self] in
             guard let self else { return }
             let result = await self.performCollectionSubmission(submission, task: logTask) { [weak self] title in
                 guard let self else { return }
                 self.activeCollectionArticleTitle = title
-                self.refreshCollectionQueueStatus()
+                self.refreshCollectionStatusPresentation()
             }
             guard !Task.isCancelled else { return }
             self.finishQueuedCollectionSubmission(result)
@@ -1136,7 +1142,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func finishQueuedCollectionSubmission(_ result: CollectionSubmissionResult) {
-        collectionSubmissionTask = nil
         if let activeCollectionLogTask {
             errorLog.finish(activeCollectionLogTask, outcome: .init(result))
         }
@@ -1144,8 +1149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !isSuccessfulCollectionSubmission(result) {
             collectionQueueFailureCount += 1
         }
-        let didDrainQueue = collectionSubmissionQueue.finishCurrent()
-        guard !didDrainQueue else {
+        if collectionSubmissionQueue.finishCurrent(in: .web) {
             activeCollectionDomain = ""
             activeCollectionArticleTitle = ""
             let terminalResult: CollectionSubmissionResult
@@ -1156,15 +1160,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             collectionQueueFailureCount = 0
             overlay.finishCollectionSubmission(terminalResult)
-            return
         }
-        startNextCollectionSubmissionIfNeeded()
-    }
-
-    private func refreshCollectionQueueStatus() {
-        guard let progress = collectionSubmissionQueue.progress else { return }
-        let detail = activeCollectionArticleTitle.isEmpty ? activeCollectionDomain : activeCollectionArticleTitle
-        setCollectionStatus(.submitting(domain: detail), queueProgress: progress)
+        startNextCollectionSubmissions()
     }
 
     private func isSuccessfulCollectionSubmission(_ result: CollectionSubmissionResult) -> Bool {
@@ -1659,13 +1656,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updatePopupWorkspaceSettingsWindow()
     }
 
-    private func setCollectionStatus(_ state: CollectionDropState, queueProgress: CollectionQueueProgress? = nil) {
+    private func setCollectionStatus(_ state: CollectionDropState) {
+        if case .submitting = state { return }
         backgroundCollectionStatus = state
-        if case .submitting = state {
-            backgroundCollectionQueueProgress = queueProgress ?? backgroundCollectionQueueProgress
-        } else {
-            backgroundCollectionQueueProgress = nil
-        }
         refreshCollectionStatusPresentation()
     }
 
@@ -1675,19 +1668,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func refreshCollectionStatusPresentation() {
-        let webProgress = collectionSubmissionQueue.progress
+        let webIsRunning = collectionSubmissionQueue.isProcessing(.web)
+        let transcriptionIsRunning = collectionSubmissionQueue.isProcessing(.transcription)
         let webDetail = activeCollectionArticleTitle.isEmpty ? activeCollectionDomain : activeCollectionArticleTitle
-        let transcriptionProgress = douyinSubmissionQueue.progress
+        let progressState: CollectionDropState = switch (webIsRunning, transcriptionIsRunning) {
+        case (true, true): .submitting(domain: "抖音转录 · 网页 \(webDetail)")
+        case (true, false): .submitting(domain: webDetail)
+        case (false, true): .transcribing(detail: activeDouyinStage)
+        case (false, false): .idle
+        }
         let rows: [CollectionStatusModel.Row] = [
             .init(id: .task, state: activeTaskStatus ?? .idle, fontApplication: .tickTick),
             .init(
-                id: .web, state: webProgress == nil ? backgroundCollectionStatus : .submitting(domain: webDetail),
-                queueProgress: webProgress ?? backgroundCollectionQueueProgress, fontApplication: collectionFontApplication
+                id: .queue, state: progressState, queueProgress: collectionSubmissionQueue.progress,
+                fontApplication: webIsRunning ? collectionFontApplication : .notion
             ),
+            .init(id: .web, state: backgroundCollectionStatus, fontApplication: collectionFontApplication),
             .init(
-                id: .transcription,
-                state: transcriptionProgress == nil ? recentDouyinStatus : .transcribing(detail: activeDouyinStage),
-                queueProgress: transcriptionProgress, fontApplication: .notion
+                id: .transcription, state: transcriptionIsRunning ? .idle : recentDouyinStatus,
+                fontApplication: .notion
             )
         ].filter { $0.state.showsBottomStatus }
         guard rows != collectionStatusModel.rows else { return }

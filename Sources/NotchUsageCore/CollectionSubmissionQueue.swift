@@ -11,23 +11,34 @@ public struct CollectionQueueProgress: Equatable, Sendable {
     }
 }
 
-/// An in-memory FIFO queue for collection submissions. It deliberately has no persistence:
-/// after an app restart Nexus must not continue writing a user's destination unattended.
+public enum CollectionQueueKind: Hashable, Sendable {
+    case web, transcription
+}
+
+/// A shared in-memory queue. Each kind runs one task at a time in submission order.
+/// A webpage can start while a video is still being transcribed.
 public struct CollectionSubmissionQueue<Item: Sendable>: Sendable {
     private var pendingItems: [Item] = []
-    private var isProcessingCurrent = false
+    private var activeKinds: Set<CollectionQueueKind> = []
     private var completedCount = 0
     private var totalCount = 0
+    private let kind: @Sendable (Item) -> CollectionQueueKind
 
-    public init() {}
+    public init(kind: @escaping @Sendable (Item) -> CollectionQueueKind = { _ in .web }) {
+        self.kind = kind
+    }
 
     public var progress: CollectionQueueProgress? {
-        guard isProcessingCurrent else { return nil }
-        return .init(current: 1, total: pendingItems.count + 1)
+        guard !activeKinds.isEmpty else { return nil }
+        return .init(current: completedCount + 1, total: totalCount)
+    }
+
+    public func isProcessing(_ kind: CollectionQueueKind) -> Bool {
+        activeKinds.contains(kind)
     }
 
     public mutating func enqueue(_ item: Item) {
-        if isDrained {
+        if activeKinds.isEmpty && pendingItems.isEmpty {
             completedCount = 0
             totalCount = 0
         }
@@ -35,23 +46,19 @@ public struct CollectionSubmissionQueue<Item: Sendable>: Sendable {
         totalCount += 1
     }
 
-    /// Starts one item only. Callers must finish it before another source can be dequeued.
+    /// Starts the earliest queued item whose kind is available.
     public mutating func startNext() -> Item? {
-        guard !isProcessingCurrent, !pendingItems.isEmpty else { return nil }
-        isProcessingCurrent = true
-        return pendingItems.removeFirst()
+        guard let index = pendingItems.firstIndex(where: { !activeKinds.contains(kind($0)) }) else { return nil }
+        let item = pendingItems.remove(at: index)
+        activeKinds.insert(kind(item))
+        return item
     }
 
-    /// Returns true only when the completed item drained the current batch.
+    /// Returns true when the completed item has no queued successors of that kind.
     @discardableResult
-    public mutating func finishCurrent() -> Bool {
-        guard isProcessingCurrent else { return false }
-        isProcessingCurrent = false
+    public mutating func finishCurrent(in finishedKind: CollectionQueueKind = .web) -> Bool {
+        guard activeKinds.remove(finishedKind) != nil else { return false }
         completedCount += 1
-        return isDrained
-    }
-
-    private var isDrained: Bool {
-        !isProcessingCurrent && pendingItems.isEmpty && totalCount > 0 && completedCount == totalCount
+        return !pendingItems.contains { kind($0) == finishedKind }
     }
 }

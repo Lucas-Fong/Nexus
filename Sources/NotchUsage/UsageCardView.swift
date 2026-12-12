@@ -55,7 +55,7 @@ final class CodexDispatchModel: ObservableObject {
 final class CollectionStatusModel: ObservableObject {
     struct Row: Identifiable, Equatable {
         enum Kind: Hashable {
-            case task, web, transcription
+            case task, queue, web, transcription
         }
 
         let id: Kind
