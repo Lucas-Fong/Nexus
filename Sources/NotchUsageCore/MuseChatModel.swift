@@ -123,6 +123,10 @@ package final class MuseChatModel: ObservableObject {
         state == .connected && (sending || (activity != nil && activity != .noReply))
     }
 
+    package var hasReplyIssue: Bool {
+        state == .connected && !isResponding && (unsentMessage != nil || activity == .noReply)
+    }
+
     package func connectOnFirstUse() {
         guard !attemptedConnection, state == .disconnected else { return }
         connect(using: .startup)

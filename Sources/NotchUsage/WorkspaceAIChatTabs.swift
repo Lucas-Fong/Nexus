@@ -5,14 +5,29 @@ import SwiftUI
 struct WorkspaceStatusDetail {
     let state: WorkspaceStatus
     let detail: String
+}
 
+extension WorkspaceAIChatStatus {
     var indicator: some View {
-        Circle()
-            .fill(state.color)
-            .frame(width: 6, height: 6)
-            .help(detail)
-            .accessibilityLabel("对话状态")
-            .accessibilityValue(detail)
+        HStack(spacing: 4) {
+            ZStack {
+                if let symbol = activity.symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 10, weight: .semibold))
+                        .symbolRenderingMode(.monochrome)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 11, height: 12)
+            Circle()
+                .fill(connection.color)
+                .frame(width: 6, height: 6)
+        }
+        .contentShape(Rectangle())
+        .help(detail)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("AI 状态")
+        .accessibilityValue(detail)
     }
 }
 
@@ -34,7 +49,7 @@ struct WorkspaceAIChatTabs: View {
         let id: WorkspaceTranscriptSource
         let title: String
         let icon: PopupWorkspaceSettingsSidebarIcon
-        let status: WorkspaceStatusDetail
+        let status: WorkspaceAIChatStatus
         let fontSize: WorkspaceFontSize
     }
 
