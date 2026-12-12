@@ -119,20 +119,15 @@ public struct CollectionDropPresentation: Equatable, Sendable {
         case .taskFailed:
             title = "待办识别失败，请稍后重试"
             detail = ""
-        case let .submitting(detail):
+        case let .submitting(detail), let .transcribing(detail):
             if let queueProgress {
                 title = "收藏中（\(queueProgress.current)/\(queueProgress.total)）"
             } else {
                 title = "正在解析并保存"
             }
             self.detail = detail
-            return
-        case let .transcribing(stage):
-            title = "转录处理中"
-            let waiting = (queueProgress?.total ?? 1) - 1
-            detail = waiting > 0 ? "\(waiting) 条排队 · \(stage)" : stage
         case .transcriptionReady:
-            title = "转录完成，等待确认"
+            title = "转录完成"
             detail = ""
         case .transcriptionFailed:
             title = "转录未完成"

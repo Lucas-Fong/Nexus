@@ -53,9 +53,19 @@ final class CodexDispatchModel: ObservableObject {
 
 @MainActor
 final class CollectionStatusModel: ObservableObject {
+    struct PendingPreview: Identifiable, Equatable {
+        let id: UUID
+        let title: String
+    }
+
     @Published var state: CollectionDropState = .idle
     @Published var queueProgress: CollectionQueueProgress?
     @Published var fontApplication: WorkspaceFontApplication?
+    @Published var pendingPreviews: [PendingPreview] = []
+
+    var showsBottomStatus: Bool {
+        state.showsBottomStatus || !pendingPreviews.isEmpty
+    }
 }
 
 @MainActor
@@ -100,6 +110,7 @@ struct UsageCardView: View {
     let onCreateNotionMeetingRecord: () -> Void
     let onCreateNotionNote: () -> Void
     let onPasteClipboard: () -> Void
+    let onOpenCollectionPreview: (UUID) -> Void
     let onSendCodex: (String, [URL]) async -> Bool
     let onChooseChatAttachments: (WorkspaceTranscriptSource) -> Void
     let onSendChatModel: (String) -> Bool
@@ -157,6 +168,7 @@ struct UsageCardView: View {
         onCreateNotionMeetingRecord: @escaping () -> Void = {},
         onCreateNotionNote: @escaping () -> Void = {},
         onPasteClipboard: @escaping () -> Void = {},
+        onOpenCollectionPreview: @escaping (UUID) -> Void = { _ in },
         onSendCodex: @escaping (String, [URL]) async -> Bool = { _, _ in false },
         onChooseChatAttachments: @escaping (WorkspaceTranscriptSource) -> Void = { _ in },
         onSendChatModel: @escaping (String) -> Bool = { _ in false },
@@ -204,6 +216,7 @@ struct UsageCardView: View {
         self.onCreateNotionMeetingRecord = onCreateNotionMeetingRecord
         self.onCreateNotionNote = onCreateNotionNote
         self.onPasteClipboard = onPasteClipboard
+        self.onOpenCollectionPreview = onOpenCollectionPreview
         self.onSendCodex = onSendCodex
         self.onChooseChatAttachments = onChooseChatAttachments
         self.onSendChatModel = onSendChatModel
@@ -272,7 +285,7 @@ struct UsageCardView: View {
             taskCount: visibleTickTickTasks.count,
             hasTickTickMessage: showsSecondaryTickTickMessage,
             showsTickTickContent: showsTickTickContent,
-            hasCollectionStatus: collectionStatusModel.state.showsBottomStatus,
+            hasCollectionStatus: collectionStatusModel.showsBottomStatus,
             calendarEventCount: calendarAgenda.count,
             showsChatAttachmentRow: selectedConversation.flatMap { chatAttachmentBinding($0) }?.wrappedValue.isVisible == true,
             quickCaptureExpanded: quickCaptureModel.isExpanded,
@@ -945,7 +958,7 @@ struct UsageCardView: View {
                     onClose: onCloseQuickCapture
                 )
             }
-            if collectionStatusModel.state.showsBottomStatus {
+            if collectionStatusModel.showsBottomStatus {
                 collectionStatus
             }
         }
@@ -1235,27 +1248,46 @@ struct UsageCardView: View {
         let presentation = CollectionDropPresentation(state, queueProgress: collectionStatusModel.queueProgress)
         let fontSize = collectionStatusModel.fontApplication.map { preferences.fontSize(for: $0) } ?? .standard
         return HStack(spacing: 7) {
-            if state.showsProgressIndicator {
-                ProgressView()
-                    .controlSize(.small)
-            } else {
-                Image(systemName: collectionStatusSymbol(for: state))
-                    .foregroundStyle(collectionStatusColor(for: state))
-            }
-            Text(presentation.title)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-            if !presentation.detail.isEmpty {
-                Text(presentation.detail)
-                    .foregroundStyle(.secondary)
+            if state.showsBottomStatus {
+                if state.showsProgressIndicator {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Image(systemName: collectionStatusSymbol(for: state))
+                        .foregroundStyle(collectionStatusColor(for: state))
+                }
+                Text(presentation.title)
                     .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
+                if !presentation.detail.isEmpty {
+                    Text(presentation.detail)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            if let preview = collectionStatusModel.pendingPreviews.first {
+                if collectionStatusModel.pendingPreviews.count == 1 {
+                    Button("待确认") { onOpenCollectionPreview(preview.id) }
+                        .fixedSize()
+                        .help(preview.title)
+                        .accessibilityIdentifier("workspace-collection-pending")
+                } else {
+                    Menu("待确认（\(collectionStatusModel.pendingPreviews.count)）") {
+                        ForEach(collectionStatusModel.pendingPreviews) { item in
+                            Button(item.title) { onOpenCollectionPreview(item.id) }
+                        }
+                    }
+                    .fixedSize()
+                    .accessibilityIdentifier("workspace-collection-pending")
+                }
+            }
         }
+        .controlSize(.small)
         .font(.system(size: fontSize.points(12), weight: .medium))
         .frame(height: NotchCardLayout.collectionStatusContentHeight, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func collectionStatusSymbol(for state: CollectionDropState) -> String {

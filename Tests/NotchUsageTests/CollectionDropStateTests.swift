@@ -3,14 +3,18 @@ import NotchUsageCore
 @MainActor
 enum CollectionDropStateTests {
     static func run() {
-        TestCase.run("抖音粘贴：处理进度和等待数量同时出现在工作台底部") {
-            let state = CollectionDropState.transcribing(detail: "正在本机对齐时间戳（2/4）")
-            let presentation = CollectionDropPresentation(state, queueProgress: .init(current: 1, total: 3))
+        TestCase.run("抖音粘贴：底部进度沿用网页收藏的标题和队列计数") {
+            let stage = "正在本机对齐时间戳（2/4）"
+            let state = CollectionDropState.transcribing(detail: stage)
+            let queueProgress = CollectionQueueProgress(current: 1, total: 3)
+            let presentation = CollectionDropPresentation(state, queueProgress: queueProgress)
+            let webCollection = CollectionDropPresentation(.submitting(domain: stage), queueProgress: queueProgress)
             TestCase.expectEqual(state.showsBottomStatus, true)
             TestCase.expectEqual(state.showsDragOverlay, false)
             TestCase.expectEqual(state.showsProgressIndicator, true)
-            TestCase.expectEqual(presentation.title, "转录处理中")
-            TestCase.expectEqual(presentation.detail, "2 条排队 · 正在本机对齐时间戳（2/4）")
+            TestCase.expectEqual(presentation, webCollection)
+            TestCase.expectEqual(presentation.title, "收藏中（1/3）")
+            TestCase.expectEqual(presentation.detail, stage)
         }
 
         TestCase.run("收藏投放：已配置链接进入刘海后等待松开") {

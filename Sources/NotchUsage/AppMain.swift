@@ -110,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var douyinSubmissionQueue = CollectionSubmissionQueue<DouyinSubmission>()
     private var queuedDouyinLinks: Set<URL> = []
     private var activeDouyinStage = ""
-    private var douyinPreviewWindows: [UUID: DouyinVideoWindow] = [:]
+    private var douyinPreviewWindows: [(id: UUID, window: DouyinVideoWindow)] = []
     private var collectionSubmissionTask: Task<Void, Never>?
     private var collectionQueueFailureCount = 0
     private var backgroundCollectionStatus: CollectionDropState = .idle
@@ -433,11 +433,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         douyinVideoWindow.importFromMenu(defaultSpeechMode: workspacePreferences.douyinSpeechMode)
     }
 
-    private func makeDouyinVideoWindow(onClose: @escaping () -> Void = {}) -> DouyinVideoWindow {
+    private func makeDouyinVideoWindow(onReviewChanged: (() -> Void)? = nil) -> DouyinVideoWindow {
         DouyinVideoWindow(
             configurationStore: notionCollectionConfigurationStore,
             onSpeechModeSelected: { [weak self] in self?.rememberDouyinSpeechMode($0) },
-            onClose: onClose
+            onReviewChanged: onReviewChanged
         )
     }
 
@@ -1053,10 +1053,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let id = UUID()
         activeDouyinStage = "正在准备转录"
         let preview = makeDouyinVideoWindow { [weak self] in
-            self?.douyinPreviewWindows.removeValue(forKey: id)
+            self?.refreshDouyinPreviews()
         }
         // The next job has its own window, so it cannot replace an unsaved preview.
-        douyinPreviewWindows[id] = preview
+        douyinPreviewWindows.append((id, preview))
         preview.transcribePastedLink(job.link, defaultSpeechMode: job.mode) { [weak self] stage in
             self?.activeDouyinStage = stage
             self?.refreshCollectionStatusPresentation()
@@ -1070,6 +1070,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 refreshCollectionStatusPresentation()
             }
         }
+    }
+
+    private func refreshDouyinPreviews() {
+        douyinPreviewWindows.removeAll { $0.window.canReleaseAfterClosing }
+        let pending = douyinPreviewWindows.compactMap { preview -> CollectionStatusModel.PendingPreview? in
+            guard let title = preview.window.pendingReviewTitle else { return nil }
+            return .init(id: preview.id, title: title)
+        }
+        guard collectionStatusModel.pendingPreviews != pending else { return }
+        collectionStatusModel.pendingPreviews = pending
+        refreshOverlayLayout()
+    }
+
+    private func openDouyinPreview(_ id: UUID) {
+        guard let preview = douyinPreviewWindows.first(where: { $0.id == id }),
+              preview.window.pendingReviewTitle != nil else { return }
+        overlay.dismissCardAfterAction()
+        preview.window.showPreview()
     }
 
     private func startNextCollectionSubmissionIfNeeded() {
@@ -1595,7 +1613,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             taskCount: visibleTasks.count,
             hasTickTickMessage: tickTickMessage != nil,
             showsTickTickContent: showsTickTickContent,
-            hasCollectionStatus: collectionStatusModel.state.showsBottomStatus,
+            hasCollectionStatus: collectionStatusModel.showsBottomStatus,
             calendarEventCount: WorkspaceCalendarEvent.upcoming(in: events).count,
             showsChatAttachmentRow: activeChat.flatMap { chatAttachmentDraft(for: $0) }?.wrappedValue.isVisible == true,
             quickCaptureExpanded: quickCaptureModel.isExpanded,
@@ -1841,6 +1859,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onCreateNotionMeetingRecord: { [weak self] in self?.createNotionMeetingRecord() },
                 onCreateNotionNote: { [weak self] in self?.createNotionNote() },
                 onPasteClipboard: { [weak self] in self?.pasteWorkspaceContent() },
+                onOpenCollectionPreview: { [weak self] in self?.openDouyinPreview($0) },
                 onSendCodex: { [weak self] prompt, attachments in
                     guard let self else { return false }
                     return await self.sendCodexTask(prompt, attachments: attachments)

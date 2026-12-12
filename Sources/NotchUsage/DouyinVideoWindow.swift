@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 @MainActor
 final class DouyinVideoWindow: NSObject, NSWindowDelegate {
     private let model: DouyinVideoModel
-    private let onClose: () -> Void
+    private let onReviewChanged: (() -> Void)?
+    private var didClose = false
     private lazy var window: NSWindow = {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 700, height: 560),
@@ -16,8 +17,14 @@ final class DouyinVideoWindow: NSObject, NSWindowDelegate {
         window.title = "抖音视频转录"
         window.minSize = CGSize(width: 610, height: 430)
         window.isReleasedWhenClosed = false
+        window.collectionBehavior = .moveToActiveSpace
         window.delegate = self
-        window.contentViewController = NSHostingController(rootView: DouyinVideoView(model: model))
+        let onDiscard: (() -> Void)? = onReviewChanged.map { _ in
+            { [weak self] in self?.discardPreview() }
+        }
+        window.contentViewController = NSHostingController(
+            rootView: DouyinVideoView(model: model, onDiscard: onDiscard)
+        )
         window.center()
         return window
     }()
@@ -25,11 +32,23 @@ final class DouyinVideoWindow: NSObject, NSWindowDelegate {
     init(
         configurationStore: any NotionCollectionConfigurationStoring,
         onSpeechModeSelected: @escaping (DouyinSpeechMode) -> Void,
-        onClose: @escaping () -> Void = {}
+        onReviewChanged: (() -> Void)? = nil
     ) {
-        model = DouyinVideoModel(configurationStore: configurationStore, onSpeechModeSelected: onSpeechModeSelected)
-        self.onClose = onClose
+        model = DouyinVideoModel(
+            configurationStore: configurationStore,
+            onSpeechModeSelected: onSpeechModeSelected,
+            onReviewChanged: onReviewChanged ?? {}
+        )
+        self.onReviewChanged = onReviewChanged
         super.init()
+    }
+
+    var pendingReviewTitle: String? {
+        model.pageURL == nil ? model.note?.title : nil
+    }
+
+    var canReleaseAfterClosing: Bool {
+        didClose && pendingReviewTitle == nil && model.stage == nil
     }
 
     func transcribePastedLink(
@@ -39,25 +58,37 @@ final class DouyinVideoWindow: NSObject, NSWindowDelegate {
     ) {
         model.acceptPastedLink(link, defaultSpeechMode: defaultSpeechMode, onStage: onStage) { [weak self] in
             guard let self else { return }
-            show()
+            showPreview()
             onFinished(model.note != nil)
         }
     }
 
-    func windowWillClose(_ notification: Notification) { onClose() }
+    func windowWillClose(_ notification: Notification) {
+        didClose = true
+        onReviewChanged?()
+    }
 
     func importFromMenu(defaultSpeechMode: DouyinSpeechMode) {
-        show()
+        showPreview()
         guard model.stage == nil else { return }
         model.applyDefaultSpeechMode(defaultSpeechMode)
         model.importMedia(standalone: true)
         updateTitle()
     }
 
-    private func show() {
+    func showPreview() {
+        didClose = false
         updateTitle()
-        window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.orderFrontRegardless()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func discardPreview() {
+        guard model.stage == nil else { return }
+        model.resetPreview()
+        window.close()
     }
 
     private func updateTitle() {
@@ -82,9 +113,19 @@ private final class DouyinVideoModel: ObservableObject {
     @Published var title = ""
     @Published private(set) var speechMode: DouyinSpeechMode = .mandarin
     @Published var serviceSettings: DouyinSpeechMode?
-    @Published private(set) var note: DouyinVideoNote?
-    @Published private(set) var pageURL: URL?
-    @Published private(set) var stage: String?
+    @Published private(set) var note: DouyinVideoNote? {
+        didSet { onReviewChanged() }
+    }
+    @Published private(set) var pageURL: URL? {
+        didSet { onReviewChanged() }
+    }
+    @Published private(set) var stage: String? {
+        didSet {
+            if stage == nil, oldValue != nil {
+                onReviewChanged()
+            }
+        }
+    }
     @Published private(set) var errorMessage: String?
     @Published private(set) var saveErrorMessage: String?
     @Published private(set) var isProcessing = false
@@ -92,14 +133,17 @@ private final class DouyinVideoModel: ObservableObject {
     let speechStore = DouyinSpeechConfigurationStore()
     private let configurationStore: any NotionCollectionConfigurationStoring
     private let onSpeechModeSelected: (DouyinSpeechMode) -> Void
+    private let onReviewChanged: () -> Void
     private var processingTask: Task<Void, Never>?
 
     init(
         configurationStore: any NotionCollectionConfigurationStoring,
-        onSpeechModeSelected: @escaping (DouyinSpeechMode) -> Void
+        onSpeechModeSelected: @escaping (DouyinSpeechMode) -> Void,
+        onReviewChanged: @escaping () -> Void
     ) {
         self.configurationStore = configurationStore
         self.onSpeechModeSelected = onSpeechModeSelected
+        self.onReviewChanged = onReviewChanged
     }
 
     var sourceURL: URL? { DouyinVideoLink.parse(shareText) }
@@ -129,7 +173,7 @@ private final class DouyinVideoModel: ObservableObject {
         onSpeechModeSelected(mode)
     }
 
-    private func resetPreview() {
+    func resetPreview() {
         note = nil
         pageURL = nil
         errorMessage = nil
@@ -277,6 +321,7 @@ private final class DouyinVideoModel: ObservableObject {
 
 private struct DouyinVideoView: View {
     @ObservedObject var model: DouyinVideoModel
+    let onDiscard: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -364,6 +409,10 @@ private struct DouyinVideoView: View {
                     if let pageURL = model.pageURL {
                         Link("在 Notion 打开", destination: pageURL)
                     } else {
+                        if let onDiscard {
+                            Button("放弃收藏", role: .destructive, action: onDiscard)
+                                .disabled(model.stage != nil)
+                        }
                         Button("保存到收藏笔记", action: model.save)
                             .buttonStyle(.borderedProminent)
                             .disabled(!model.canSave)
