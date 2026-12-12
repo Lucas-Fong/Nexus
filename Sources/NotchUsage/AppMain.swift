@@ -110,6 +110,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var douyinSubmissionQueue = CollectionSubmissionQueue<DouyinSubmission>()
     private var queuedDouyinLinks: Set<URL> = []
     private var activeDouyinStage = ""
+    private var recentDouyinStatus: CollectionDropState = .idle
+    private var douyinStatusDismissTask: Task<Void, Never>?
     private var douyinPreviewWindows: [(id: UUID, window: DouyinVideoWindow)] = []
     private var collectionSubmissionTask: Task<Void, Never>?
     private var collectionQueueFailureCount = 0
@@ -1064,11 +1066,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             queuedDouyinLinks.remove(job.link)
             if douyinSubmissionQueue.finishCurrent() {
-                showClipboardCollectionStatus(succeeded ? .transcriptionReady : .transcriptionFailed)
+                showDouyinStatus(succeeded ? .transcriptionReady : .transcriptionFailed)
             } else {
                 startNextDouyinSubmission()
                 refreshCollectionStatusPresentation()
             }
+        }
+    }
+
+    private func showDouyinStatus(_ state: CollectionDropState) {
+        douyinStatusDismissTask?.cancel()
+        recentDouyinStatus = state
+        refreshCollectionStatusPresentation()
+        douyinStatusDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1_800))
+            guard !Task.isCancelled, let self else { return }
+            douyinStatusDismissTask = nil
+            recentDouyinStatus = .idle
+            refreshCollectionStatusPresentation()
         }
     }
 
@@ -1613,7 +1628,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             taskCount: visibleTasks.count,
             hasTickTickMessage: tickTickMessage != nil,
             showsTickTickContent: showsTickTickContent,
-            hasCollectionStatus: collectionStatusModel.showsBottomStatus,
+            collectionStatusRowCount: collectionStatusModel.rowCount,
             calendarEventCount: WorkspaceCalendarEvent.upcoming(in: events).count,
             showsChatAttachmentRow: activeChat.flatMap { chatAttachmentDraft(for: $0) }?.wrappedValue.isVisible == true,
             quickCaptureExpanded: quickCaptureModel.isExpanded,
@@ -1660,24 +1675,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func refreshCollectionStatusPresentation() {
-        if let activeTaskStatus {
-            collectionStatusModel.fontApplication = .tickTick
-            collectionStatusModel.state = activeTaskStatus
-            collectionStatusModel.queueProgress = nil
-        } else if let progress = douyinSubmissionQueue.progress {
-            collectionStatusModel.fontApplication = .notion
-            collectionStatusModel.state = .transcribing(detail: activeDouyinStage)
-            collectionStatusModel.queueProgress = progress
-        } else if let activeProgress = collectionSubmissionQueue.progress {
-            collectionStatusModel.fontApplication = collectionFontApplication
-            let detail = activeCollectionArticleTitle.isEmpty ? activeCollectionDomain : activeCollectionArticleTitle
-            collectionStatusModel.state = .submitting(domain: detail)
-            collectionStatusModel.queueProgress = activeProgress
-        } else {
-            collectionStatusModel.fontApplication = collectionFontApplication
-            collectionStatusModel.state = backgroundCollectionStatus
-            collectionStatusModel.queueProgress = backgroundCollectionQueueProgress
-        }
+        let webProgress = collectionSubmissionQueue.progress
+        let webDetail = activeCollectionArticleTitle.isEmpty ? activeCollectionDomain : activeCollectionArticleTitle
+        let transcriptionProgress = douyinSubmissionQueue.progress
+        let rows: [CollectionStatusModel.Row] = [
+            .init(id: .task, state: activeTaskStatus ?? .idle, fontApplication: .tickTick),
+            .init(
+                id: .web, state: webProgress == nil ? backgroundCollectionStatus : .submitting(domain: webDetail),
+                queueProgress: webProgress ?? backgroundCollectionQueueProgress, fontApplication: collectionFontApplication
+            ),
+            .init(
+                id: .transcription,
+                state: transcriptionProgress == nil ? recentDouyinStatus : .transcribing(detail: activeDouyinStage),
+                queueProgress: transcriptionProgress, fontApplication: .notion
+            )
+        ].filter { $0.state.showsBottomStatus }
+        guard rows != collectionStatusModel.rows else { return }
+        collectionStatusModel.rows = rows
         refreshOverlayLayout()
     }
 

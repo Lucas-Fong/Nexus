@@ -73,7 +73,7 @@ public struct NotchCardLayout: Equatable, Sendable {
         taskCount: Int,
         hasTickTickMessage: Bool,
         showsTickTickContent: Bool = true,
-        hasCollectionStatus: Bool = false,
+        collectionStatusRowCount: Int = 0,
         calendarEventCount: Int = 0,
         showsChatAttachmentRow: Bool = false,
         quickCaptureExpanded: Bool = false,
@@ -111,7 +111,7 @@ public struct NotchCardLayout: Equatable, Sendable {
             case .calendar:
                 return height + Self.calendarViewportHeight(eventCount: calendarEventCount, fontSize: preferences.fontSize(for: .calendar))
             case .quickCapture:
-                let statusHeight = hasCollectionStatus ? Self.collectionStatusHeight : 0
+                let statusHeight = CGFloat(max(0, collectionStatusRowCount)) * Self.collectionStatusHeight
                 let collapsedHeight = height + Self.quickCaptureRowHeight + statusHeight
                 guard quickCaptureExpanded else { return collapsedHeight }
                 let editorHeight = Self.cardSectionSpacing + Self.quickCaptureEditorHeight

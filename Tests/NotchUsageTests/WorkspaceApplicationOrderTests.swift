@@ -106,11 +106,11 @@ enum WorkspaceApplicationOrderTests {
         }
         TestCase.run("重排非首位区块和 AI 标签保留卡片高度及 Notion 收藏状态空间") {
             var preferences = PopupWorkspacePreferences()
-            let before = NotchCardLayout.resolve(preferences: preferences, taskCount: 2, hasTickTickMessage: false, hasCollectionStatus: true)
+            let before = NotchCardLayout.resolve(preferences: preferences, taskCount: 2, hasTickTickMessage: false, collectionStatusRowCount: 1)
             preferences.moveSection(.quickCapture, by: -2)
             preferences.moveConversation(.workBuddy, by: -2)
             TestCase.expectEqual(preferences.workspaceCardSections, [.aiChat, .quickCapture, .tickTick])
-            let after = NotchCardLayout.resolve(preferences: preferences, taskCount: 2, hasTickTickMessage: false, hasCollectionStatus: true)
+            let after = NotchCardLayout.resolve(preferences: preferences, taskCount: 2, hasTickTickMessage: false, collectionStatusRowCount: 1)
             TestCase.expectEqual(after.cardHeight, before.cardHeight)
             TestCase.expectEqual(after.contentSections, [.aiChat, .quickCapture, .tickTick])
             TestCase.expectEqual(after.taskViewportHeight, 72)

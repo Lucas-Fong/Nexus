@@ -53,18 +53,27 @@ final class CodexDispatchModel: ObservableObject {
 
 @MainActor
 final class CollectionStatusModel: ObservableObject {
+    struct Row: Identifiable, Equatable {
+        enum Kind: Hashable {
+            case task, web, transcription
+        }
+
+        let id: Kind
+        let state: CollectionDropState
+        var queueProgress: CollectionQueueProgress?
+        var fontApplication: WorkspaceFontApplication?
+    }
+
     struct PendingPreview: Identifiable, Equatable {
         let id: UUID
         let title: String
     }
 
-    @Published var state: CollectionDropState = .idle
-    @Published var queueProgress: CollectionQueueProgress?
-    @Published var fontApplication: WorkspaceFontApplication?
+    @Published var rows: [Row] = []
     @Published var pendingPreviews: [PendingPreview] = []
 
-    var showsBottomStatus: Bool {
-        state.showsBottomStatus || !pendingPreviews.isEmpty
+    var rowCount: Int {
+        max(rows.count, pendingPreviews.isEmpty ? 0 : 1)
     }
 }
 
@@ -285,7 +294,7 @@ struct UsageCardView: View {
             taskCount: visibleTickTickTasks.count,
             hasTickTickMessage: showsSecondaryTickTickMessage,
             showsTickTickContent: showsTickTickContent,
-            hasCollectionStatus: collectionStatusModel.showsBottomStatus,
+            collectionStatusRowCount: collectionStatusModel.rowCount,
             calendarEventCount: calendarAgenda.count,
             showsChatAttachmentRow: selectedConversation.flatMap { chatAttachmentBinding($0) }?.wrappedValue.isVisible == true,
             quickCaptureExpanded: quickCaptureModel.isExpanded,
@@ -958,8 +967,15 @@ struct UsageCardView: View {
                     onClose: onCloseQuickCapture
                 )
             }
-            if collectionStatusModel.showsBottomStatus {
-                collectionStatus
+            if collectionStatusModel.rowCount > 0 {
+                VStack(spacing: NotchCardLayout.cardSectionSpacing) {
+                    ForEach(collectionStatusModel.rows) { row in
+                        collectionStatus(row, showsPending: row.id == collectionStatusModel.rows.last?.id)
+                    }
+                    if collectionStatusModel.rows.isEmpty {
+                        collectionStatus(nil, showsPending: true)
+                    }
+                }
             }
         }
         .id(WorkspaceCardSection.quickCapture)
@@ -1243,18 +1259,17 @@ struct UsageCardView: View {
         }
     }
 
-    private var collectionStatus: some View {
-        let state = collectionStatusModel.state
-        let presentation = CollectionDropPresentation(state, queueProgress: collectionStatusModel.queueProgress)
-        let fontSize = collectionStatusModel.fontApplication.map { preferences.fontSize(for: $0) } ?? .standard
+    private func collectionStatus(_ row: CollectionStatusModel.Row?, showsPending: Bool) -> some View {
+        let fontSize = row?.fontApplication.map { preferences.fontSize(for: $0) } ?? .standard
         return HStack(spacing: 7) {
-            if state.showsBottomStatus {
-                if state.showsProgressIndicator {
+            if let row {
+                let presentation = CollectionDropPresentation(row.state, queueProgress: row.queueProgress)
+                if row.state.showsProgressIndicator {
                     ProgressView()
                         .controlSize(.small)
                 } else {
-                    Image(systemName: collectionStatusSymbol(for: state))
-                        .foregroundStyle(collectionStatusColor(for: state))
+                    Image(systemName: collectionStatusSymbol(for: row.state))
+                        .foregroundStyle(collectionStatusColor(for: row.state))
                 }
                 Text(presentation.title)
                     .lineLimit(1)
@@ -1267,7 +1282,7 @@ struct UsageCardView: View {
                 }
                 Spacer(minLength: 0)
             }
-            if let preview = collectionStatusModel.pendingPreviews.first {
+            if showsPending, let preview = collectionStatusModel.pendingPreviews.first {
                 if collectionStatusModel.pendingPreviews.count == 1 {
                     Button("待确认") { onOpenCollectionPreview(preview.id) }
                         .fixedSize()

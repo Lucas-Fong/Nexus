@@ -413,23 +413,31 @@ enum NotchCardLayoutTests {
             preferences: preferences,
             taskCount: 1,
             hasTickTickMessage: false,
-            hasCollectionStatus: false
+            collectionStatusRowCount: 0
         )
         let collecting = NotchCardLayout.resolve(
             preferences: preferences,
             taskCount: 1,
             hasTickTickMessage: false,
-            hasCollectionStatus: true
+            collectionStatusRowCount: 1
         )
 
         TestCase.expectEqual(
             collecting.cardHeight,
             normal.cardHeight + 26
         )
+        let collectingWhileTranscribing = NotchCardLayout.resolve(
+            preferences: preferences, taskCount: 1, hasTickTickMessage: false,
+            collectionStatusRowCount: 2
+        )
+        TestCase.expectEqual(
+            collectingWhileTranscribing.cardHeight,
+            collecting.cardHeight + NotchCardLayout.collectionStatusHeight
+        )
         preferences.codexUsageEnabled = false
         let withoutNotes = NotchCardLayout.resolve(preferences: preferences, taskCount: 1, hasTickTickMessage: false)
         let withoutNotesWithStatus = NotchCardLayout.resolve(
-            preferences: preferences, taskCount: 1, hasTickTickMessage: false, hasCollectionStatus: true
+            preferences: preferences, taskCount: 1, hasTickTickMessage: false, collectionStatusRowCount: 1
         )
         TestCase.expectEqual(withoutNotesWithStatus.cardHeight, withoutNotes.cardHeight + 26)
     }
