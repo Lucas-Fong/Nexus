@@ -427,11 +427,11 @@ enum NotchCardLayoutTests {
             normal.cardHeight + 26
         )
         preferences.codexUsageEnabled = false
-        let hidden = NotchCardLayout.resolve(preferences: preferences, taskCount: 1, hasTickTickMessage: false)
-        let hiddenWithStatus = NotchCardLayout.resolve(
+        let withoutNotes = NotchCardLayout.resolve(preferences: preferences, taskCount: 1, hasTickTickMessage: false)
+        let withoutNotesWithStatus = NotchCardLayout.resolve(
             preferences: preferences, taskCount: 1, hasTickTickMessage: false, hasCollectionStatus: true
         )
-        TestCase.expectEqual(hiddenWithStatus.cardHeight, hidden.cardHeight)
+        TestCase.expectEqual(withoutNotesWithStatus.cardHeight, withoutNotes.cardHeight + 26)
     }
 
     private static func chatModelComposerReservesAnIndependentCardSection() {
