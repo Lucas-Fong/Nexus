@@ -6,6 +6,9 @@ public enum CollectionDropState: Equatable, Sendable {
     case notConfigured
     case invalidLink
     case submitting(domain: String)
+    case transcribing(detail: String)
+    case transcriptionReady
+    case transcriptionFailed
     case submitted(domain: String)
     case savedToNotion
     case savedToFeishu(linkOnly: Bool)
@@ -16,6 +19,7 @@ public enum CollectionDropState: Equatable, Sendable {
     case clipboardEmpty
     case clipboardInvalidLink
     case clipboardNotConfigured
+    case clipboardRouteDisabled(WorkspacePasteRoute)
     case readyTask
     case taskInputUnavailable
     case recognizingTask
@@ -27,13 +31,21 @@ public enum CollectionDropState: Equatable, Sendable {
 }
 
 public extension CollectionDropState {
+    var showsProgressIndicator: Bool {
+        switch self {
+        case .submitting, .transcribing: true
+        default: false
+        }
+    }
+
     /// 拖拽尚未松开时才遮住卡片；提交后应立即还原原始工作台。
     var showsDragOverlay: Bool {
         switch self {
         case .ready, .readyTask, .notConfigured, .invalidLink, .taskInputUnavailable:
             true
-        case .idle, .submitting, .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage,
-             .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .recognizingTask,
+        case .idle, .submitting, .transcribing, .transcriptionReady, .transcriptionFailed,
+             .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage,
+             .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled, .recognizingTask,
              .taskAdded, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
             false
         }
@@ -42,8 +54,9 @@ public extension CollectionDropState {
     /// 投放后的进度与结果显示在工作台底部，不再继续占用拖拽遮罩。
     var showsBottomStatus: Bool {
         switch self {
-        case .submitting, .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage,
-             .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .taskInputUnavailable,
+        case .submitting, .transcribing, .transcriptionReady, .transcriptionFailed,
+             .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage,
+             .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled, .taskInputUnavailable,
              .recognizingTask, .taskAdded, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
             true
         case .idle, .ready, .readyTask, .notConfigured, .invalidLink:
@@ -79,6 +92,9 @@ public struct CollectionDropPresentation: Equatable, Sendable {
         case .clipboardNotConfigured:
             title = "请在设置中开启并配置网页收藏"
             detail = ""
+        case let .clipboardRouteDisabled(route):
+            title = "\(route.title)的粘贴分流已关闭"
+            detail = route == .douyin ? "可在「网页收藏 → 抖音转录」开启" : "可在「功能入口 → 粘贴」开启"
         case .readyTask:
             title = "松开识别为待办"
             detail = "文字会发送给已配置的模型，图片原图留在本机"
@@ -103,14 +119,19 @@ public struct CollectionDropPresentation: Equatable, Sendable {
         case .taskFailed:
             title = "待办识别失败，请稍后重试"
             detail = ""
-        case let .submitting(detail):
+        case let .submitting(detail), let .transcribing(detail):
             if let queueProgress {
                 title = "收藏中（\(queueProgress.current)/\(queueProgress.total)）"
             } else {
                 title = "正在解析并保存"
             }
             self.detail = detail
-            return
+        case .transcriptionReady:
+            title = "转录完成"
+            detail = ""
+        case .transcriptionFailed:
+            title = "转录未完成"
+            detail = "请查看转录窗口"
         case .submitted:
             title = "已提交，正在归档"
             detail = ""
@@ -164,8 +185,9 @@ public final class CollectionDropMachine {
         switch state {
         case .ready, .readyTask, .notConfigured, .invalidLink, .taskInputUnavailable:
             state = .idle
-        case .idle, .submitting, .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage,
-             .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .recognizingTask,
+        case .idle, .submitting, .transcribing, .transcriptionReady, .transcriptionFailed,
+             .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage,
+             .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled, .recognizingTask,
              .taskAdded, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
             break
         }
@@ -245,8 +267,9 @@ private extension CollectionDropState {
         case .readyTask, .taskInputUnavailable, .recognizingTask, .taskAdded, .noActionableTask,
              .imageTextNotFound, .unreadableImage, .taskFailed:
             true
-        case .idle, .ready, .notConfigured, .invalidLink, .submitting, .submitted, .savedToNotion, .savedToFeishu,
-             .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured:
+        case .idle, .ready, .notConfigured, .invalidLink, .submitting, .transcribing, .transcriptionReady, .transcriptionFailed,
+             .submitted, .savedToNotion, .savedToFeishu,
+             .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled:
             false
         }
     }

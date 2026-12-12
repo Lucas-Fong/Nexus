@@ -53,9 +53,28 @@ final class CodexDispatchModel: ObservableObject {
 
 @MainActor
 final class CollectionStatusModel: ObservableObject {
-    @Published var state: CollectionDropState = .idle
-    @Published var queueProgress: CollectionQueueProgress?
-    @Published var fontApplication: WorkspaceFontApplication?
+    struct Row: Identifiable, Equatable {
+        enum Kind: Hashable {
+            case task, queue, web, transcription
+        }
+
+        let id: Kind
+        let state: CollectionDropState
+        var queueProgress: CollectionQueueProgress?
+        var fontApplication: WorkspaceFontApplication?
+    }
+
+    struct PendingPreview: Identifiable, Equatable {
+        let id: UUID
+        let title: String
+    }
+
+    @Published var rows: [Row] = []
+    @Published var pendingPreviews: [PendingPreview] = []
+
+    var rowCount: Int {
+        max(rows.count, pendingPreviews.isEmpty ? 0 : 1)
+    }
 }
 
 @MainActor
@@ -99,7 +118,8 @@ struct UsageCardView: View {
     let onAdd: (String, String) -> Void
     let onCreateNotionMeetingRecord: () -> Void
     let onCreateNotionNote: () -> Void
-    let onCollectClipboard: () -> Void
+    let onPasteClipboard: () -> Void
+    let onOpenCollectionPreview: (UUID) -> Void
     let onSendCodex: (String, [URL]) async -> Bool
     let onChooseChatAttachments: (WorkspaceTranscriptSource) -> Void
     let onSendChatModel: (String) -> Bool
@@ -156,7 +176,8 @@ struct UsageCardView: View {
         onAdd: @escaping (String, String) -> Void = { _, _ in },
         onCreateNotionMeetingRecord: @escaping () -> Void = {},
         onCreateNotionNote: @escaping () -> Void = {},
-        onCollectClipboard: @escaping () -> Void = {},
+        onPasteClipboard: @escaping () -> Void = {},
+        onOpenCollectionPreview: @escaping (UUID) -> Void = { _ in },
         onSendCodex: @escaping (String, [URL]) async -> Bool = { _, _ in false },
         onChooseChatAttachments: @escaping (WorkspaceTranscriptSource) -> Void = { _ in },
         onSendChatModel: @escaping (String) -> Bool = { _ in false },
@@ -203,7 +224,8 @@ struct UsageCardView: View {
         self.onAdd = onAdd
         self.onCreateNotionMeetingRecord = onCreateNotionMeetingRecord
         self.onCreateNotionNote = onCreateNotionNote
-        self.onCollectClipboard = onCollectClipboard
+        self.onPasteClipboard = onPasteClipboard
+        self.onOpenCollectionPreview = onOpenCollectionPreview
         self.onSendCodex = onSendCodex
         self.onChooseChatAttachments = onChooseChatAttachments
         self.onSendChatModel = onSendChatModel
@@ -272,7 +294,7 @@ struct UsageCardView: View {
             taskCount: visibleTickTickTasks.count,
             hasTickTickMessage: showsSecondaryTickTickMessage,
             showsTickTickContent: showsTickTickContent,
-            hasCollectionStatus: collectionStatusModel.state.showsBottomStatus,
+            collectionStatusRowCount: collectionStatusModel.rowCount,
             calendarEventCount: calendarAgenda.count,
             showsChatAttachmentRow: selectedConversation.flatMap { chatAttachmentBinding($0) }?.wrappedValue.isVisible == true,
             quickCaptureExpanded: quickCaptureModel.isExpanded,
@@ -922,19 +944,18 @@ struct UsageCardView: View {
                         "会议纪要", symbol: "person.2",
                         shortcut: preferences.notionMeetingNotesShortcut, action: onCreateNotionMeetingRecord
                     )
-                    Spacer(minLength: 0)
-                    Button(action: onCollectClipboard) {
-                        Image(systemName: "doc.on.clipboard")
-                            .font(.system(size: 13))
-                            .frame(width: 32, height: NotchCardLayout.quickCaptureRowHeight)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("识别剪贴板中的链接、文字或图片")
-                    .help("公开网页链接用于收藏。待办识别会把文字发给已配置的模型，图片原图在本机处理。")
-                } else {
-                    Spacer(minLength: 0)
                 }
+                Spacer(minLength: 0)
+                Button(action: onPasteClipboard) {
+                    Label("粘贴", systemImage: "doc.on.clipboard")
+                        .font(.system(size: 12))
+                        .padding(.horizontal, 6)
+                        .frame(height: NotchCardLayout.quickCaptureRowHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("workspace-paste")
+                .help("粘贴抖音分享、网页链接、文本或图片")
             }
             .frame(height: NotchCardLayout.quickCaptureRowHeight)
 
@@ -946,8 +967,15 @@ struct UsageCardView: View {
                     onClose: onCloseQuickCapture
                 )
             }
-            if preferences.showsWorkspaceNoteActions, collectionStatusModel.state.showsBottomStatus {
-                collectionStatus
+            if collectionStatusModel.rowCount > 0 {
+                VStack(spacing: NotchCardLayout.cardSectionSpacing) {
+                    ForEach(collectionStatusModel.rows) { row in
+                        collectionStatus(row, showsPending: row.id == collectionStatusModel.rows.last?.id)
+                    }
+                    if collectionStatusModel.rows.isEmpty {
+                        collectionStatus(nil, showsPending: true)
+                    }
+                }
             }
         }
         .id(WorkspaceCardSection.quickCapture)
@@ -1231,58 +1259,76 @@ struct UsageCardView: View {
         }
     }
 
-    private var collectionStatus: some View {
-        let state = collectionStatusModel.state
-        let presentation = CollectionDropPresentation(state, queueProgress: collectionStatusModel.queueProgress)
-        let fontSize = collectionStatusModel.fontApplication.map { preferences.fontSize(for: $0) } ?? .standard
+    private func collectionStatus(_ row: CollectionStatusModel.Row?, showsPending: Bool) -> some View {
+        let fontSize = row?.fontApplication.map { preferences.fontSize(for: $0) } ?? .standard
         return HStack(spacing: 7) {
-            if case .submitting = state {
-                ProgressView()
-                    .controlSize(.small)
-            } else {
-                Image(systemName: collectionStatusSymbol(for: state))
-                    .foregroundStyle(collectionStatusColor(for: state))
-            }
-            Text(presentation.title)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-            if !presentation.detail.isEmpty {
-                Text(presentation.detail)
-                    .foregroundStyle(.secondary)
+            if let row {
+                let presentation = CollectionDropPresentation(row.state, queueProgress: row.queueProgress)
+                if row.state.showsProgressIndicator {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Image(systemName: collectionStatusSymbol(for: row.state))
+                        .foregroundStyle(collectionStatusColor(for: row.state))
+                }
+                Text(presentation.title)
                     .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
+                if !presentation.detail.isEmpty {
+                    Text(presentation.detail)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            if showsPending, let preview = collectionStatusModel.pendingPreviews.first {
+                if collectionStatusModel.pendingPreviews.count == 1 {
+                    Button("待确认") { onOpenCollectionPreview(preview.id) }
+                        .fixedSize()
+                        .help(preview.title)
+                        .accessibilityIdentifier("workspace-collection-pending")
+                } else {
+                    Menu("待确认（\(collectionStatusModel.pendingPreviews.count)）") {
+                        ForEach(collectionStatusModel.pendingPreviews) { item in
+                            Button(item.title) { onOpenCollectionPreview(item.id) }
+                        }
+                    }
+                    .fixedSize()
+                    .accessibilityIdentifier("workspace-collection-pending")
+                }
+            }
         }
+        .controlSize(.small)
         .font(.system(size: fontSize.points(12), weight: .medium))
         .frame(height: NotchCardLayout.collectionStatusContentHeight, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func collectionStatusSymbol(for state: CollectionDropState) -> String {
         switch state {
-        case .submitted, .savedToNotion, .savedToFeishu, .taskAdded:
+        case .submitted, .savedToNotion, .savedToFeishu, .taskAdded, .transcriptionReady:
             "checkmark.circle.fill"
-        case .savedLinkOnly, .failed, .failedWithMessage, .unconfirmed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured:
+        case .savedLinkOnly, .failed, .failedWithMessage, .unconfirmed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled:
             "exclamationmark.triangle.fill"
-        case .taskInputUnavailable, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
+        case .taskInputUnavailable, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed, .transcriptionFailed:
             "exclamationmark.triangle.fill"
         case .readyTask, .recognizingTask:
             "sparkles"
-        case .idle, .ready, .notConfigured, .invalidLink, .submitting:
+        case .idle, .ready, .notConfigured, .invalidLink, .submitting, .transcribing:
             "link"
         }
     }
 
     private func collectionStatusColor(for state: CollectionDropState) -> Color {
         switch state {
-        case .submitted, .savedToNotion, .savedToFeishu, .taskAdded:
+        case .submitted, .savedToNotion, .savedToFeishu, .taskAdded, .transcriptionReady:
             .green
-        case .savedLinkOnly, .failed, .failedWithMessage, .unconfirmed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured:
+        case .savedLinkOnly, .failed, .failedWithMessage, .unconfirmed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled:
             .orange
-        case .taskInputUnavailable, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
+        case .taskInputUnavailable, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed, .transcriptionFailed:
             .orange
-        case .idle, .ready, .readyTask, .recognizingTask, .notConfigured, .invalidLink, .submitting:
+        case .idle, .ready, .readyTask, .recognizingTask, .notConfigured, .invalidLink, .submitting, .transcribing:
             .secondary
         }
     }

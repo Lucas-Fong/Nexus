@@ -429,6 +429,11 @@ private struct PopupWorkspaceSettingsView: View {
                 weComCLISourceID: calendarSourceBinding(\.weComCLICalendarSourceID),
                 openPermissions: { model.selectedSection = .permissions }
             )
+        case .paste:
+            WorkspacePasteSettingsView(
+                routing: preferenceBinding(\.pasteRouting),
+                openSection: { model.selectedSection = $0 }
+            )
         case .collection:
             collectionSettingsSection
         case .notes:
@@ -645,7 +650,11 @@ private struct PopupWorkspaceSettingsView: View {
     private var collectionSettingsSection: some View {
         WebCollectionSettingsView(
             isEnabled: preferenceBinding(\.webCollectionEnabled),
-            destinationStore: collectionDestinationStore
+            destinationStore: collectionDestinationStore,
+            douyinSettings: DouyinCollectionSettingsView(
+                enabled: preferenceBinding(\.pasteRouting.douyin),
+                defaultMode: preferenceBinding(\.douyinSpeechMode)
+            )
         )
         PicGoCollectionSettingsView(store: picGoCollectionConfigurationStore)
     }

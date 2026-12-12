@@ -18,6 +18,11 @@ Task { @MainActor in
         await MuseReconnectTests.run()
         exit(TestCase.failureCount == 0 ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "workspace-paste" {
+        WorkspacePasteTests.run()
+        PopupWorkspaceSettingsNavigationTests.run()
+        exit(TestCase.failureCount == 0 ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "collection-configuration" {
         CollectionConfigurationTests.run()
         exit(TestCase.failureCount == 0 ? 0 : 1)
@@ -135,6 +140,11 @@ Task { @MainActor in
         await NotionDataSourceDiscovererTests.run()
         exit(TestCase.failureCount == 0 ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "douyin-video" {
+        DouyinVideoTests.run()
+        await DouyinCloudSpeechTests.run()
+        exit(TestCase.failureCount == 0 ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "notion-writer" {
         await NotionPageWriterTests.run()
         await NotionCollectionCoordinatorTests.run()
@@ -213,6 +223,7 @@ Task { @MainActor in
     CodexComposerPresentationTests.run()
     TickTickModelsTests.run()
     PasteShortcutTests.run()
+    WorkspacePasteTests.run()
     PopupWorkspacePreferencesTests.run()
     PopupWorkspaceSettingsNavigationTests.run()
     WorkspaceApplicationOrderTests.run()
@@ -267,6 +278,8 @@ Task { @MainActor in
     WebImageSourceSelectorTests.run()
     WebArticleTests.run()
     await PicGoImageUploaderTests.run()
+    DouyinVideoTests.run()
+    await DouyinCloudSpeechTests.run()
     await NotionPageWriterTests.run()
     await NotionCollectionCoordinatorTests.run()
     await NotionMeetingNotesDatabaseDiscovererTests.run()

@@ -2,14 +2,6 @@ import AppKit
 import UniformTypeIdentifiers
 import NotchUsageCore
 
-enum IncomingContent: Equatable, Sendable {
-    case httpsURL(URL)
-    case invalidURL
-    case text(String)
-    case images([Data])
-    case invalidImage
-}
-
 @MainActor
 enum IncomingContentReader {
     private static let imagePasteboardTypes: [NSPasteboard.PasteboardType] = [

@@ -1,0 +1,358 @@
+import Foundation
+import NotchUsageCore
+
+@MainActor
+enum DouyinCloudSpeechTests {
+    static func run() async {
+        TestCase.run("抖音属于网页收藏，旧工作台配置默认使用本机普通话") {
+            var preferences = PopupWorkspacePreferences()
+            let original = try JSONEncoder().encode(preferences)
+            var legacy = try JSONSerialization.jsonObject(with: original) as! [String: Any]
+            legacy.removeValue(forKey: "douyinSpeechMode")
+            let decoded = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: JSONSerialization.data(withJSONObject: legacy))
+            TestCase.expectEqual(decoded.douyinSpeechMode, .mandarin)
+            preferences.douyinSpeechMode = .doubao
+            let saved = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: JSONEncoder().encode(preferences))
+            TestCase.expectEqual(saved.douyinSpeechMode, .doubao)
+            preferences.pasteRouting.collection = false
+            TestCase.expectEqual(preferences.pasteRouting.disabledRoute(for: .douyin), .collection)
+            TestCase.expectNil(preferences.pasteRouting.disabledRoute(for: .tasks))
+            preferences.pasteRouting.collection = true
+            preferences.pasteRouting.douyin = false
+            TestCase.expectEqual(preferences.pasteRouting.disabledRoute(for: .douyin), .douyin)
+            TestCase.expectEqual(CollectionDropPresentation(.clipboardRouteDisabled(.douyin)).detail, "可在「网页收藏 → 抖音转录」开启")
+            TestCase.expectNil(preferences.pasteRouting.disabledRoute(for: .collection))
+        }
+
+        TestCase.run("旧版云端转录配置仍能读取，豆包凭证可独立保存") {
+            let legacy = Data(#"{"qwenKey":"a-test","qwenRegion":"beijing","tencentAppID":"42","tencentSecretID":"fixtureId","tencentSecretKey":"secret-fixture"}"#.utf8)
+            var config = try JSONDecoder().decode(DouyinSpeechConfiguration.self, from: legacy)
+            TestCase.expectNil(try? config.route(for: .doubao))
+            config.doubaoAPIKey = "fixture-key"
+            let saved = try JSONDecoder().decode(DouyinSpeechConfiguration.self, from: JSONEncoder().encode(config))
+            TestCase.expectEqual(saved.doubaoAPIKey, "fixture-key")
+            TestCase.expectEqual(try saved.route(for: .doubao).mode, .doubao)
+            TestCase.expectEqual(try saved.route(for: .qwen).mode, .qwen)
+            TestCase.expectEqual(try saved.route(for: .tencent).mode, .tencent)
+        }
+
+        await TestCase.run("豆包极速版直接发送完整 WAV，返回带时间戳的原文") {
+            let wav = wavFixture(seconds: 6)
+            let fixture = SpeechFixture([
+                (200, #"{"result":{"text":"保留这是原话。","utterances":[{"start_time":1250,"end_time":2900,"text":"保留这是原话。"}]}}"#)
+            ], providerStatus: "20000000")
+            let client = DouyinCloudSpeechClient(send: fixture.send)
+            let result = try await client.transcribe(wav, duration: 6, using: .doubao(apiKey: "fixture-key", legacyAppID: nil))
+            TestCase.expectEqual(result, [.init(seconds: 1.25, endSeconds: 2.9, text: "保留这是原话。")])
+            let requests = await fixture.requests
+            guard let request = requests.first else { throw URLError(.badServerResponse) }
+            TestCase.expectEqual(request.url?.absoluteString, "https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash")
+            TestCase.expectEqual(request.value(forHTTPHeaderField: "X-Api-Key"), "fixture-key")
+            TestCase.expectEqual(request.value(forHTTPHeaderField: "X-Api-Resource-Id"), "volc.bigasr.auc_turbo")
+            let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
+            TestCase.expectEqual((body?["audio"] as? [String: String])?["data"], wav.base64EncodedString())
+            TestCase.expectEqual((body?["request"] as? [String: Any])?["show_utterances"] as? Bool, true)
+            TestCase.expectEqual((body?["request"] as? [String: Any])?["enable_ddc"] as? Bool, false)
+        }
+
+        await TestCase.run("豆包极速版不把 HTTP 200 的服务错误当作成功") {
+            let fixture = SpeechFixture([(200, "{}")], providerStatus: "55000031")
+            do {
+                _ = try await DouyinCloudSpeechClient(send: fixture.send).transcribe(
+                    Data([1]), duration: 1, using: .doubao(apiKey: "fixture-token", legacyAppID: "123")
+                )
+                TestCase.expectEqual(true, false)
+            } catch DouyinCloudSpeechError.serviceRejected(.doubao, 55000031) {
+                let request = await fixture.requests.first
+                TestCase.expectEqual(request?.value(forHTTPHeaderField: "X-Api-App-Key"), "123")
+                TestCase.expectEqual(request?.value(forHTTPHeaderField: "X-Api-Access-Key"), "fixture-token")
+                TestCase.expectNil(request?.value(forHTTPHeaderField: "X-Api-Key"))
+            }
+        }
+
+        let qwenEndpoints: [(DouyinQwenRegion, String)] = [
+            (.beijing, "dashscope.aliyuncs.com"),
+            (.qwenPlatform, "maas.qianwenaiapi.com")
+        ]
+        for (region, host) in qwenEndpoints {
+            await TestCase.run("抖音云端转录：千问上传、排队和读回保留真实时间点（\(region.title)）") {
+                let server = SpeechFixture([
+                    (200, #"{"data":{"upload_host":"https://one.oss-cn-beijing.aliyuncs.com","upload_dir":"temp","oss_access_key_id":"fixture-oss","signature":"sig","policy":"policy","x_oss_object_acl":"private","x_oss_forbid_overwrite":"true"}}"#),
+                    (204, ""),
+                    (200, #"{"output":{"task_id":"task-123","task_status":"PENDING"}}"#),
+                    (503, ""),
+                    (200, #"{"output":{"task_status":"RUNNING"}}"#),
+                    (200, #"{"output":{"task_status":"SUCCEEDED","result":{"transcription_url":"http://result.oss-cn-beijing.aliyuncs.com/result%20file.json?signature=temporary%2Bkey"}}}"#),
+                    (200, #"{"transcripts":[{"channel_id":0,"sentences":[{"begin_time":1250,"end_time":2450,"text":"OpenAI 发布了新版本。"},{"begin_time":3000,"end_time":4350,"text":"We tested it."}]}]}"#)
+                ])
+                let client = DouyinCloudSpeechClient(send: server.send, wait: {})
+                do {
+                    let result = try await client.transcribe(
+                        Data("sample audio".utf8), duration: 5, using: .qwen(apiKey: "fixture-key", region: region)
+                    )
+                    TestCase.expectEqual(result.map(\.seconds), [1.25, 3])
+                    TestCase.expectEqual(result.map(\.endSeconds), [2.45, 4.35])
+                    TestCase.expectEqual(result.map(\.text), ["OpenAI 发布了新版本。", "We tested it."])
+                    let requests = await server.requests
+                    TestCase.expectEqual(requests.count, 7)
+                    guard requests.count == 7 else { return }
+                    TestCase.expectEqual(requests.first?.url?.path, "/api/v1/uploads")
+                    TestCase.expectNil(requests[1].value(forHTTPHeaderField: "Authorization"))
+                    let authorized = requests.filter { $0.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-key" }
+                    TestCase.expectEqual(authorized.map { $0.url?.host }, [host, host, host, host, host])
+                    let upload = String(decoding: requests[1].httpBody ?? Data(), as: UTF8.self)
+                    TestCase.expectEqual(upload.contains("sample audio"), true)
+                    TestCase.expectEqual(upload.contains("fixture-key"), false)
+                    TestCase.expectEqual(requests[2].value(forHTTPHeaderField: "X-DashScope-OssResourceResolve"), "enable")
+                    let submission = String(decoding: requests[2].httpBody ?? Data(), as: UTF8.self)
+                    TestCase.expectEqual(submission.contains("language"), false)
+                    TestCase.expectEqual(requests[3].url, requests[4].url)
+                    TestCase.expectEqual(requests[5].url?.path, "/api/v1/tasks/task-123")
+                    TestCase.expectEqual(requests[6].url?.absoluteString,
+                        "https://result.oss-cn-beijing.aliyuncs.com/result%20file.json?signature=temporary%2Bkey")
+                    TestCase.expectNil(requests[6].value(forHTTPHeaderField: "Authorization"))
+                } catch {
+                    TestCase.expectNil(error)
+                }
+            }
+        }
+
+        await TestCase.run("抖音云端转录：上传地址必须属于阿里云 OSS") {
+            let server = SpeechFixture([
+                (200, #"{"data":{"upload_host":"https://oss-cn-beijing.aliyuncs.com.example.org","upload_dir":"temp","oss_access_key_id":"fixture-oss","signature":"sig","policy":"policy","x_oss_object_acl":"private","x_oss_forbid_overwrite":"true"}}"#)
+            ])
+            let client = DouyinCloudSpeechClient(send: server.send, wait: {})
+            do {
+                _ = try await client.transcribe(Data("sample audio".utf8), duration: 5, using: .qwen(apiKey: "fixture", region: .singapore))
+                TestCase.expectEqual(true, false)
+            } catch DouyinCloudSpeechError.invalidResponse(.qwen) {
+                let requests = await server.requests
+                TestCase.expectEqual(requests.count, 1)
+                TestCase.expectEqual(requests.first?.url?.host, "dashscope-intl.aliyuncs.com")
+            }
+        }
+
+        TestCase.run("抖音云端转录：凭证选项持久化，本机默认可直接使用") {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = DouyinSpeechConfigurationStore(applicationSupportRoot: root)
+            var configuration = try store.load()
+            TestCase.expectEqual(try configuration.route(for: .mandarin).mode, .mandarin)
+            TestCase.expectNil(try? configuration.route(for: .qwen))
+            configuration.qwenRegion = .singapore
+            configuration.qwenKey = "fixture-key"
+            try store.save(configuration)
+            let reloaded = try store.load()
+            TestCase.expectEqual(reloaded.qwenRegion, .singapore)
+            TestCase.expectEqual(try reloaded.route(for: .qwen).mode, .qwen)
+            configuration.qwenRegion = .qwenPlatform
+            try store.save(configuration)
+            TestCase.expectEqual(try store.load().qwenRegion, .qwenPlatform)
+            let file = root.appendingPathComponent("Nexus/douyin-speech.json")
+            let permissions = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber
+            TestCase.expectEqual(permissions?.intValue, 0o600)
+        }
+
+        await TestCase.run("抖音云端转录：Audio 3.0 Flash 直接提交 WAV 并解析短音频 JSON") {
+            let fixture = wavFixture(seconds: 6)
+            let server = SpeechFixture([(200, #"{"output":{"sentence":{"sentence_id":1,"begin_time":430,"end_time":2690,"text":"我们测试 OpenAI。","sentence_end":true},"text":"我们测试 OpenAI。"},"usage":{"duration":6}}"#)])
+            var configuration = DouyinSpeechConfiguration()
+            configuration.qwenRegion = .qwenPlatform
+            configuration.qwenKey = "fixture-key"
+            let route = try configuration.route(for: .qwenAudioFlash)
+            let result = try await DouyinCloudSpeechClient(send: server.send).transcribe(fixture, duration: 6, using: route)
+            TestCase.expectEqual(result.map(\.seconds), [0.43])
+            TestCase.expectEqual(result.map(\.endSeconds), [2.69])
+            TestCase.expectEqual(result.map(\.text), ["我们测试 OpenAI。"])
+            let requests = await server.requests
+            TestCase.expectEqual(requests.count, 1)
+            guard let request = requests.first, let body = request.httpBody else { throw URLError(.badServerResponse) }
+            TestCase.expectEqual(request.url?.host, "maas.qianwenaiapi.com")
+            TestCase.expectEqual(request.url?.path, "/api/v1/services/aigc/multimodal-generation/generation")
+            TestCase.expectEqual(request.value(forHTTPHeaderField: "X-DashScope-SSE"), "enable")
+            TestCase.expectEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-key")
+            TestCase.expectEqual(try wavFromFlashBody(body), fixture)
+        }
+
+        await TestCase.run("抖音云端转录：短音频只有末句时间戳时保留完整文字和已知时间") {
+            let server = SpeechFixture([(200, #"{"output":{"sentence":{"sentence_id":2,"begin_time":2400,"end_time":4000,"text":"最后一句。","sentence_end":true},"text":"开头这句。最后一句。"},"usage":{"duration":5}}"#)])
+            let route = DouyinSpeechRoute.qwenAudioFlash(apiKey: "fixture-key", region: .qwenPlatform)
+            let result = try await DouyinCloudSpeechClient(send: server.send).transcribe(wavFixture(seconds: 5), duration: 5, using: route)
+            TestCase.expectEqual(result.map(\.seconds), [0, 2.4])
+            TestCase.expectEqual(result.map(\.endSeconds), [2.4, 4])
+            TestCase.expectEqual(result.map(\.hasTimecode), [false, true])
+            TestCase.expectEqual(result.map(\.text), ["开头这句。", "最后一句。"])
+        }
+
+        await TestCase.run("千问词级标点和时间把单块中英正文拆成多行") {
+            let reply = #"""
+                {"output":{"text":"先看 reject 再看 project","sentence":{"sentence_id":1,"begin_time":1000,"end_time":9500,"text":"先看 reject 再看 project","sentence_end":true,"words":[
+                    {"begin_time":1000,"end_time":1800,"text":"先看","punctuation":""},
+                    {"begin_time":1800,"end_time":3000,"text":"reject","punctuation":"。"},
+                    {"begin_time":7000,"end_time":7900,"text":"再看","punctuation":""},
+                    {"begin_time":8000,"end_time":9500,"text":"project","punctuation":"。"}
+                ]}}}
+                """#
+            let server = SpeechFixture([(200, reply)])
+            let route = DouyinSpeechRoute.qwenAudioFlash(apiKey: "fixture-key", region: .qwenPlatform)
+            let result = try await DouyinCloudSpeechClient(send: server.send).transcribe(wavFixture(seconds: 10), duration: 10, using: route)
+            TestCase.expectEqual(result.map(\.seconds), [1, 7])
+            TestCase.expectEqual(result.map(\.text), ["先看 reject。", "再看 project。"])
+        }
+
+        await TestCase.run("千问累计文本修订只影响对不上的时间，不吞掉后一段") {
+            let reply = #"""
+                data:{"output":{"sentence":{"sentence_id":1,"begin_time":1000,"end_time":5000,"text":"开始是草稿。","sentence_end":true}}}
+
+                data:{"output":{"text":"开头已经修订。后面看 project。","sentence":{"sentence_id":2,"begin_time":12000,"end_time":17000,"text":"后面看 project。","sentence_end":true}}}
+
+                """#
+            let server = SpeechFixture([(200, reply)], contentTypes: ["text/event-stream"])
+            let route = DouyinSpeechRoute.qwenAudioFlash(apiKey: "fixture-key", region: .qwenPlatform)
+            let result = try await DouyinCloudSpeechClient(send: server.send).transcribe(wavFixture(seconds: 65), duration: 65, using: route)
+            TestCase.expectEqual(result.map(\.seconds), [0, 12])
+            TestCase.expectEqual(result.map(\.hasTimecode), [false, true])
+            TestCase.expectEqual(result.map(\.text), ["开头已经修订。", "后面看 project。"])
+        }
+
+        await TestCase.run("抖音云端转录：Audio 3.0 Flash 分段并把流式时间戳还原到整段视频") {
+            let first = """
+                id:1\r
+                event:result\r
+                data:{"output":{"sentence":{"sentence_id":1,"begin_time":1000,"end_time":null,"text":"草稿","sentence_end":false}}}\r
+                \r
+                id:2\r
+                event:result\r
+                data:{"output":{"sentence":{"sentence_id":1,"begin_time":1000,"end_time":1400,"text":"英文术语。","sentence_end":true},"text":"英文术语。"}}\r
+                \r
+                data:{"output":{"sentence":{"sentence_id":2,"begin_time":1550,"end_time":3800,"text":"We tested Python.","sentence_end":true},"text":"英文术语。We tested Python."}}\r
+                \r
+                data:[DONE]
+                """
+            let last = """
+                data:{"output":{"sentence":{"sentence_id":1,"begin_time":1250,"end_time":5250,"text":"后半段。","sentence_end":true},"text":"后半段。"}}
+                """
+            let server = SpeechFixture([(200, first), (200, last)], contentTypes: ["text/event-stream", "text/event-stream"])
+            let fixture = wavFixture(seconds: 340)
+            let route = DouyinSpeechRoute.qwenAudioFlash(apiKey: "fixture-key", region: .qwenPlatform)
+            let result = try await DouyinCloudSpeechClient(send: server.send).transcribe(fixture, duration: 340, using: route)
+            TestCase.expectEqual(result.map(\.seconds), [1, 1.55, 171.25])
+            TestCase.expectEqual(result.map(\.endSeconds), [1.4, 3.8, 175.25])
+            TestCase.expectEqual(result.map(\.text), ["英文术语。", "We tested Python.", "后半段。"])
+            let requests = await server.requests
+            TestCase.expectEqual(requests.count, 2)
+            let clips = try requests.map { request in
+                guard let body = request.httpBody else { throw URLError(.badServerResponse) }
+                return try wavFromFlashBody(body)
+            }
+            TestCase.expectEqual(clips.map(\.count), [44 + 170 * 32000, 44 + 170 * 32000])
+        }
+
+        await TestCase.run("抖音云端转录：后段失败提示前段已经提交，并且只发出一次失败请求") {
+            let server = SpeechFixture([
+                (200, #"{"output":{"sentence":{"sentence_id":1,"begin_time":1000,"end_time":2000,"text":"第一段。","sentence_end":true},"text":"第一段。"}} "#),
+                (429, "")
+            ])
+            let route = DouyinSpeechRoute.qwenAudioFlash(apiKey: "fixture-key", region: .qwenPlatform)
+            do {
+                _ = try await DouyinCloudSpeechClient(send: server.send).transcribe(wavFixture(seconds: 212), duration: 212, using: route)
+                TestCase.expectEqual(true, false)
+            } catch DouyinCloudSpeechError.qwenClipFailed(let index, let count, _) {
+                TestCase.expectEqual(index, 2)
+                TestCase.expectEqual(count, 2)
+                TestCase.expectEqual(await server.requests.count, 2)
+            }
+        }
+
+        await TestCase.run("抖音云端转录：充值后若免费额度开关仍阻止调用，提示具体原因") {
+            let server = SpeechFixture([(403, #"{"code":"AllocationQuota.FreeTierOnly"}"#)])
+            let route = DouyinSpeechRoute.qwenAudioFlash(apiKey: "fixture-key", region: .qwenPlatform)
+            do {
+                _ = try await DouyinCloudSpeechClient(send: server.send).transcribe(wavFixture(seconds: 2), duration: 2, using: route)
+                TestCase.expectEqual(true, false)
+            } catch DouyinCloudSpeechError.qwenFreeQuotaOnly {
+                TestCase.expectEqual(await server.requests.count, 1)
+            }
+        }
+
+        await TestCase.run("抖音云端转录：腾讯云签名和句段时间戳") {
+            let server = SpeechFixture([(200, #"{"code":0,"audio_duration":5100,"flash_result":[{"channel_id":0,"sentence_list":[{"start_time":2010,"end_time":4870,"text":"可以测试 Python。"}]}]}"#)])
+            let client = DouyinCloudSpeechClient(send: server.send, now: { Date(timeIntervalSince1970: 1_700_000_000) })
+            do {
+                let result = try await client.transcribe(
+                    Data("sample WAV".utf8), duration: 5.1,
+                    using: .tencent(appID: "1234567890", secretID: "fixtureID", secretKey: "fixtureKey")
+                )
+                TestCase.expectEqual(result.map(\.seconds), [2.01])
+                TestCase.expectEqual(result.map(\.endSeconds), [4.87])
+                let request = await server.requests.first
+                TestCase.expectEqual(request?.url?.absoluteString,
+                    "https://asr.cloud.tencent.com/asr/flash/v1/1234567890?engine_type=16k_zh_en&first_channel_only=1&secretid=fixtureID&timestamp=1700000000&voice_format=wav&word_info=3")
+                TestCase.expectEqual(request?.value(forHTTPHeaderField: "Authorization"), "c1YlFusy4bDjv1vAUlkJdyDHsdk=")
+                TestCase.expectEqual(request?.httpBody, Data("sample WAV".utf8))
+            } catch {
+                TestCase.expectNil(error)
+            }
+        }
+    }
+    private static func wavFixture(seconds: Int) -> Data {
+        let audioBytes = seconds * 32000
+        var wav = Data("RIFF".utf8)
+        func append<T: FixedWidthInteger>(_ value: T) {
+            var littleEndian = value.littleEndian
+            withUnsafeBytes(of: &littleEndian) { wav.append(contentsOf: $0) }
+        }
+        append(UInt32(audioBytes + 36))
+        wav.append(Data("WAVEfmt ".utf8))
+        append(UInt32(16))
+        append(UInt16(1))
+        append(UInt16(1))
+        append(UInt32(16000))
+        append(UInt32(32000))
+        append(UInt16(2))
+        append(UInt16(16))
+        wav.append(Data("data".utf8))
+        append(UInt32(audioBytes))
+        wav.append(Data(repeating: 0, count: audioBytes))
+        return wav
+    }
+
+    private static func wavFromFlashBody(_ data: Data) throws -> Data {
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["model"] as? String == "qwen-audio-3.0-asr-flash",
+              let input = json["input"] as? [String: Any], let messages = input["messages"] as? [[String: Any]],
+              let content = messages.first?["content"] as? [[String: Any]],
+              let audio = content.first?["input_audio"] as? [String: String],
+              let uri = audio["data"], uri.hasPrefix("data:audio/wav;base64,"),
+              let wav = Data(base64Encoded: String(uri.dropFirst("data:audio/wav;base64,".count))) else {
+            throw URLError(.badServerResponse)
+        }
+        return wav
+    }
+
+}
+
+private actor SpeechFixture {
+    private var responses: [(Int, String)]
+    private let contentTypes: [String]
+    private let providerStatus: String?
+    private(set) var requests: [URLRequest] = []
+
+    init(_ responses: [(Int, String)], contentTypes: [String] = [], providerStatus: String? = nil) {
+        self.responses = responses
+        self.contentTypes = contentTypes
+        self.providerStatus = providerStatus
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        requests.append(request)
+        guard !responses.isEmpty, let url = request.url else { throw URLError(.badServerResponse) }
+        let (code, body) = responses.removeFirst()
+        let index = requests.count - 1
+        var headers = ["Content-Type": contentTypes.indices.contains(index) ? contentTypes[index] : "application/json"]
+        headers["X-Api-Status-Code"] = providerStatus
+        let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: headers)!
+        return (Data(body.utf8), response)
+    }
+}

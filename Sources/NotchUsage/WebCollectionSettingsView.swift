@@ -4,12 +4,18 @@ import NotchUsageCore
 struct WebCollectionSettingsView: View {
     @Binding var isEnabled: Bool
     let destinationStore: any CollectionDestinationStoring
+    let douyinSettings: DouyinCollectionSettingsView
     @State private var destination: CollectionDestination
     @State private var destinationSaveFailed = false
 
-    init(isEnabled: Binding<Bool>, destinationStore: any CollectionDestinationStoring) {
+    init(
+        isEnabled: Binding<Bool>,
+        destinationStore: any CollectionDestinationStoring,
+        douyinSettings: DouyinCollectionSettingsView
+    ) {
         _isEnabled = isEnabled
         self.destinationStore = destinationStore
+        self.douyinSettings = douyinSettings
         _destination = State(initialValue: (try? destinationStore.load()) ?? .disabled)
     }
 
@@ -31,7 +37,7 @@ struct WebCollectionSettingsView: View {
                 }
                 .pickerStyle(.menu)
 
-                Text("将公开网页链接拖到刘海区域或悬浮球，也可以复制链接后点击工作台的剪贴板按钮。关闭时会保留已选去向。")
+                Text("拖入公开网页链接，或复制后点击工作台的「粘贴」。关闭网页收藏时，抖音转录入口也暂停，已保存的配置会保留。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -40,6 +46,12 @@ struct WebCollectionSettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
+
+                Divider()
+
+                douyinSettings
+                    .padding(.leading, 16)
+                    .disabled(!isEnabled)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 4)

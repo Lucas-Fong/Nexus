@@ -132,6 +132,8 @@ public enum NexusCollectionLogDetail: Equatable, Sendable {
             "Notion 返回的数据无法校验"
         case .verificationFailed:
             "Notion 写后回读与原内容不一致"
+        case .videoCreateUnconfirmed:
+            "Notion 未确认新笔记是否创建"
         }
     }
 }
