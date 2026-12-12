@@ -200,6 +200,7 @@ Task { @MainActor in
     }
     if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "chat-model" {
         ChatModelTests.run()
+        WorkspaceAIChatStatusTests.run()
         PopupWorkspacePreferencesTests.run()
         NotchCardLayoutTests.run()
         PopupWorkspaceSettingsNavigationTests.run()
@@ -214,6 +215,7 @@ Task { @MainActor in
         exit(TestCase.failureCount == 0 ? 0 : 1)
     }
     ChatModelTests.run()
+    WorkspaceAIChatStatusTests.run()
     NaviDesktopTranscriptTests.run()
     MuseChatTests.run()
     await MuseReconnectTests.run()

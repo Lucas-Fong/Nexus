@@ -63,9 +63,7 @@ final class DSHChatModel: ObservableObject {
                 MainActor.assumeIsolated { self?.receive(event, turnID: turn.id) }
             }
         } catch {
-            connectionState = .error
-            connectionDetail = DSHErrorPresentation.message(for: error.localizedDescription)
-            conversation.errorMessage = connectionDetail
+            conversation.errorMessage = DSHErrorPresentation.message(for: error.localizedDescription)
             return false
         }
 
@@ -83,7 +81,7 @@ final class DSHChatModel: ObservableObject {
             try? await Task.sleep(for: .seconds(180))
             guard !Task.isCancelled, let self else { return }
             stop()
-            replyStatus = "等待 DSH 回复超时"
+            conversation.errorMessage = "等待 DSH 回复超时"
         }
         return true
     }
@@ -117,12 +115,8 @@ final class DSHChatModel: ObservableObject {
             conversation.turns[index].completed = ok
             if ok {
                 sessionID = incomingSessionID ?? sessionID
-                connectionState = .ready
-                connectionDetail = "DSH 已返回回复"
             } else {
-                connectionState = .error
-                connectionDetail = DSHErrorPresentation.message(for: error)
-                conversation.errorMessage = connectionDetail
+                conversation.errorMessage = DSHErrorPresentation.message(for: error)
                 if conversation.draft.isEmpty && conversation.attachmentDraft.files.isEmpty {
                     conversation.draft = conversation.turns[index].prompt
                     conversation.attachmentDraft.restore(submittedAttachments)

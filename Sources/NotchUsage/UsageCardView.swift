@@ -26,6 +26,7 @@ final class CodexDispatchModel: ObservableObject {
     @Published var toolbarStatus: String?
     @Published var isSending = false
     @Published var isStopping = false
+    @Published var replyFailed = false
     var chatControl: CodexChatControl?
     @Published var turns: [ChatModelTurn] = []
     @Published var threadID: String?
@@ -46,6 +47,7 @@ final class CodexDispatchModel: ObservableObject {
         turns = []
         replyStatus = nil
         toolbarStatus = nil
+        replyFailed = false
     }
 }
 
@@ -484,7 +486,10 @@ struct UsageCardView: View {
             case .aiChat:
                 var sources = preferences.visibleConversationSources
                 if preferences.showsCodexSummary { sources.append(.codex) }
-                return sources.map { ($0.settingsSection.rawValue, chatStatus($0)) }
+                return sources.map { source in
+                    let status = chatStatus(source)
+                    return (source.settingsSection.rawValue, .init(state: status.connection, detail: status.connectionDetail))
+                }
             case .tickTick:
                 return [(section.title, tickTickStatus)]
             case .calendar:
@@ -624,39 +629,51 @@ struct UsageCardView: View {
         )
     }
 
-    private func chatStatus(_ source: WorkspaceTranscriptSource) -> WorkspaceStatusDetail {
-        let state: WorkspaceStatus
-        let detail: String
+    private func chatStatus(_ source: WorkspaceTranscriptSource) -> WorkspaceAIChatStatus {
+        let connection: WorkspaceStatus
+        let connectionDetail: String
+        let replyDetail: String?
+        let hasError: Bool
         switch source {
         case .codex:
             let presentation = codexDispatchModel.composerPresentation
             let isReady = codexDispatchModel.directory != nil
-            state = presentation.toolbarStatusText == nil ? (isReady ? .ready : .unconfigured) : .error
-            detail = presentation.toolbarStatusText ?? presentation.transcriptStatusText
-                ?? (isReady ? "可以发送消息" : "尚未配置工作目录")
+            connection = isReady ? .ready : .unconfigured
+            connectionDetail = isReady ? "已配置工作目录" : "尚未配置工作目录"
+            replyDetail = presentation.toolbarStatusText ?? presentation.transcriptStatusText
+            hasError = codexDispatchModel.replyFailed || presentation.toolbarStatusText != nil
         case .chatModel:
-            let error = chatModelDispatchModel.errorMessage
-            state = error == nil ? (chatModelDispatchModel.modelName == nil ? .unconfigured : .ready) : .error
-            detail = error ?? (chatModelDispatchModel.isSending ? "正在回复…" : chatModelDispatchModel.modelName ?? "尚未配置模型")
+            connection = chatModelDispatchModel.modelName == nil ? .unconfigured : .ready
+            connectionDetail = chatModelDispatchModel.modelName ?? "尚未配置模型"
+            replyDetail = chatModelDispatchModel.errorMessage
+            hasError = replyDetail != nil
         case .workBuddy:
-            state = workBuddyConversation.errorMessage == nil ? workBuddyStatus : .error
-            detail = workBuddyConversation.errorMessage ?? workBuddyModel.replyStatus ?? workBuddyModel.state.cardText
+            connection = workBuddyStatus
+            connectionDetail = workBuddyModel.state.cardText
+            replyDetail = workBuddyModel.replyStatus
+            hasError = workBuddyConversation.errorMessage != nil
         case .dsh:
-            state = dshConversation.errorMessage == nil ? dshChatModel.connectionState : .error
-            detail = dshChatModel.desktopHandoffStatus ?? dshChatModel.replyStatus
-                ?? dshConversation.errorMessage ?? dshChatModel.connectionDetail
+            connection = dshChatModel.connectionState
+            connectionDetail = dshChatModel.connectionDetail
+            replyDetail = dshConversation.errorMessage ?? dshChatModel.desktopHandoffStatus ?? dshChatModel.replyStatus
+            hasError = dshConversation.errorMessage != nil
         case .muse:
-            state = museStatus
-            detail = museChatModel.status
+            let connected = museChatModel.state == .connected
+            connection = museStatus
+            connectionDetail = connected ? museChatModel.state.title : museChatModel.status
+            replyDetail = connected && (museChatModel.isResponding || museChatModel.hasReplyIssue) ? museChatModel.status : nil
+            hasError = museChatModel.hasReplyIssue
         case .navi:
-            state = naviModel.errorMessage != nil ? .error : naviConversation.availability == .ready ? .ready : .warning
-            detail = naviNotice ?? "使用本机 Navi 对话"
+            connection = naviConversation.availability == .ready ? .ready : .warning
+            connectionDetail = naviConversation.availability.message ?? "可使用本机 Navi 对话"
+            replyDetail = naviModel.errorMessage ?? naviModel.activityMessage
+            hasError = naviModel.errorMessage != nil
         }
-        if state != .error, isResponding(source) { return .init(state: .busy, detail: detail) }
-        if state == .ready, transcriptModel.unreadSources.contains(source) {
-            return .init(state: .unread, detail: "有未读更新 · \(detail)")
-        }
-        return .init(state: state, detail: detail)
+        return .init(
+            connection: connection, connectionDetail: connectionDetail,
+            isResponding: isResponding(source), isUnread: transcriptModel.unreadSources.contains(source),
+            hasError: hasError, replyDetail: replyDetail
+        )
     }
 
     private func isResponding(_ source: WorkspaceTranscriptSource) -> Bool {
