@@ -100,6 +100,7 @@ enum NotionPageWriterTests {
             ])
             let writer = NotionPageWriter(configuration: settings, transport: transport)
             let receipt = try await writer.writeDouyinVideo(note, existingPageID: pageID)
+            TestCase.expectEqual(receipt.reusedExistingVideoPage, true)
             TestCase.expectEqual(receipt.pageID, originalID)
             let requests = await transport.requests
             TestCase.expectEqual(requests[1].httpMethod, "GET")

@@ -54,9 +54,11 @@ public enum NotionWriteOutcome: Equatable, Sendable {
 /// Identifies the Notion page verified by a full write or existing video layout update.
 public struct NotionPageWriteReceipt: Equatable, Sendable {
     public let pageID: String
+    public let reusedExistingVideoPage: Bool
 
-    public init(pageID: String) {
+    public init(pageID: String, reusedExistingVideoPage: Bool = false) {
         self.pageID = pageID
+        self.reusedExistingVideoPage = reusedExistingVideoPage
     }
 }
 
@@ -141,7 +143,7 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
         }
         if let existingPage {
             try await placeSavedVideoFrames(pageID: existingPage, sourceURL: note.sourceURL)
-            return .init(pageID: existingPage)
+            return .init(pageID: existingPage, reusedExistingVideoPage: true)
         }
 
         var uploads: [UUID] = []
