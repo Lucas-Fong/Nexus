@@ -1,7 +1,7 @@
 import Foundation
 
 public enum DouyinSpeechMode: String, CaseIterable, Identifiable, Sendable {
-    case mandarin, english, qwen, tencent
+    case mandarin, english, qwenAudioFlash, qwen, tencent
 
     public var id: Self { self }
 
@@ -9,17 +9,20 @@ public enum DouyinSpeechMode: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .mandarin: "本机 · 普通话"
         case .english: "本机 · 英文"
+        case .qwenAudioFlash: "千问 · Audio 3.0 Flash"
         case .qwen: "千问 · 录音文件版"
         case .tencent: "腾讯云 · 极速版"
         }
     }
 
-    public var isCloud: Bool { self == .qwen || self == .tencent }
+    public var usesQwen: Bool { self == .qwenAudioFlash || self == .qwen }
+    public var isCloud: Bool { usesQwen || self == .tencent }
 
     public var noteLabel: String {
         switch self {
         case .mandarin: "本机自动语音转录"
         case .english: "本机英文语音转录"
+        case .qwenAudioFlash: "千问 Audio 3.0 Flash 语音转录"
         case .qwen: "千问云端语音转录"
         case .tencent: "腾讯云语音转录"
         }
@@ -52,12 +55,14 @@ public enum DouyinQwenRegion: String, CaseIterable, Identifiable, Codable, Senda
 
 public enum DouyinSpeechRoute: Sendable {
     case onDevice(english: Bool)
+    case qwenAudioFlash(apiKey: String, region: DouyinQwenRegion)
     case qwen(apiKey: String, region: DouyinQwenRegion)
     case tencent(appID: String, secretID: String, secretKey: String)
 
     public var mode: DouyinSpeechMode {
         switch self {
         case .onDevice(let english): english ? .english : .mandarin
+        case .qwenAudioFlash: .qwenAudioFlash
         case .qwen: .qwen
         case .tencent: .tencent
         }
@@ -77,10 +82,12 @@ public struct DouyinSpeechConfiguration: Codable, Sendable {
         switch mode {
         case .mandarin, .english:
             return .onDevice(english: mode == .english)
-        case .qwen:
+        case .qwenAudioFlash, .qwen:
             let key = qwenKey.trimmingCharacters(in: .whitespacesAndNewlines)
             guard Self.isCredential(key) else { throw DouyinCloudSpeechError.notConfigured(mode) }
-            return .qwen(apiKey: key, region: qwenRegion)
+            return mode == .qwenAudioFlash
+                ? .qwenAudioFlash(apiKey: key, region: qwenRegion)
+                : .qwen(apiKey: key, region: qwenRegion)
         case .tencent:
             let app = tencentAppID.trimmingCharacters(in: .whitespacesAndNewlines)
             let id = tencentSecretID.trimmingCharacters(in: .whitespacesAndNewlines)

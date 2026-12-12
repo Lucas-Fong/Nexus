@@ -72,6 +72,7 @@ Lucas 确认验收并同意推送到 `main` 后，才在发布提交的 `Resourc
 
 中英混说可在同一窗口选择云端转录。选择服务后点「设置服务…」，填入自己申请的凭证。开始转录时，Nexus 提取并上传音轨，按服务方返回的时间点插放截图。当前云端音轨转换为 16 kHz 单声道 WAV，单次上限 100 MB，约 52 分钟。
 
+- **千问 · Audio 3.0 Flash**使用 `qwen-audio-3.0-asr-flash`，与千问录音文件版共用同一平台的 API Key。音轨会直接提交给模型，较长的音频会分段转录，时间点按各段在原视频的位置合并。[千问 AI 平台接口](https://platform.qianwenai.com/docs/api-reference/speech-recognition/qwen-audio-asr/http-api) · [模型计费](https://platform.qianwenai.com/docs/models/qwen-audio-3-0-asr-flash)
 - **千问 · 录音文件版**使用 `qwen3-asr-flash-filetrans`。在「接入平台」选择创建按量 API Key 的位置，可选阿里云百炼华北2（北京）、阿里云百炼新加坡或千问 AI 平台。音轨使用对应平台的临时存储，最多保留 48 小时。用免费额度前，可在相应平台确认余额并开通「免费额度用完即停」。[百炼 API Key](https://help.aliyun.com/zh/model-studio/get-api-key) · [千问 AI 平台 API Key](https://platform.qianwenai.com/docs/api-reference/preparation/api-key)
 - **腾讯云 · 极速版**使用中英混说引擎 `16k_zh_en`。先在腾讯云语音识别控制台开通服务，再创建云 API 密钥，填入 APPID、SecretId 和 SecretKey。该引擎按录音文件识别极速版大模型 1.0 计费。[服务及密钥](https://cloud.tencent.com/document/api/1093/52097) · [计费](https://cloud.tencent.com/document/product/1093/35686)
 

@@ -88,6 +88,80 @@ enum DouyinCloudSpeechTests {
             TestCase.expectEqual(permissions?.intValue, 0o600)
         }
 
+        await TestCase.run("抖音云端转录：Audio 3.0 Flash 直接提交 WAV 并解析短音频 JSON") {
+            let fixture = wavFixture(seconds: 6)
+            let server = SpeechFixture([(200, #"{"output":{"sentence":{"sentence_id":1,"begin_time":430,"end_time":2690,"text":"我们测试 OpenAI。","sentence_end":true},"text":"我们测试 OpenAI。"},"usage":{"duration":6}}"#)])
+            var configuration = DouyinSpeechConfiguration()
+            configuration.qwenRegion = .qwenPlatform
+            configuration.qwenKey = "fixture-key"
+            let route = try configuration.route(for: .qwenAudioFlash)
+            let result = try await DouyinCloudSpeechClient(send: server.send).transcribe(fixture, duration: 6, using: route)
+            TestCase.expectEqual(result.map(\.seconds), [0.43])
+            TestCase.expectEqual(result.map(\.endSeconds), [2.69])
+            TestCase.expectEqual(result.map(\.text), ["我们测试 OpenAI。"])
+            let requests = await server.requests
+            TestCase.expectEqual(requests.count, 1)
+            guard let request = requests.first, let body = request.httpBody else { throw URLError(.badServerResponse) }
+            TestCase.expectEqual(request.url?.host, "maas.qianwenaiapi.com")
+            TestCase.expectEqual(request.url?.path, "/api/v1/services/aigc/multimodal-generation/generation")
+            TestCase.expectEqual(request.value(forHTTPHeaderField: "X-DashScope-SSE"), "enable")
+            TestCase.expectEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-key")
+            TestCase.expectEqual(try wavFromFlashBody(body), fixture)
+        }
+
+        await TestCase.run("抖音云端转录：短音频只有末句时间戳时保留完整文字和已知时间") {
+            let server = SpeechFixture([(200, #"{"output":{"sentence":{"sentence_id":2,"begin_time":2400,"end_time":4000,"text":"最后一句。","sentence_end":true},"text":"开头这句。最后一句。"},"usage":{"duration":5}}"#)])
+            let route = DouyinSpeechRoute.qwenAudioFlash(apiKey: "fixture-key", region: .qwenPlatform)
+            let result = try await DouyinCloudSpeechClient(send: server.send).transcribe(wavFixture(seconds: 5), duration: 5, using: route)
+            TestCase.expectEqual(result.map(\.seconds), [0, 2.4])
+            TestCase.expectEqual(result.map(\.endSeconds), [2.4, 4])
+            TestCase.expectEqual(result.map(\.text), ["开头这句。", "最后一句。"])
+        }
+
+        await TestCase.run("抖音云端转录：Audio 3.0 Flash 分段并把流式时间戳还原到整段视频") {
+            let first = """
+                id:1\r
+                event:result\r
+                data:{"output":{"sentence":{"sentence_id":1,"begin_time":1000,"end_time":null,"text":"草稿","sentence_end":false}}}\r
+                \r
+                id:2\r
+                event:result\r
+                data:{"output":{"sentence":{"sentence_id":1,"begin_time":1000,"end_time":1400,"text":"英文术语。","sentence_end":true},"text":"英文术语。"}}\r
+                \r
+                data:{"output":{"sentence":{"sentence_id":2,"begin_time":1550,"end_time":3800,"text":"We tested Python.","sentence_end":true},"text":"英文术语。We tested Python."}}\r
+                \r
+                data:[DONE]
+                """
+            let last = """
+                data:{"output":{"sentence":{"sentence_id":1,"begin_time":1250,"end_time":5250,"text":"后半段。","sentence_end":true},"text":"后半段。"}}
+                """
+            let server = SpeechFixture([(200, first), (200, last)], contentTypes: ["text/event-stream", "text/event-stream"])
+            let fixture = wavFixture(seconds: 340)
+            let route = DouyinSpeechRoute.qwenAudioFlash(apiKey: "fixture-key", region: .qwenPlatform)
+            let result = try await DouyinCloudSpeechClient(send: server.send).transcribe(fixture, duration: 340, using: route)
+            TestCase.expectEqual(result.map(\.seconds), [1, 1.55, 171.25])
+            TestCase.expectEqual(result.map(\.endSeconds), [1.4, 3.8, 175.25])
+            TestCase.expectEqual(result.map(\.text), ["英文术语。", "We tested Python.", "后半段。"])
+            let requests = await server.requests
+            TestCase.expectEqual(requests.count, 2)
+            let clips = try requests.map { request in
+                guard let body = request.httpBody else { throw URLError(.badServerResponse) }
+                return try wavFromFlashBody(body)
+            }
+            TestCase.expectEqual(clips.map(\.count), [44 + 170 * 32000, 44 + 170 * 32000])
+        }
+
+        await TestCase.run("抖音云端转录：充值后若免费额度开关仍阻止调用，提示具体原因") {
+            let server = SpeechFixture([(403, #"{"code":"AllocationQuota.FreeTierOnly"}"#)])
+            let route = DouyinSpeechRoute.qwenAudioFlash(apiKey: "fixture-key", region: .qwenPlatform)
+            do {
+                _ = try await DouyinCloudSpeechClient(send: server.send).transcribe(wavFixture(seconds: 2), duration: 2, using: route)
+                TestCase.expectEqual(true, false)
+            } catch DouyinCloudSpeechError.qwenFreeQuotaOnly {
+                TestCase.expectEqual(await server.requests.count, 1)
+            }
+        }
+
         await TestCase.run("抖音云端转录：腾讯云签名和句段时间戳") {
             let server = SpeechFixture([(200, #"{"code":0,"audio_duration":5100,"flash_result":[{"channel_id":0,"sentence_list":[{"start_time":2010,"end_time":4870,"text":"可以测试 Python。"}]}]}"#)])
             let client = DouyinCloudSpeechClient(send: server.send, now: { Date(timeIntervalSince1970: 1_700_000_000) })
@@ -108,19 +182,60 @@ enum DouyinCloudSpeechTests {
             }
         }
     }
+    private static func wavFixture(seconds: Int) -> Data {
+        let audioBytes = seconds * 32000
+        var wav = Data("RIFF".utf8)
+        func append<T: FixedWidthInteger>(_ value: T) {
+            var littleEndian = value.littleEndian
+            withUnsafeBytes(of: &littleEndian) { wav.append(contentsOf: $0) }
+        }
+        append(UInt32(audioBytes + 36))
+        wav.append(Data("WAVEfmt ".utf8))
+        append(UInt32(16))
+        append(UInt16(1))
+        append(UInt16(1))
+        append(UInt32(16000))
+        append(UInt32(32000))
+        append(UInt16(2))
+        append(UInt16(16))
+        wav.append(Data("data".utf8))
+        append(UInt32(audioBytes))
+        wav.append(Data(repeating: 0, count: audioBytes))
+        return wav
+    }
+
+    private static func wavFromFlashBody(_ data: Data) throws -> Data {
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["model"] as? String == "qwen-audio-3.0-asr-flash",
+              let input = json["input"] as? [String: Any], let messages = input["messages"] as? [[String: Any]],
+              let content = messages.first?["content"] as? [[String: Any]],
+              let audio = content.first?["input_audio"] as? [String: String],
+              let uri = audio["data"], uri.hasPrefix("data:audio/wav;base64,"),
+              let wav = Data(base64Encoded: String(uri.dropFirst("data:audio/wav;base64,".count))) else {
+            throw URLError(.badServerResponse)
+        }
+        return wav
+    }
+
 }
 
 private actor SpeechFixture {
     private var responses: [(Int, String)]
+    private let contentTypes: [String]
     private(set) var requests: [URLRequest] = []
 
-    init(_ responses: [(Int, String)]) { self.responses = responses }
+    init(_ responses: [(Int, String)], contentTypes: [String] = []) {
+        self.responses = responses
+        self.contentTypes = contentTypes
+    }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         requests.append(request)
         guard !responses.isEmpty, let url = request.url else { throw URLError(.badServerResponse) }
         let (code, body) = responses.removeFirst()
-        let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil)!
+        let index = requests.count - 1
+        let headers = ["Content-Type": contentTypes.indices.contains(index) ? contentTypes[index] : "application/json"]
+        let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: headers)!
         return (Data(body.utf8), response)
     }
 }

@@ -17,7 +17,7 @@ struct DouyinSpeechSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(mode.title).font(.title2.bold())
-            if mode == .qwen {
+            if mode.usesQwen {
                 Picker("接入平台", selection: $region) {
                     ForEach(DouyinQwenRegion.allCases) { region in Text(region.title).tag(region) }
                 }
@@ -26,7 +26,9 @@ struct DouyinSpeechSettingsView: View {
                     Link("API Key 获取指南", destination: qwenKeyGuide)
                     Link("免费额度", destination: qwenQuotaGuide)
                 }
-                Text("选择创建 Key 的平台和地域。音轨会在所选服务的临时存储中保留至多 48 小时。")
+                Text(mode == .qwenAudioFlash
+                    ? "选择创建 Key 的平台。此模型单次最多处理 5 分钟，Nexus 会自动切分较长的音轨。"
+                    : "选择创建 Key 的平台和地域。音轨会在所选服务的临时存储中保留至多 48 小时。")
                     .font(.callout).foregroundStyle(.secondary)
             } else {
                 TextField("腾讯云 APPID", text: $appID)
@@ -47,7 +49,7 @@ struct DouyinSpeechSettingsView: View {
                 Button("关闭") { dismiss() }
                 Button("保存凭证") { update(remove: false) }
                     .buttonStyle(.borderedProminent)
-                    .disabled(mode == .qwen ? apiKey.isEmpty : appID.isEmpty || secretID.isEmpty || secretKey.isEmpty)
+                    .disabled(mode.usesQwen ? apiKey.isEmpty : appID.isEmpty || secretID.isEmpty || secretKey.isEmpty)
             }
         }
         .textFieldStyle(.roundedBorder)
@@ -79,7 +81,7 @@ struct DouyinSpeechSettingsView: View {
     private func update(remove: Bool) {
         do {
             var configuration = try store.load()
-            if mode == .qwen {
+            if mode.usesQwen {
                 configuration.qwenRegion = region
                 configuration.qwenKey = remove ? "" : apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             } else {

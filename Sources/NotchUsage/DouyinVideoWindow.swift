@@ -223,7 +223,9 @@ private struct DouyinVideoView: View {
                     .textFieldStyle(.roundedBorder)
                     .disabled(model.stage != nil)
                     .onChange(of: model.shareText) { _ in model.resetPreview() }
-                    .onSubmit { model.startFromShareLink() }
+                    .onSubmit {
+                        if !model.speechMode.isCloud { model.startFromShareLink() }
+                    }
                 HStack {
                     Picker("转录方式", selection: $model.speechMode) {
                         ForEach(DouyinSpeechMode.allCases) { mode in Text(mode.title).tag(mode) }
@@ -247,7 +249,7 @@ private struct DouyinVideoView: View {
                     }
                     Button(model.speechMode.isCloud ? "上传音轨并提取" : "提取原文和画面", action: model.startFromShareLink)
                         .buttonStyle(.borderedProminent)
-                        .keyboardShortcut(.defaultAction)
+                        .keyboardShortcut(model.speechMode.isCloud ? nil : .defaultAction)
                         .disabled(model.sourceURL == nil || model.stage != nil)
                 }
                 if model.sourceURL == nil {
