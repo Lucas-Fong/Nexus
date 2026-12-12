@@ -8,6 +8,7 @@ struct DouyinSpeechSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var region: DouyinQwenRegion = .beijing
     @State private var apiKey = ""
+    @FocusState private var qwenKeyFocused: Bool
     @State private var appID = ""
     @State private var secretID = ""
     @State private var secretKey = ""
@@ -23,6 +24,7 @@ struct DouyinSpeechSettingsView: View {
                     ForEach(DouyinQwenRegion.allCases) { region in Text(region.title).tag(region) }
                 }
                 SecureField("千问 API Key", text: $apiKey)
+                    .focused($qwenKeyFocused)
                 HStack {
                     Link("API Key 获取指南", destination: qwenKeyGuide)
                     Link("免费额度", destination: qwenQuotaGuide)
@@ -70,11 +72,12 @@ struct DouyinSpeechSettingsView: View {
         .onAppear {
             do {
                 let configuration = try store.load()
-                region = configuration.qwenRegion
+                isConfigured = (try? configuration.route(for: mode)) != nil
+                region = mode == .qwenAudioFlash && !isConfigured ? .qwenPlatform : configuration.qwenRegion
+                qwenKeyFocused = mode.usesQwen
                 if mode == .doubao {
                     usesLegacyDoubao = configuration.doubaoLegacyAppID != nil
                 }
-                isConfigured = (try? configuration.route(for: mode)) != nil
             } catch {
                 self.error = "无法读取本机的转录服务凭证。"
             }
