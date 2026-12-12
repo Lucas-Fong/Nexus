@@ -20,15 +20,25 @@ enum DouyinVideoTests {
             TestCase.expectEqual(DouyinVideoLink.parse(share)?.absoluteString, "https://v.douyin.com/sample_12/")
         }
 
-        TestCase.run("抖音转录：保留所有识别文本，在停顿和长段处断开") {
+        TestCase.run("抖音转录：使用作品标题，保留原文标点并去掉平台后缀和话题") {
+            TestCase.expectEqual(
+                DouyinVideoLink.workTitle("为什么练不壮，却能变强 #力量训练 #健身干货 - 抖音"),
+                "为什么练不壮，却能变强"
+            )
+            TestCase.expectEqual(DouyinVideoLink.workTitle("#健身"), "#健身")
+            TestCase.expectNil(DouyinVideoLink.workTitle("抖音 - 记录美好生活"))
+        }
+
+        TestCase.run("抖音转录：跟随句末标点和时间分句，保留原话") {
             let paragraphs = DouyinVideoNote.paragraphs(from: [
-                .init(seconds: 0, endSeconds: 2, text: "第一句。"),
-                .init(seconds: 2, endSeconds: 4, text: "第二句。"),
-                .init(seconds: 10, endSeconds: 19, text: "第三句不概括。"),
-                .init(seconds: 40, endSeconds: 42, text: "结尾保留。")
+                .init(seconds: 0, endSeconds: 1, text: "第一句，"),
+                .init(seconds: 1, endSeconds: 2, text: "仍在同一句。下一"),
+                .init(seconds: 2, endSeconds: 4, text: "句结束？"),
+                .init(seconds: 10, endSeconds: 19, text: "保留 2.5 公斤"),
+                .init(seconds: 40, endSeconds: 42, text: "结尾保留")
             ])
-            TestCase.expectEqual(paragraphs.map(\.text), ["第一句。第二句。", "第三句不概括。", "结尾保留。"])
-            TestCase.expectEqual(paragraphs.map(\.seconds), [0, 10, 40])
+            TestCase.expectEqual(paragraphs.map(\.text), ["第一句，仍在同一句。", "下一句结束？", "保留 2.5 公斤。", "结尾保留。"])
+            TestCase.expectEqual(paragraphs.map(\.seconds), [0, 1, 10, 40])
             TestCase.expectEqual(DouyinVideoNote.timeLabel(3661), "1:01:01")
         }
     }

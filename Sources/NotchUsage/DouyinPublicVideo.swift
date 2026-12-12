@@ -89,7 +89,7 @@ enum DouyinPublicVideo {
             try await Task.sleep(for: .milliseconds(500))
             let watched = await inspect(watchPage, expectedURL: watchURL, allowPageVideo: false)
             if let embedded = await inspect(player, expectedURL: playerURL, allowPageVideo: true), let url = embedded.url {
-                return .init(url: url, title: watched?.title ?? embedded.title, pageURL: playerURL)
+                return .init(url: url, title: embedded.title ?? watched?.title, pageURL: playerURL)
             }
             if let url = watched?.url {
                 return .init(url: url, title: watched?.title, pageURL: watchURL)
@@ -122,8 +122,10 @@ enum DouyinPublicVideo {
         let script = """
         const meta = name => document.querySelector('meta[property="' + name + '"]')?.content;
         const player = includeVideo ? document.querySelector('video') : null;
+        const workDescription = includeVideo ? document.querySelector('.video-info-container .video-desc')?.innerText : null;
         return {
-          title: meta('og:title') || document.querySelector('h1')?.innerText || document.title,
+          titles: [workDescription, meta('og:title'), document.querySelector('h1')?.innerText, document.title]
+                    .filter(value => value?.trim()),
           sources: [player?.currentSrc, player?.getAttribute('src'), player?.querySelector('source')?.getAttribute('src'),
                     meta('og:video:secure_url'), meta('og:video:url'), meta('og:video')]
                     .filter(value => value?.trim())
@@ -135,11 +137,8 @@ enum DouyinPublicVideo {
         let source = (result["sources"] as? [String] ?? []).compactMap {
             URL(string: $0, relativeTo: pageURL)?.absoluteURL
         }.first { $0 != pageURL && DouyinPublicRequest.isMediaURL($0) }
-        let title = (result["title"] as? String)?
-            .replacingOccurrences(of: #"\s*[-|｜]\s*抖音\s*$"#, with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let genericTitles = ["", "抖音", "抖音视频", "抖音视频播放器", "视频播放器", "抖音精选", "抖音-记录美好生活", "抖音 - 记录美好生活"]
-        return (source, title.flatMap { genericTitles.contains($0) ? nil : $0 })
+        let title = (result["titles"] as? [String] ?? []).compactMap(DouyinVideoLink.workTitle).first
+        return (source, title)
     }
 }
 

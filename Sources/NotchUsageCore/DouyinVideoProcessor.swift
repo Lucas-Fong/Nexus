@@ -1,8 +1,6 @@
 import AVFoundation
 import Foundation
-import ImageIO
 import Speech
-import UniformTypeIdentifiers
 
 public enum DouyinVideoProcessingError: LocalizedError {
     case osVersion
@@ -57,13 +55,14 @@ public enum DouyinVideoProcessor {
         }
 
         let segments = try await transcribe(audioURL, onStage: onStage)
-        guard !segments.isEmpty else { throw DouyinVideoProcessingError.emptyTranscript }
+        let transcript = DouyinVideoNote.paragraphs(from: segments)
+        guard !transcript.isEmpty else { throw DouyinVideoProcessingError.emptyTranscript }
         await onStage("正在选取代表性画面")
-        let frames = try await extractFrames(from: asset, duration: duration)
+        let frames = try await DouyinKeyFrames.extract(from: asset, duration: duration)
         guard !frames.isEmpty else { throw DouyinVideoProcessingError.noFrames }
         return .init(
             title: title, sourceURL: sourceURL, duration: duration,
-            transcript: DouyinVideoNote.paragraphs(from: segments), frames: frames
+            transcript: transcript, frames: frames
         )
     }
 
@@ -72,10 +71,10 @@ public enum DouyinVideoProcessor {
         _ audioURL: URL,
         onStage: @Sendable (String) async -> Void
     ) async throws -> [DouyinTranscriptSegment] {
-        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "zh_CN")) else {
+        guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: Locale(identifier: "zh_CN")) else {
             throw DouyinVideoProcessingError.unsupportedSpeech
         }
-        let transcriber = SpeechTranscriber(locale: locale, preset: .transcription)
+        let transcriber = DictationTranscriber(locale: locale, preset: .timeIndexedLongDictation)
         do {
             if let installation = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
                 await onStage("正在下载 macOS 普通话转录模型")
@@ -89,9 +88,12 @@ public enum DouyinVideoProcessor {
                 group.addTask {
                     var transcript: [DouyinTranscriptSegment] = []
                     for try await result in transcriber.results where result.isFinal {
-                        let text = String(result.text.characters)
-                        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            transcript.append(.init(seconds: result.range.start.seconds, endSeconds: result.range.end.seconds, text: text))
+                        for run in result.text.runs {
+                            let text = String(result.text[run.range].characters)
+                            let range = run.audioTimeRange
+                            let previousEnd = transcript.last?.endSeconds ?? result.range.start.seconds
+                            let start = range?.start.seconds ?? max(previousEnd, result.range.start.seconds)
+                            transcript.append(.init(seconds: start, endSeconds: range?.end.seconds ?? start, text: text))
                         }
                     }
                     return transcript
@@ -114,70 +116,4 @@ public enum DouyinVideoProcessor {
         }
     }
 
-    private struct FrameSample {
-        let seconds: Double
-        let image: CGImage
-        let pixels: [UInt8]
-    }
-
-    private static func extractFrames(from asset: AVAsset, duration: Double) async throws -> [DouyinVideoFrame] {
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 1280, height: 1280)
-        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.2, preferredTimescale: 600)
-        generator.requestedTimeToleranceAfter = CMTime(seconds: 0.2, preferredTimescale: 600)
-        let sampleCount = min(36, max(3, Int(min(duration * 2, 36))))
-        var samples: [FrameSample] = []
-        for index in 0..<sampleCount {
-            try Task.checkCancellation()
-            let timestamp = duration * (Double(index) + 0.5) / Double(sampleCount)
-            let time = CMTime(seconds: timestamp, preferredTimescale: 600)
-            guard let result = try? await generator.image(at: time),
-                  let pixels = thumbnailPixels(result.image) else { continue }
-            samples.append(.init(seconds: result.actualTime.seconds, image: result.image, pixels: pixels))
-        }
-
-        // Pick the first usable frame, then the most visually distinct remaining frames.
-        guard let first = samples.first else { return [] }
-        var selected = [first]
-        var candidates = Array(samples.dropFirst())
-        while selected.count < 8, !candidates.isEmpty {
-            let distances = candidates.map { sample in
-                selected.map { difference(sample.pixels, $0.pixels) }.min() ?? 0
-            }
-            guard let index = distances.indices.max(by: { distances[$0] < distances[$1] }),
-                  distances[index] > 5 else { break }
-            selected.append(candidates.remove(at: index))
-        }
-        return selected.sorted { $0.seconds < $1.seconds }.compactMap { sample in
-            let data = NSMutableData()
-            guard let image = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
-                return nil
-            }
-            CGImageDestinationAddImage(image, sample.image, [kCGImageDestinationLossyCompressionQuality: 0.84] as CFDictionary)
-            guard CGImageDestinationFinalize(image) else { return nil }
-            return .init(seconds: sample.seconds, jpeg: data as Data)
-        }
-    }
-
-    private static func thumbnailPixels(_ image: CGImage) -> [UInt8]? {
-        let side = 24
-        let bytesPerPixel = 4
-        var pixels = [UInt8](repeating: 0, count: side * side * bytesPerPixel)
-        let drewImage = pixels.withUnsafeMutableBytes { buffer in
-            guard let context = CGContext(
-                data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8,
-                bytesPerRow: side * bytesPerPixel, space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-            ) else { return false }
-            context.interpolationQuality = .medium
-            context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
-            return true
-        }
-        return drewImage ? pixels : nil
-    }
-
-    private static func difference(_ first: [UInt8], _ second: [UInt8]) -> Int {
-        zip(first, second).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) } / first.count
-    }
 }

@@ -24,6 +24,17 @@ public enum DouyinVideoLink {
         return URL(string: "https://www.douyin.com/video/\(parts[1])")
     }
 
+    public static func workTitle(_ value: String?) -> String? {
+        guard let title = value?
+            .replacingOccurrences(of: #"\s*[-|｜]\s*抖音\s*$"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        let genericTitles = ["", "抖音", "抖音视频", "抖音视频播放器", "视频播放器", "抖音精选",
+                             "抖音-记录美好生活", "抖音 - 记录美好生活"]
+        guard !genericTitles.contains(title) else { return nil }
+        let headline = title.replacingOccurrences(of: #"(?:\s+#[^\s#]+)+$"#, with: "", options: .regularExpression)
+        return headline.isEmpty ? title : headline
+    }
+
     public static func isPageURL(_ url: URL) -> Bool {
         guard let host = url.host?.lowercased(), url.user == nil, url.password == nil, url.port == nil,
               ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return false }
@@ -73,18 +84,43 @@ public struct DouyinVideoNote: Sendable {
 
     public static func paragraphs(from segments: [DouyinTranscriptSegment]) -> [DouyinTranscriptSegment] {
         var paragraphs: [DouyinTranscriptSegment] = []
-        for segment in segments where !segment.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            if let previous = paragraphs.last,
-               segment.seconds - previous.endSeconds < 2.5,
-               previous.endSeconds - previous.seconds < 25,
-               previous.text.count + segment.text.count <= 300 {
-                paragraphs[paragraphs.count - 1] = .init(
-                    seconds: previous.seconds, endSeconds: segment.endSeconds, text: previous.text + segment.text
-                )
-            } else {
-                paragraphs.append(segment)
+        var start: Double?
+        var end = 0.0
+        var sentence = ""
+        var reachedSentenceEnd = false
+        let endMarks = "。！？!?"
+        let closingMarks = "”’」』）】"
+
+        func finish(addFullStop: Bool) {
+            var text = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let start, let last = text.last {
+                if addFullStop, !last.isPunctuation { text.append("。") }
+                paragraphs.append(.init(seconds: start, endSeconds: end, text: text))
+            }
+            start = nil
+            sentence = ""
+            reachedSentenceEnd = false
+        }
+
+        for segment in segments {
+            if start != nil, segment.seconds - end >= 2.5 { finish(addFullStop: true) }
+            for character in segment.text {
+                if reachedSentenceEnd, !character.isWhitespace,
+                   !endMarks.contains(character), !closingMarks.contains(character) {
+                    finish(addFullStop: false)
+                }
+                if start == nil {
+                    guard !character.isWhitespace else { continue }
+                    start = segment.seconds
+                    end = segment.seconds
+                }
+                sentence.append(character)
+                end = max(end, segment.endSeconds)
+                reachedSentenceEnd = reachedSentenceEnd || endMarks.contains(character)
+                if "，；".contains(character), sentence.count >= 140 { finish(addFullStop: false) }
             }
         }
+        finish(addFullStop: true)
         return paragraphs
     }
 

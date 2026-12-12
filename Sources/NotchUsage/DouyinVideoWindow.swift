@@ -252,14 +252,14 @@ private struct DouyinVideoView: View {
                 }
             }
             Text("关键画面").font(.headline).padding(.top, 8)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 158), spacing: 12)], spacing: 12) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: 12)], spacing: 12) {
                 ForEach(Array(note.frames.enumerated()), id: \.offset) { _, frame in
                     if let image = NSImage(data: frame.jpeg) {
                         VStack(spacing: 5) {
                             Image(nsImage: image)
                                 .resizable()
                                 .scaledToFit()
-                                .frame(height: 140)
+                                .frame(height: 168)
                             Text(DouyinVideoNote.timeLabel(frame.seconds))
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
