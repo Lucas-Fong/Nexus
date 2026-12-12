@@ -83,49 +83,50 @@ final class NaviConversation: ObservableObject {
 
     private func follow(_ turn: NaviDesktopBridge.Anchor) async throws {
         let clock = ContinuousClock()
-        var latestChange = clock.now
+        let startedAt = clock.now
+        var wait = NaviDesktopReplyWait()
         var stopSentAt: ContinuousClock.Instant?
-        var lastActivity: String?
         let position = model.turns.count - 1
         while !Task.isCancelled {
+            let snapshot: NaviDesktopTranscript?
             do {
-                let snapshot = try await desktop.snapshot(for: turn)
-                let reply = snapshot.turns.last?.reply ?? ""
-                if !reply.isEmpty, model.turns[position].reply != reply {
-                    model.turns[position].reply = reply
-                    latestChange = clock.now
-                }
-
-                if !snapshot.isGenerating && !reply.isEmpty {
-                    model.turns[position].completed = true
-                    return
-                }
-
-                if model.isStopping, stopSentAt == nil, snapshot.isGenerating {
-                    do {
-                        try await desktop.stop(turn)
-                        stopSentAt = clock.now
-                    } catch {
-                        model.isStopping = false
-                        model.errorMessage = error.localizedDescription
-                    }
-                }
-                if let stopSentAt, clock.now - stopSentAt > .seconds(10) {
-                    throw NaviReplyError.stopUnconfirmed
-                }
-                if snapshot.activity != lastActivity {
-                    lastActivity = snapshot.activity
-                    latestChange = clock.now
-                }
-                if !model.isStopping {
-                    model.activityMessage = snapshot.activity ?? "Navi 正在回复…"
-                }
+                snapshot = try await desktop.snapshot(for: turn)
             } catch NaviDesktopError.noChat {
                 // The WebView can briefly replace its accessibility tree while rendering.
+                snapshot = nil
             }
 
-            if clock.now - latestChange > .seconds(180) { throw NaviReplyError.timedOut }
-            try await Task.sleep(for: .milliseconds(250))
+            let state = wait.observe(snapshot, elapsed: clock.now - startedAt)
+            if let reply = snapshot?.turns.last?.reply, !reply.isEmpty, model.turns[position].reply != reply {
+                model.turns[position].reply = reply
+            }
+            if state == .finished {
+                model.turns[position].completed = true
+                return
+            }
+
+            if model.isStopping, stopSentAt == nil, snapshot?.isGenerating == true {
+                do {
+                    try await desktop.stop(turn)
+                    stopSentAt = clock.now
+                } catch {
+                    model.isStopping = false
+                    model.errorMessage = error.localizedDescription
+                }
+            }
+            if let stopSentAt, clock.now - stopSentAt > .seconds(10) {
+                throw NaviReplyError.stopUnconfirmed
+            }
+            if state == .timedOut { throw NaviReplyError.timedOut }
+
+            let waitingLonger = state == .waitingLonger
+            if !model.isStopping {
+                let message = waitingLonger
+                    ? "Navi 处理耗时较长，仍在同步回复…"
+                    : snapshot?.activity ?? "Navi 正在回复…"
+                if model.activityMessage != message { model.activityMessage = message }
+            }
+            try await Task.sleep(for: waitingLonger ? .seconds(1) : .milliseconds(250))
         }
     }
 

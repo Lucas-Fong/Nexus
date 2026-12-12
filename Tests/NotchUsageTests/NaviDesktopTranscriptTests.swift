@@ -53,6 +53,36 @@ enum NaviDesktopTranscriptTests {
             TestCase.expectEqual(stopped.turns.last?.wasStopped, true)
             TestCase.expectEqual(stopped.isGenerating, false)
         }
+
+        TestCase.run("Navi keeps following an unchanged research status until the late reply") {
+            let prompt = [text("请分析"), text("刚刚"), button("复制用户消息")]
+            let researching = NaviDesktopTranscript.parse(prompt + [
+                button("Navi 正在查看相关材料"), button("停止本轮整理（ESC）")
+            ])
+            let finished = NaviDesktopTranscript.parse(prompt + [
+                group([text("Navi 这是分析结果"), button("复制 Markdown")]), button("发送")
+            ])
+            var wait = NaviDesktopReplyWait()
+
+            TestCase.expectEqual(wait.observe(researching, elapsed: .zero), .waiting)
+            TestCase.expectEqual(wait.observe(researching, elapsed: .seconds(181)), .waitingLonger)
+            TestCase.expectEqual(wait.observe(nil, elapsed: .seconds(182)), .waitingLonger)
+            TestCase.expectEqual(wait.observe(finished, elapsed: .seconds(205)), .finished)
+            TestCase.expectEqual(finished.turns.last?.reply, "这是分析结果")
+        }
+
+        TestCase.run("Navi times out when the compose controls stay unreadable after active work") {
+            let researching = NaviDesktopTranscript.parse([
+                text("请分析"), text("刚刚"), button("复制用户消息"),
+                button("Navi 正在查看相关材料"), button("停止本轮整理（ESC）")
+            ])
+            var wait = NaviDesktopReplyWait()
+
+            TestCase.expectEqual(wait.observe(researching, elapsed: .zero), .waiting)
+            TestCase.expectEqual(wait.observe(researching, elapsed: .seconds(120)), .waiting)
+            TestCase.expectEqual(wait.observe(nil, elapsed: .seconds(181)), .waitingLonger)
+            TestCase.expectEqual(wait.observe(nil, elapsed: .seconds(301)), .timedOut)
+        }
     }
 
     private static func text(_ value: String) -> NaviDesktopNode { .init(role: "AXStaticText", text: value) }
