@@ -27,13 +27,26 @@ public enum DouyinSpeechMode: String, CaseIterable, Identifiable, Sendable {
 }
 
 public enum DouyinQwenRegion: String, CaseIterable, Identifiable, Codable, Sendable {
-    case beijing, singapore
+    case beijing, singapore, qwenPlatform
 
     public var id: Self { self }
-    public var title: String { self == .beijing ? "华北2（北京）" : "新加坡" }
+
+    public var title: String {
+        switch self {
+        case .beijing: "阿里云百炼 · 华北2（北京）"
+        case .singapore: "阿里云百炼 · 新加坡"
+        case .qwenPlatform: "千问 AI 平台"
+        }
+    }
 
     var endpoint: URL {
-        URL(string: self == .beijing ? "https://dashscope.aliyuncs.com/api/v1/" : "https://dashscope-intl.aliyuncs.com/api/v1/")!
+        let host: String
+        switch self {
+        case .beijing: host = "dashscope.aliyuncs.com"
+        case .singapore: host = "dashscope-intl.aliyuncs.com"
+        case .qwenPlatform: host = "maas.qianwenaiapi.com"
+        }
+        return URL(string: "https://\(host)/api/v1/")!
     }
 }
 

@@ -18,12 +18,15 @@ struct DouyinSpeechSettingsView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(mode.title).font(.title2.bold())
             if mode == .qwen {
-                Picker("百炼地域", selection: $region) {
+                Picker("接入平台", selection: $region) {
                     ForEach(DouyinQwenRegion.allCases) { region in Text(region.title).tag(region) }
                 }
-                SecureField("百炼 API Key", text: $apiKey)
-                Link("百炼 API Key 获取指南", destination: URL(string: "https://help.aliyun.com/zh/model-studio/get-api-key")!)
-                Text("选择与 Key 一致的地域。转录音轨在百炼临时存储中保留至多 48 小时。")
+                SecureField("千问 API Key", text: $apiKey)
+                HStack {
+                    Link("API Key 获取指南", destination: qwenKeyGuide)
+                    Link("免费额度", destination: qwenQuotaGuide)
+                }
+                Text("选择创建 Key 的平台和地域。音轨会在所选服务的临时存储中保留至多 48 小时。")
                     .font(.callout).foregroundStyle(.secondary)
             } else {
                 TextField("腾讯云 APPID", text: $appID)
@@ -59,6 +62,18 @@ struct DouyinSpeechSettingsView: View {
                 self.error = "无法读取本机的转录服务凭证。"
             }
         }
+    }
+
+    private var qwenKeyGuide: URL {
+        URL(string: region == .qwenPlatform
+            ? "https://platform.qianwenai.com/docs/api-reference/preparation/api-key"
+            : "https://help.aliyun.com/zh/model-studio/get-api-key")!
+    }
+
+    private var qwenQuotaGuide: URL {
+        URL(string: region == .qwenPlatform
+            ? "https://platform.qianwenai.com/docs/resources/free-quota"
+            : "https://help.aliyun.com/zh/model-studio/new-free-quota")!
     }
 
     private func update(remove: Bool) {
