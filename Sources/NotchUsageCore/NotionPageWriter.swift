@@ -116,6 +116,104 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
         }
     }
 
+    public func writeDouyinVideo(_ note: DouyinVideoNote) async throws -> NotionPageWriteReceipt {
+        guard !note.title.isEmpty, !note.transcript.isEmpty, !note.frames.isEmpty,
+              let article = WebArticle.validated(
+                metadata: .init(title: note.title, sourceURL: note.sourceURL),
+                nodes: [.paragraph("完整转录")]
+              ) else { throw NotionPageWriterError.invalidConfiguration }
+        let schema = try await schema()
+        let expected = note.textBlocks + note.frames.map {
+            NotionPageBlock.notionHostedImage(uploadID: nil, caption: $0.caption)
+        }
+
+        if let pageID = try await findSavedDouyinVideo(article, expected: expected, schema: schema) {
+            return .init(pageID: pageID)
+        }
+
+        var blocks = note.textBlocks
+        for (index, frame) in note.frames.enumerated() {
+            let uploadID = try await uploadDouyinFrame(frame, index: index)
+            blocks.append(.notionHostedImage(uploadID: uploadID, caption: frame.caption))
+        }
+        let batches = stride(from: 0, to: blocks.count, by: 80).map { start in
+            Array(blocks[start..<min(start + 80, blocks.count)])
+        }
+        let pageID: String
+        do {
+            pageID = try await createPage(article: article, schema: schema, initialChildren: batches[0].map(Self.blockPayload))
+        } catch let error as NotionPageWriterError
+            where error == .malformedResponse || error == .requestTimedOut || error == .transportFailed {
+            if let saved = try? await findSavedDouyinVideo(article, expected: expected, schema: schema) {
+                return .init(pageID: saved)
+            }
+            throw error
+        }
+        do {
+            for batch in batches.dropFirst() {
+                try await append(batch, to: pageID)
+            }
+            try await verify(pageID: pageID, article: article, schema: schema)
+            guard try await readBlocks(pageID: pageID).map(canonicalReadbackBlock) == expected else {
+                throw NotionPageWriterError.verificationFailed
+            }
+            return .init(pageID: pageID)
+        } catch {
+            try? await archivePage(pageID: pageID)
+            throw error
+        }
+    }
+
+    private func findSavedDouyinVideo(_ article: WebArticle, expected: [NotionPageBlock], schema: NotionSchema) async throws -> String? {
+        let response = try await send(
+            method: "POST", path: "/v1/data_sources/\(configuration.dataSourceID)/query",
+            body: ["filter": ["property": schema.linkProperty, "url": ["equals": article.metadata.sourceURL.absoluteString]]]
+        )
+        let object = try object(from: response.body)
+        guard let results = object["results"] as? [[String: Any]] else {
+            throw NotionPageWriterError.malformedResponse
+        }
+        for page in results {
+            guard let pageID = page["id"] as? String, isSafeNotionID(pageID),
+                  let properties = page["properties"] as? [String: Any],
+                  titleValue(properties[schema.titleProperty]) == article.metadata.title else { continue }
+            do {
+                if try await readBlocks(pageID: pageID).map(canonicalReadbackBlock) == expected { return pageID }
+            } catch NotionPageWriterError.malformedResponse {
+                // Existing pages can have unrelated block types or manual content.
+                continue
+            }
+        }
+        return nil
+    }
+
+    private func uploadDouyinFrame(_ frame: DouyinVideoFrame, index: Int) async throws -> UUID {
+        let filename = "douyin-frame-\(index + 1).jpg"
+        let created = try await send(
+            method: "POST", path: "/v1/file_uploads",
+            body: ["mode": "single_part", "filename": filename, "content_type": "image/jpeg"]
+        )
+        let upload = try object(from: created.body)
+        guard let identifier = upload["id"] as? String, let id = UUID(uuidString: identifier) else {
+            throw NotionPageWriterError.malformedResponse
+        }
+
+        let boundary = UUID().uuidString
+        var payload = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: image/jpeg\r\n\r\n".utf8)
+        payload.append(frame.jpeg)
+        payload.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        let sent = try await send(
+            method: "POST", path: "/v1/file_uploads/\(id.uuidString.lowercased())/send",
+            multipart: (boundary, payload)
+        )
+        let result = try object(from: sent.body)
+        guard result["status"] as? String == "uploaded",
+              let sentID = result["id"] as? String, UUID(uuidString: sentID) == id else {
+            throw NotionPageWriterError.verificationFailed
+        }
+        return id
+    }
+
     /// Reads back every direct child block and compares its text, media URL and order with the
     /// article that Nexus submitted. This is deliberately stricter than the normal title/link
     /// verification so an end-to-end collection check cannot report a partial article as saved.
@@ -245,7 +343,8 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
         method: String,
         path: String,
         queryItems: [URLQueryItem] = [],
-        body: [String: Any]? = nil
+        body: [String: Any]? = nil,
+        multipart: (boundary: String, payload: Data)? = nil
     ) async throws -> NotionHTTPResponse {
         var components = URLComponents(url: Self.apiBaseURL, resolvingAgainstBaseURL: false)!
         components.path = path
@@ -263,6 +362,10 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
                 throw NotionPageWriterError.invalidConfiguration
             }
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        if let multipart {
+            request.httpBody = multipart.payload
+            request.setValue("multipart/form-data; boundary=\(multipart.boundary)", forHTTPHeaderField: "Content-Type")
         }
 
         let response: NotionHTTPResponse
@@ -351,6 +454,13 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
                 "external": ["url": externalURL.absoluteString]
             ]
             if let caption, !caption.isEmpty { image["caption"] = richText(caption) }
+            return ["object": "block", "type": "image", "image": image]
+        case let .notionHostedImage(uploadID, caption):
+            let image: [String: Any] = [
+                "type": "file_upload",
+                "file_upload": ["id": uploadID?.uuidString.lowercased() ?? ""],
+                "caption": richText(caption)
+            ]
             return ["object": "block", "type": "image", "image": image]
         case let .link(text, externalURL):
             return [
@@ -547,6 +657,13 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
                   let language = payload["language"] as? String else { return nil }
             return .code(language: language, text: runs[0].text)
         case "image":
+            if payload["type"] as? String == "file",
+               let file = payload["file"] as? [String: Any],
+               let value = file["url"] as? String, let url = URL(string: value),
+               url.scheme == "https", url.host != nil,
+               let caption = richTextRuns(payload["caption"])?.map(\.text).joined(), !caption.isEmpty {
+                return .notionHostedImage(uploadID: nil, caption: caption)
+            }
             guard let external = payload["external"] as? [String: Any],
                   let rawURL = external["url"] as? String,
                   let imageURL = URL(string: rawURL),

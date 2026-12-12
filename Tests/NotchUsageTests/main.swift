@@ -135,6 +135,10 @@ Task { @MainActor in
         await NotionDataSourceDiscovererTests.run()
         exit(TestCase.failureCount == 0 ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "douyin-video" {
+        DouyinVideoTests.run()
+        exit(TestCase.failureCount == 0 ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "notion-writer" {
         await NotionPageWriterTests.run()
         await NotionCollectionCoordinatorTests.run()
@@ -265,6 +269,7 @@ Task { @MainActor in
     WebImageSourceSelectorTests.run()
     WebArticleTests.run()
     await PicGoImageUploaderTests.run()
+    DouyinVideoTests.run()
     await NotionPageWriterTests.run()
     await NotionCollectionCoordinatorTests.run()
     await NotionMeetingNotesDatabaseDiscovererTests.run()

@@ -124,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let collectionDestinationStore = FileCollectionDestinationStore()
     private let collectionConfigurationStore = FileCollectionConfigurationStore()
     private let notionCollectionConfigurationStore = FileNotionCollectionConfigurationStore()
+    private lazy var douyinVideoWindow = DouyinVideoWindow(configurationStore: notionCollectionConfigurationStore)
     private let feishuConfigurationStore = FileFeishuConfigurationStore()
     private let feishuClient = FeishuClient()
     private let flomoConfigurationStore = FileFlomoConfigurationStore()
@@ -330,6 +331,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let application = NSMenuItem()
         let menu = NSMenu(title: "Nexus")
         addQuickCaptureItem(to: menu)
+        addDouyinVideoItem(to: menu)
         let settings = menu.addItem(
             withTitle: "配置弹出工作台…",
             action: #selector(openPopupWorkspaceSettingsFromMenu),
@@ -353,6 +355,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainMenu.addItem(edit)
 
         NSApp.mainMenu = mainMenu
+    }
+
+    private func addDouyinVideoItem(to menu: NSMenu) {
+        let item = menu.addItem(withTitle: "抖音视频转录…", action: #selector(openDouyinVideoWindow), keyEquivalent: "")
+        item.target = self
+    }
+
+    @objc private func openDouyinVideoWindow() {
+        douyinVideoWindow.show()
     }
 
     private func configureStatusItem() {
@@ -395,6 +406,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateNotionNoteMenuShortcut()
 
         addQuickCaptureItem(to: menu)
+        addDouyinVideoItem(to: menu)
 
         let openCodex = menu.addItem(withTitle: "打开 Codex", action: #selector(openCodex), keyEquivalent: "")
         openCodex.isEnabled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex") != nil

@@ -755,6 +755,7 @@ public struct FeishuClient: Sendable {
         case let .quote(text), let .code(_, text): (kind, runs) = (.paragraph, [.init(text: text)])
         case let .link(text, url): (kind, runs) = (.paragraph, [.init(text: text, linkURL: url)])
         case let .image(url, _): return .image(url)
+        case .notionHostedImage: return nil
         }
 
         let (type, key): (Int, String) = switch kind {

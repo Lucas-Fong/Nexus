@@ -4,6 +4,48 @@ import NotchUsageCore
 @MainActor
 enum NotionPageWriterTests {
     static func run() async {
+        await TestCase.run("抖音转录：原文和截图写入 Notion，截图由 Notion 托管") {
+            let id = UUID(uuidString: "28728a16-d330-4d8b-80b1-81b813fd7148")!
+            let source = URL(string: "https://www.douyin.com/video/1234567890")!
+            let note = DouyinVideoNote(
+                title: "抖音原文", sourceURL: source, duration: 23,
+                transcript: [.init(seconds: 8, endSeconds: 22, text: "这是未删节的原文。")],
+                frames: [.init(seconds: 8, jpeg: Data([0xff, 0xd8, 0xff, 0xd9]))]
+            )
+            func text(_ value: String) -> [[String: Any]] { [["plain_text": value]] }
+            let children: [[String: Any]] = [
+                ["type": "paragraph", "paragraph": ["rich_text": [["plain_text": "观看抖音原视频", "text": ["link": ["url": source.absoluteString]]]]]],
+                ["type": "paragraph", "paragraph": ["rich_text": text("视频时长 00:23 · 本机自动语音转录")]],
+                ["type": "heading_2", "heading_2": ["rich_text": text("完整转录")]],
+                ["type": "paragraph", "paragraph": ["rich_text": text("[00:08] 这是未删节的原文。")]],
+                ["type": "heading_2", "heading_2": ["rich_text": text("关键画面")]],
+                ["type": "image", "image": [
+                    "type": "file", "file": ["url": "https://files.example.com/frame.jpg?signature=x"],
+                    "caption": text("视频画面 · 00:08")
+                ]]
+            ]
+            let transport = RecordingNotionTransport(responses: [
+                .json(schemaJSON()), .json(["results": []]),
+                .json(["id": id.uuidString, "status": "pending"]),
+                .json(["id": id.uuidString, "status": "uploaded"]),
+                .json(["id": "page-123"]),
+                .json(readbackJSON(title: note.title, sourceURL: source.absoluteString)),
+                .json(["results": children])
+            ])
+            let writer = NotionPageWriter(configuration: configuration(), transport: transport)
+            let receipt = try await writer.writeDouyinVideo(note)
+            TestCase.expectEqual(receipt.pageID, "page-123")
+            let requests = await transport.requests
+            TestCase.expectEqual(requests[2].url?.path, "/v1/file_uploads")
+            TestCase.expectEqual(requests[3].url?.path, "/v1/file_uploads/\(id.uuidString.lowercased())/send")
+            TestCase.expectEqual(requests[3].value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary="), true)
+            let created = try requestBody(requests[4])
+            let blocks = created["children"] as? [[String: Any]]
+            let image = blocks?.last?["image"] as? [String: Any]
+            let upload = image?["file_upload"] as? [String: String]
+            TestCase.expectEqual(upload?["id"], id.uuidString.lowercased())
+        }
+
         await TestCase.run("Notion 写入：按日期字段的分钟精度保存并回读发布时间") {
             let start = "2026-11-30T10:00:42Z"
             let savedArticle = article(publishedAt: start)

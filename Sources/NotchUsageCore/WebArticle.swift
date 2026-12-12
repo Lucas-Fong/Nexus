@@ -179,6 +179,7 @@ public enum NotionPageBlock: Equatable, Sendable {
     case richText(kind: WebArticleRichTextBlockKind, runs: [WebArticleTextRun])
     case code(language: String?, text: String)
     case image(externalURL: URL, caption: String?)
+    case notionHostedImage(uploadID: UUID?, caption: String)
     case link(text: String, externalURL: URL)
 }
 

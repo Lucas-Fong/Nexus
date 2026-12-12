@@ -8,7 +8,7 @@ Codex 区域可直接输入并发送新任务，默认工作目录为 `~/Documen
 
 ## 前置条件
 
-- macOS 13 或更高版本。源码构建需要提供 Swift 6 的 Xcode 或 Command Line Tools。
+- macOS 13 或更高版本。源码构建需要提供 Swift 6 和 macOS 26 SDK 的 Xcode 或 Command Line Tools。
 - 使用 Codex 额度或任务派发需要安装并登录 Codex CLI。工作台的对话模型独立运行。
 - 若 Codex 不在常用位置，可在启动前设置 `CODEX_BIN` 为 `codex` 可执行文件的绝对路径。
 - 若要连接滴答清单，需要能访问其官方 Open API：`https://api.dida365.com/open/v1`。
@@ -63,6 +63,12 @@ Lucas 确认验收并同意推送到 `main` 后，才在发布提交的 `Resourc
 - **Flomo** 在「工具 → Flomo」粘贴网页版提供的记录 API 链接（需 PRO 或 MAX 会员权限）。可在正文里输入 `#标签`。[Flomo 记录 API](https://help.flomoapp.com/advance/api.html)
 - **Notion** 在「工具 → Notion → 速记」选择保存去向，按第一行生成标题，正文随页面一并写入。
 - **飞书** 在「工具 → 飞书 → 保存去向 → 速记」选择保存去向，将速记保存为一篇新文档。
+
+### 收藏抖音视频原文
+
+从 Nexus 菜单打开「抖音视频转录…」，粘贴抖音视频链接或整段分享文字，再点「提取原文和画面」。如果链接无法读取，保留来源链接并点「导入本地视频…」选择同一个视频的 MP4 或 MOV 文件。
+
+转录需要 macOS 26，使用系统普通话模型。首次运行可能需要下载模型。预览里可修改收藏标题、查看带时间点的全文和最多 8 张代表性画面。点击「保存到收藏笔记」后，全文和截图写入 Nexus 的 Notion 收藏数据源。请在 Notion 收藏设置中选好「收藏笔记」。截图由 Notion 托管，音频只在本机处理。
 
 ### 接入飞书
 
