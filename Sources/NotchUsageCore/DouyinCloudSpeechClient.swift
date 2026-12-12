@@ -109,7 +109,8 @@ public struct DouyinCloudSpeechClient: Sendable {
         for _ in 0..<300 {
             try await wait()
             try Task.checkCancellation()
-            let task = try await qwenTask(query)
+            let data = try await qwenRead(query)
+            let task = try decode(QwenTask.self, from: data, mode: .qwen).output
             switch task.taskStatus {
             case "PENDING", "RUNNING":
                 continue
@@ -117,7 +118,7 @@ public struct DouyinCloudSpeechClient: Sendable {
                 guard let address = task.result?.transcriptionUrl, let url = Self.secureResultURL(address) else {
                     throw DouyinCloudSpeechError.invalidResponse(.qwen)
                 }
-                let data = try await request(URLRequest(url: url, timeoutInterval: 60), mode: .qwen)
+                let data = try await qwenRead(URLRequest(url: url, timeoutInterval: 60))
                 let result = try decode(QwenTranscripts.self, from: data, mode: .qwen)
                 return result.transcripts.flatMap { channel in
                     channel.sentences.map { TimedSentence(start: $0.beginTime / 1000, end: $0.endTime / 1000, text: $0.text) }
@@ -132,6 +133,27 @@ public struct DouyinCloudSpeechClient: Sendable {
     private func qwenTask(_ request: URLRequest) async throws -> QwenTask.Output {
         let data = try await self.request(request, mode: .qwen)
         return try decode(QwenTask.self, from: data, mode: .qwen).output
+    }
+
+    private func qwenRead(_ request: URLRequest) async throws -> Data {
+        for _ in 0..<2 {
+            do {
+                return try await self.request(request, mode: .qwen)
+            } catch where Self.isTemporary(error) {
+                try await wait()
+            }
+        }
+        return try await self.request(request, mode: .qwen)
+    }
+
+    private static func isTemporary(_ error: any Error) -> Bool {
+        switch error {
+        case DouyinCloudSpeechError.serviceRejected(_, let code):
+            return code == 408 || code == 429 || (500...599).contains(code)
+        case let error as URLError:
+            return [.timedOut, .networkConnectionLost, .cannotConnectToHost, .notConnectedToInternet].contains(error.code)
+        default: return false
+        }
     }
 
     private func tencent(audio: Data, appID: String, secretID: String, secretKey: String) async throws -> [TimedSentence] {

@@ -9,6 +9,7 @@ enum DouyinCloudSpeechTests {
                 (200, #"{"data":{"upload_host":"https://one.oss-cn-beijing.aliyuncs.com","upload_dir":"temp","oss_access_key_id":"fixture-oss","signature":"sig","policy":"policy","x_oss_object_acl":"private","x_oss_forbid_overwrite":"true"}}"#),
                 (204, ""),
                 (200, #"{"output":{"task_id":"task-123","task_status":"PENDING"}}"#),
+                (503, ""),
                 (200, #"{"output":{"task_status":"RUNNING"}}"#),
                 (200, #"{"output":{"task_status":"SUCCEEDED","result":{"transcription_url":"http://result.oss-cn-beijing.aliyuncs.com/result%20file.json?signature=temporary%2Bkey"}}}"#),
                 (200, #"{"transcripts":[{"channel_id":0,"sentences":[{"begin_time":1250,"end_time":2450,"text":"OpenAI 发布了新版本。"},{"begin_time":3000,"end_time":4350,"text":"We tested it."}]}]}"#)
@@ -22,8 +23,8 @@ enum DouyinCloudSpeechTests {
                 TestCase.expectEqual(result.map(\.endSeconds), [2.45, 4.35])
                 TestCase.expectEqual(result.map(\.text), ["OpenAI 发布了新版本。", "We tested it."])
                 let requests = await server.requests
-                TestCase.expectEqual(requests.count, 6)
-                guard requests.count == 6 else { return }
+                TestCase.expectEqual(requests.count, 7)
+                guard requests.count == 7 else { return }
                 TestCase.expectEqual(requests.first?.url?.path, "/api/v1/uploads")
                 TestCase.expectNil(requests[1].value(forHTTPHeaderField: "Authorization"))
                 let upload = String(decoding: requests[1].httpBody ?? Data(), as: UTF8.self)
@@ -32,10 +33,11 @@ enum DouyinCloudSpeechTests {
                 TestCase.expectEqual(requests[2].value(forHTTPHeaderField: "X-DashScope-OssResourceResolve"), "enable")
                 let submission = String(decoding: requests[2].httpBody ?? Data(), as: UTF8.self)
                 TestCase.expectEqual(submission.contains("language"), false)
-                TestCase.expectEqual(requests[4].url?.path, "/api/v1/tasks/task-123")
-                TestCase.expectEqual(requests[5].url?.absoluteString,
+                TestCase.expectEqual(requests[3].url, requests[4].url)
+                TestCase.expectEqual(requests[5].url?.path, "/api/v1/tasks/task-123")
+                TestCase.expectEqual(requests[6].url?.absoluteString,
                     "https://result.oss-cn-beijing.aliyuncs.com/result%20file.json?signature=temporary%2Bkey")
-                TestCase.expectNil(requests[5].value(forHTTPHeaderField: "Authorization"))
+                TestCase.expectNil(requests[6].value(forHTTPHeaderField: "Authorization"))
             } catch {
                 TestCase.expectNil(error)
             }

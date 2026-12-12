@@ -45,6 +45,7 @@ private final class DouyinVideoModel: ObservableObject {
     @Published var showsExistingPageField = false
     @Published private(set) var note: DouyinVideoNote?
     @Published private(set) var pageURL: URL?
+    @Published private(set) var reusedExistingVideoPage = false
     @Published private(set) var stage: String?
     @Published private(set) var errorMessage: String?
     @Published private(set) var isProcessing = false
@@ -76,6 +77,7 @@ private final class DouyinVideoModel: ObservableObject {
     private func resetPreview() {
         note = nil
         pageURL = nil
+        reusedExistingVideoPage = false
         errorMessage = nil
         existingPageLink = ""
         showsExistingPageField = false
@@ -89,16 +91,16 @@ private final class DouyinVideoModel: ObservableObject {
         picker.canChooseDirectories = false
         picker.allowsMultipleSelection = false
         guard picker.runModal() == .OK, let videoURL = picker.url else { return }
-        start(sourceURL: sourceURL, videoURL: videoURL)
+        start(sourceURL: sourceURL, videoURL: videoURL, allowsCloudUpload: true)
     }
 
     func startFromShareLink() {
         guard let sourceURL else { return }
-        start(sourceURL: sourceURL, videoURL: nil)
+        start(sourceURL: sourceURL, videoURL: nil, allowsCloudUpload: true)
     }
 
-    private func start(sourceURL: URL, videoURL: URL?) {
-        guard stage == nil else { return }
+    private func start(sourceURL: URL, videoURL: URL?, allowsCloudUpload: Bool = false) {
+        guard stage == nil, allowsCloudUpload || !speechMode.isCloud else { return }
         guard #available(macOS 26, *) else {
             errorMessage = DouyinVideoProcessingError.osVersion.localizedDescription
             return
@@ -180,12 +182,13 @@ private final class DouyinVideoModel: ObservableObject {
             transcript: note.transcript, frames: note.frames, speechMode: note.speechMode
         )
         errorMessage = nil
-        stage = "正在保存全文和画面到 Notion"
+        stage = "正在保存到 Notion"
         Task {
             defer { stage = nil }
             do {
                 let writer = NotionPageWriter(configuration: configuration, transport: NotionVideoHTTPTransport())
                 let receipt = try await writer.writeDouyinVideo(editedNote, existingPageID: existingPageID)
+                reusedExistingVideoPage = receipt.reusedExistingVideoPage
                 pageURL = URL(string: "https://www.notion.so/\(receipt.pageID.replacingOccurrences(of: "-", with: ""))")
             } catch let error as NotionPageWriterError {
                 if error == .ambiguousVideoPage { showsExistingPageField = true }
@@ -293,6 +296,10 @@ private struct DouyinVideoView: View {
                     TextField("粘贴已有 Notion 笔记链接", text: $model.existingPageLink)
                         .textFieldStyle(.roundedBorder)
                         .disabled(model.stage != nil)
+                }
+                if model.reusedExistingVideoPage {
+                    Text("已复用原笔记，保留了其中的转录正文。")
+                        .font(.callout).foregroundStyle(.secondary)
                 }
                 HStack {
                     Text("时长 \(DouyinVideoNote.timeLabel(note.duration)) · \(note.frames.count) 张画面 · \(note.speechMode.noteLabel)")
