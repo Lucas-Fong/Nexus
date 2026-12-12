@@ -38,7 +38,8 @@ struct SavedDouyinLayout {
     init(blocks: [Block], sourceURL: URL) throws {
         guard blocks.count >= 4, Set(blocks.map(\.id)).count == blocks.count,
               blocks[0].value == .link(text: "观看抖音原视频", externalURL: sourceURL),
-              blocks[1].paragraph?.hasSuffix(" · 本机自动语音转录") == true,
+              let metadata = blocks[1].paragraph, metadata.hasPrefix("视频时长 "),
+              DouyinSpeechMode.allCases.contains(where: { metadata.hasSuffix(" · \($0.noteLabel)") }),
               blocks[2].value == .heading(level: 2, text: "完整转录") else {
             throw NotionPageWriterError.verificationFailed
         }

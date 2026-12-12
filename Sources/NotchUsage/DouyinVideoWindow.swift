@@ -38,6 +38,8 @@ final class DouyinVideoWindow {
 private final class DouyinVideoModel: ObservableObject {
     @Published var shareText = ""
     @Published var title = ""
+    @Published var speechMode: DouyinSpeechMode = .mandarin
+    @Published var serviceSettings: DouyinSpeechMode?
     @Published var existingPageLink = ""
     @Published var showsExistingPageField = false
     @Published private(set) var note: DouyinVideoNote?
@@ -46,6 +48,7 @@ private final class DouyinVideoModel: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private(set) var isProcessing = false
 
+    let speechStore = DouyinSpeechConfigurationStore()
     private let configurationStore: any NotionCollectionConfigurationStoring
     private var processingTask: Task<Void, Never>?
 
@@ -86,6 +89,17 @@ private final class DouyinVideoModel: ObservableObject {
             errorMessage = DouyinVideoProcessingError.osVersion.localizedDescription
             return
         }
+        let route: DouyinSpeechRoute
+        do {
+            let configuration = speechMode.isCloud ? try speechStore.load() : DouyinSpeechConfiguration()
+            route = try configuration.route(for: speechMode)
+        } catch is DouyinCloudSpeechError {
+            serviceSettings = speechMode
+            return
+        } catch {
+            errorMessage = "无法读取本机的转录服务凭证。"
+            return
+        }
         resetPreview()
         stage = "正在准备视频"
         isProcessing = true
@@ -103,18 +117,23 @@ private final class DouyinVideoModel: ObservableObject {
                 if let videoURL {
                     prepared = try await DouyinVideoProcessor.process(
                         videoURL: videoURL, sourceURL: sourceURL,
-                        title: videoURL.deletingPathExtension().lastPathComponent, onStage: update
+                        title: videoURL.deletingPathExtension().lastPathComponent, speech: route, onStage: update
                     )
                 } else {
-                    prepared = try await DouyinPublicVideo.prepare(shareURL: sourceURL, onStage: update)
+                    prepared = try await DouyinPublicVideo.prepare(shareURL: sourceURL, speech: route, onStage: update)
                 }
                 try Task.checkCancellation()
                 title = prepared.title
                 note = prepared
-            } catch is CancellationError {
-                errorMessage = "已取消转录。"
             } catch {
-                errorMessage = error.localizedDescription
+                if Task.isCancelled || error is CancellationError {
+                    errorMessage = "已取消等待转录。已提交的云端请求可能仍在运行。"
+                    if !route.mode.isCloud { errorMessage = "已取消转录。" }
+                } else if error is URLError, route.mode.isCloud {
+                    errorMessage = "连接转录服务失败。请检查网络后重试。"
+                } else {
+                    errorMessage = error.localizedDescription
+                }
             }
         }
     }
@@ -143,7 +162,7 @@ private final class DouyinVideoModel: ObservableObject {
         }
         let editedNote = DouyinVideoNote(
             title: title, sourceURL: note.sourceURL, duration: note.duration,
-            transcript: note.transcript, frames: note.frames
+            transcript: note.transcript, frames: note.frames, speechMode: note.speechMode
         )
         errorMessage = nil
         stage = "正在保存全文和画面到 Notion"
@@ -203,13 +222,27 @@ private struct DouyinVideoView: View {
                     .onChange(of: model.shareText) { _ in model.resetPreview() }
                     .onSubmit { model.startFromShareLink() }
                 HStack {
-                    Button("导入本地视频…", action: model.importVideo)
+                    Picker("转录方式", selection: $model.speechMode) {
+                        ForEach(DouyinSpeechMode.allCases) { mode in Text(mode.title).tag(mode) }
+                    }
+                    .fixedSize()
+                    if model.speechMode.isCloud {
+                        Button("设置服务…") { model.serviceSettings = model.speechMode }
+                    }
+                }
+                .disabled(model.stage != nil)
+                if model.speechMode.isCloud {
+                    Text("开始后会向所选服务上传音轨并按时长计费。")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Button(model.speechMode.isCloud ? "导入视频并上传音轨…" : "导入本地视频…", action: model.importVideo)
                         .disabled(model.sourceURL == nil || model.stage != nil)
                     Spacer()
                     if model.isProcessing {
                         Button("取消", action: model.cancelProcessing)
                     }
-                    Button("提取原文和画面", action: model.startFromShareLink)
+                    Button(model.speechMode.isCloud ? "上传音轨并提取" : "提取原文和画面", action: model.startFromShareLink)
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
                         .disabled(model.sourceURL == nil || model.stage != nil)
@@ -248,7 +281,7 @@ private struct DouyinVideoView: View {
                         .disabled(model.stage != nil)
                 }
                 HStack {
-                    Text("时长 \(DouyinVideoNote.timeLabel(note.duration)) · \(note.frames.count) 张画面")
+                    Text("时长 \(DouyinVideoNote.timeLabel(note.duration)) · \(note.frames.count) 张画面 · \(note.speechMode.noteLabel)")
                         .foregroundStyle(.secondary)
                     Spacer()
                     if let pageURL = model.pageURL {
@@ -265,13 +298,16 @@ private struct DouyinVideoView: View {
                 }
             } else {
                 Spacer()
-                Text("使用 macOS 26 本机普通话转录。")
+                Text("转录与选帧需要 macOS 26 或更新版本。")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
         }
         .padding(22)
         .frame(minWidth: 600, minHeight: 400)
+        .sheet(item: $model.serviceSettings) { mode in
+            DouyinSpeechSettingsView(mode: mode, store: model.speechStore)
+        }
     }
 
     private func preview(_ note: DouyinVideoNote) -> some View {

@@ -13,12 +13,12 @@ public enum DouyinVideoProcessingError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .osVersion: "本机视频转录需要 macOS 26 或更新版本。"
-        case .unsupportedSpeech: "本机暂时无法使用普通话语音模型。"
+        case .osVersion: "视频转录需要 macOS 26 或更新版本。"
+        case .unsupportedSpeech: "本机暂时无法使用所选的语音模型。"
         case .unreadableVideo: "无法读取完整的视频。请选择可播放的 MP4 或 MOV 文件。"
         case .missingAudio: "这段视频没有可用的音轨。"
-        case .emptyTranscript: "已读完整段音轨，未识别到可转录的普通话。"
-        case .transcriptionFailed: "语音转录中断。请确认系统可以下载普通话语音模型后重试。"
+        case .emptyTranscript: "已读完整段音轨，未识别到可转录的语音。"
+        case .transcriptionFailed: "语音转录中断。请确认系统可以下载所选语言的语音模型后重试。"
         case .noFrames: "无法从这段视频提取画面。"
         }
     }
@@ -29,6 +29,7 @@ public enum DouyinVideoProcessor {
         videoURL: URL,
         sourceURL: URL,
         title: String,
+        speech: DouyinSpeechRoute = .onDevice(english: false),
         onStage: @Sendable (String) async -> Void = { _ in }
     ) async throws -> DouyinVideoNote {
         guard #available(macOS 26, *) else { throw DouyinVideoProcessingError.osVersion }
@@ -39,6 +40,9 @@ public enum DouyinVideoProcessor {
         }
         guard let audioTracks = try? await asset.loadTracks(withMediaType: .audio), !audioTracks.isEmpty else {
             throw DouyinVideoProcessingError.missingAudio
+        }
+        if speech.mode.isCloud && duration > DouyinCloudSpeechClient.durationLimit {
+            throw DouyinCloudSpeechError.unsupportedAudio
         }
         await onStage("正在提取完整音轨")
         let audioURL = FileManager.default.temporaryDirectory
@@ -54,30 +58,40 @@ public enum DouyinVideoProcessor {
             throw DouyinVideoProcessingError.unreadableVideo
         }
 
-        let segments = try await transcribe(audioURL, onStage: onStage)
-        let transcript = DouyinVideoNote.paragraphs(from: segments)
+        let transcript: [DouyinTranscriptSegment]
+        switch speech {
+        case .onDevice(let english):
+            let segments = try await transcribe(audioURL, english: english, onStage: onStage)
+            transcript = DouyinVideoNote.paragraphs(from: segments, english: english)
+        case .qwen, .tencent:
+            await onStage("正在准备云端转录音轨")
+            let wave = try await DouyinCloudAudio.wave(from: audioURL)
+            await onStage("正在上传音轨并等待\(speech.mode.title)返回转录")
+            transcript = try await DouyinCloudSpeechClient().transcribe(wave, duration: duration, using: speech)
+        }
         guard !transcript.isEmpty else { throw DouyinVideoProcessingError.emptyTranscript }
         await onStage("正在选取代表性画面")
         let frames = try await DouyinKeyFrames.extract(from: asset, duration: duration)
         guard !frames.isEmpty else { throw DouyinVideoProcessingError.noFrames }
         return .init(
             title: title, sourceURL: sourceURL, duration: duration,
-            transcript: transcript, frames: frames
+            transcript: transcript, frames: frames, speechMode: speech.mode
         )
     }
 
     @available(macOS 26, *)
     private static func transcribe(
         _ audioURL: URL,
+        english: Bool,
         onStage: @Sendable (String) async -> Void
     ) async throws -> [DouyinTranscriptSegment] {
-        guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: Locale(identifier: "zh_CN")) else {
+        guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: Locale(identifier: english ? "en_US" : "zh_CN")) else {
             throw DouyinVideoProcessingError.unsupportedSpeech
         }
         let transcriber = DictationTranscriber(locale: locale, preset: .timeIndexedLongDictation)
         do {
             if let installation = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
-                await onStage("正在下载 macOS 普通话转录模型")
+                await onStage(english ? "正在下载 macOS 英文转录模型" : "正在下载 macOS 普通话转录模型")
                 try await installation.downloadAndInstall()
             }
 

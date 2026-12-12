@@ -137,6 +137,7 @@ Task { @MainActor in
     }
     if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "douyin-video" {
         DouyinVideoTests.run()
+        await DouyinCloudSpeechTests.run()
         exit(TestCase.failureCount == 0 ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "notion-writer" {
@@ -270,6 +271,7 @@ Task { @MainActor in
     WebArticleTests.run()
     await PicGoImageUploaderTests.run()
     DouyinVideoTests.run()
+    await DouyinCloudSpeechTests.run()
     await NotionPageWriterTests.run()
     await NotionCollectionCoordinatorTests.run()
     await NotionMeetingNotesDatabaseDiscovererTests.run()
