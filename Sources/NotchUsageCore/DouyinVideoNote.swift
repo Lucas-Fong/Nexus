@@ -70,8 +70,7 @@ public struct DouyinTranscriptSegment: Equatable, Sendable {
     }
 
     public var timeLabel: String? {
-        guard hasTimecode else { return nil }
-        return (isLocallyAligned ? "≈" : "") + DouyinVideoNote.timeLabel(seconds)
+        hasTimecode ? DouyinVideoNote.timeLabel(seconds) : nil
     }
 }
 
