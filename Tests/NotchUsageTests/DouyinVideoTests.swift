@@ -15,6 +15,11 @@ enum DouyinVideoTests {
             )
         }
 
+        TestCase.run("抖音转录：识别聊天转发中带转义的整段分享文字") {
+            let share = #"3.89 复制打开抖音，看看【健身笔记的作品】训练记录 # 训练... https\://v.douyin.com/sample_12/ 02/17 :1pm c@N.Ji RXZ:/ 。"#
+            TestCase.expectEqual(DouyinVideoLink.parse(share)?.absoluteString, "https://v.douyin.com/sample_12/")
+        }
+
         TestCase.run("抖音转录：保留所有识别文本，在停顿和长段处断开") {
             let paragraphs = DouyinVideoNote.paragraphs(from: [
                 .init(seconds: 0, endSeconds: 2, text: "第一句。"),

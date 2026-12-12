@@ -3,8 +3,9 @@ import Foundation
 public enum DouyinVideoLink {
     public static func parse(_ shareText: String) -> URL? {
         let pattern = #"https?://[^\s<>"，。；！、【】（）「」]+"#
-        for match in shareText.ranges(of: pattern) {
-            let value = shareText[match].trimmingCharacters(in: CharacterSet(charactersIn: ".,;!)]}"))
+        let text = shareText.replacingOccurrences(of: #"\://"#, with: "://")
+        for match in text.ranges(of: pattern) {
+            let value = text[match].trimmingCharacters(in: CharacterSet(charactersIn: ".,;!)]}"))
             guard let url = URL(string: value) else { continue }
             if let canonical = canonical(url) { return canonical }
             guard isPageURL(url), url.host?.lowercased() == "v.douyin.com",
