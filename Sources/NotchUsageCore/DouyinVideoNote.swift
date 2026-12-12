@@ -185,10 +185,9 @@ public struct DouyinVideoNote: Sendable {
     private var durationLabel: String { frames.isEmpty ? "音频时长" : "视频时长" }
 
     public var previewDetails: String {
-        var details = ["\(durationLabel) \(Self.timeLabel(duration.rounded()))"]
-        if !frames.isEmpty { details.append("\(frames.count) 张截图") }
-        details.append(speechMode.noteLabel)
-        return details.joined(separator: " · ")
+        let time = Self.timeLabel(duration.rounded())
+        guard !frames.isEmpty else { return time }
+        return "\(time) · \(frames.count) 张截图"
     }
 
     func notionBlocks(uploadIDs: [UUID]? = nil) -> [NotionPageBlock] {

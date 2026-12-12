@@ -47,6 +47,18 @@ enum DouyinVideoTests {
             TestCase.expectNil(DouyinVideoLink.workTitle("抖音 - 记录美好生活"))
         }
 
+        TestCase.run("抖音转录：预览底栏仅显示时长和截图数量") {
+            let video = DouyinVideoNote(
+                title: "视频", sourceURL: nil, duration: 169, transcript: [],
+                frames: [.init(seconds: 15, jpeg: Data())], speechMode: .qwenAudioFlash
+            )
+            let audio = DouyinVideoNote(
+                title: "音频", sourceURL: nil, duration: 12, transcript: [], frames: [], speechMode: .mandarin
+            )
+            TestCase.expectEqual(video.previewDetails, "02:49 · 1 张截图")
+            TestCase.expectEqual(audio.previewDetails, "00:12")
+        }
+
         TestCase.run("抖音转录：跟随句末标点和时间分句，保留原话") {
             let paragraphs = DouyinVideoNote.paragraphs(from: [
                 .init(seconds: 0, endSeconds: 1, text: "第一句，"),

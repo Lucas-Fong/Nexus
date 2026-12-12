@@ -401,37 +401,7 @@ private struct DouyinVideoView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Divider()
-                HStack {
-                    Text(note.previewDetails)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    if let pageURL = model.pageURL {
-                        Link("在 Notion 打开", destination: pageURL)
-                    } else {
-                        if let onDiscard {
-                            Button("放弃收藏", role: .destructive, action: onDiscard)
-                                .disabled(model.stage != nil)
-                        }
-                        Button("保存到收藏笔记", action: model.save)
-                            .buttonStyle(.borderedProminent)
-                            .disabled(!model.canSave)
-                    }
-                }
-                if let stage = model.stage, !model.isProcessing {
-                    HStack(spacing: 9) {
-                        ProgressView().controlSize(.small)
-                        Text(stage).font(.callout)
-                    }
-                } else if let error = model.saveErrorMessage {
-                    Label(error, systemImage: "exclamationmark.circle")
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else if model.pageURL != nil {
-                    Label("已保存到 Notion", systemImage: "checkmark.circle")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
+                previewFooter(note)
             } else {
                 Spacer()
                 if #unavailable(macOS 26) {
@@ -441,11 +411,48 @@ private struct DouyinVideoView: View {
                 }
             }
         }
-        .padding(22)
+        .padding([.top, .horizontal], 22)
+        .padding(.bottom, model.note == nil ? 22 : 14)
         .frame(minWidth: 600, minHeight: 400)
         .sheet(item: $model.serviceSettings) { mode in
             DouyinSpeechSettingsView(mode: mode, store: model.speechStore)
         }
+    }
+
+    private func previewFooter(_ note: DouyinVideoNote) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            HStack(spacing: 10) {
+                Text(note.previewDetails)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("时长 \(note.previewDetails)")
+                Spacer()
+                if let pageURL = model.pageURL {
+                    Link(destination: pageURL) {
+                        Label("在 Notion 打开", systemImage: "checkmark.circle")
+                    }
+                    .accessibilityLabel("已保存到 Notion，在 Notion 打开")
+                } else if let stage = model.stage, !model.isProcessing {
+                    ProgressView().controlSize(.small)
+                    Text(stage).foregroundStyle(.secondary)
+                } else {
+                    if let onDiscard {
+                        Button("放弃收藏", role: .destructive, action: onDiscard)
+                            .disabled(model.stage != nil)
+                    }
+                    Button("保存到收藏笔记", action: model.save)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!model.canSave)
+                }
+            }
+            if let error = model.saveErrorMessage {
+                Label(error, systemImage: "exclamationmark.circle")
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .font(.callout)
     }
 
     private func preview(_ note: DouyinVideoNote) -> some View {
