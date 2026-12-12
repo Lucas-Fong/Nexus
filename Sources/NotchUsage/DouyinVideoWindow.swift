@@ -242,10 +242,12 @@ private final class DouyinVideoModel: ObservableObject {
                 case let .local(mediaURL, sourceURL):
                     let access = mediaURL.startAccessingSecurityScopedResource()
                     defer { if access { mediaURL.stopAccessingSecurityScopedResource() } }
+                    let coverJPEG = await DouyinPublicVideo.coverJPEG(for: sourceURL)
+                    try Task.checkCancellation()
                     prepared = try await DouyinVideoProcessor.process(
                         mediaURL: mediaURL, sourceURL: sourceURL,
                         title: mediaURL.deletingPathExtension().lastPathComponent,
-                        requiresVideo: false, speech: route, onStage: update
+                        requiresVideo: false, speech: route, coverJPEG: coverJPEG, onStage: update
                     )
                 case let .douyin(sourceURL):
                     prepared = try await DouyinPublicVideo.prepare(shareURL: sourceURL, speech: route, onStage: update)
@@ -283,10 +285,7 @@ private final class DouyinVideoModel: ObservableObject {
             saveErrorMessage = "请在 Nexus 设置的 Notion 网页收藏中连接并选择「收藏笔记」。"
             return
         }
-        let editedNote = DouyinVideoNote(
-            title: title, sourceURL: note.sourceURL, duration: note.duration,
-            transcript: note.transcript, frames: note.frames, speechMode: note.speechMode
-        )
+        let editedNote = note.withTitle(title)
         saveErrorMessage = nil
         stage = "正在保存到 Notion"
         Task {
@@ -310,7 +309,7 @@ private final class DouyinVideoModel: ObservableObject {
         case .rateLimited:
             "Notion 请求过于频繁。预览已保留，请稍后重试。"
         case .verificationFailed:
-            "Notion 正文或画面与提交内容不一致。预览已保留，可以重试。"
+            "Notion 封面、正文或画面与提交内容不一致。预览已保留，可以重试。"
         case .videoCreateUnconfirmed:
             "Notion 未确认新笔记是否创建。请先查看「收藏笔记」，再决定是否重试。"
         default:
@@ -457,6 +456,17 @@ private struct DouyinVideoView: View {
 
     private func preview(_ note: DouyinVideoNote) -> some View {
         VStack(alignment: .leading, spacing: 11) {
+            if let coverJPEG = note.coverJPEG, let image = NSImage(data: coverJPEG) {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxHeight: 240)
+                    .accessibilityLabel("抖音原视频封面")
+            } else if note.sourceURL != nil {
+                Text("未能读取抖音原封面")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Text("完整转录").font(.headline)
             ForEach(Array(note.timeline.enumerated()), id: \.offset) { _, entry in
                 switch entry {

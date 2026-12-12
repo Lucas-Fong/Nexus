@@ -98,10 +98,11 @@ public struct DouyinVideoNote: Sendable {
     public let transcript: [DouyinTranscriptSegment]
     public let frames: [DouyinVideoFrame]
     public let speechMode: DouyinSpeechMode
+    public let coverJPEG: Data?
 
     public init(
         title: String, sourceURL: URL?, duration: Double, transcript: [DouyinTranscriptSegment],
-        frames: [DouyinVideoFrame], speechMode: DouyinSpeechMode = .mandarin
+        frames: [DouyinVideoFrame], speechMode: DouyinSpeechMode = .mandarin, coverJPEG: Data? = nil
     ) {
         self.title = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240))
         self.sourceURL = sourceURL
@@ -109,6 +110,14 @@ public struct DouyinVideoNote: Sendable {
         self.transcript = transcript
         self.frames = frames
         self.speechMode = speechMode
+        self.coverJPEG = coverJPEG
+    }
+
+    public func withTitle(_ title: String) -> Self {
+        .init(
+            title: title, sourceURL: sourceURL, duration: duration, transcript: transcript,
+            frames: frames, speechMode: speechMode, coverJPEG: coverJPEG
+        )
     }
 
     public static func paragraphs(from segments: [DouyinTranscriptSegment], english: Bool = false) -> [DouyinTranscriptSegment] {
@@ -190,8 +199,11 @@ public struct DouyinVideoNote: Sendable {
         return "\(time) · \(frames.count) 张截图"
     }
 
-    func notionBlocks(uploadIDs: [UUID]? = nil) -> [NotionPageBlock] {
+    func notionBlocks(uploadIDs: [UUID]? = nil, coverUploadID: UUID? = nil) -> [NotionPageBlock] {
         var header: [NotionPageBlock] = []
+        if coverJPEG != nil {
+            header.append(.notionHostedImage(uploadID: coverUploadID, caption: "抖音原视频封面"))
+        }
         if let sourceURL { header.append(.link(text: "观看抖音原视频", externalURL: sourceURL)) }
         header += [
             .paragraph("\(durationLabel) \(Self.timeLabel(duration)) · \(speechMode.noteLabel)"),

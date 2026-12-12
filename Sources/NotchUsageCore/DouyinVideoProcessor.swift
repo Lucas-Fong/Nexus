@@ -31,6 +31,7 @@ public enum DouyinVideoProcessor {
         title: String,
         requiresVideo: Bool = true,
         speech: DouyinSpeechRoute = .onDevice(english: false),
+        coverJPEG: Data? = nil,
         onStage: @Sendable (String) async -> Void = { _ in }
     ) async throws -> DouyinVideoNote {
         guard #available(macOS 26, *) else { throw DouyinVideoProcessingError.osVersion }
@@ -92,7 +93,7 @@ public enum DouyinVideoProcessor {
         }
         return .init(
             title: title, sourceURL: sourceURL, duration: duration,
-            transcript: transcript, frames: frames, speechMode: speech.mode
+            transcript: transcript, frames: frames, speechMode: speech.mode, coverJPEG: coverJPEG
         )
     }
 

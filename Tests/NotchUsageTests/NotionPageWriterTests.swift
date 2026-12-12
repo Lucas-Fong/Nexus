@@ -31,8 +31,13 @@ enum NotionPageWriterTests {
             TestCase.expectNil(properties?["原文链接"])
         }
 
-        await TestCase.run("抖音转录：相同视频每次新建页面，原文和托管截图一并写入") {
+        await TestCase.run("抖音收藏：原始头图同时保存为页面封面和正文头图") {
             let id = UUID(uuidString: "28728a16-d330-4d8b-80b1-81b813fd7148")!
+            let coverID = UUID(uuidString: "1ada77a4-959b-4845-b96d-945e8dfd9d65")!
+            let coverJPEG = Data([0xff, 0xd8, 0xff, 0xfe, 0, 3, 0x41, 0xff, 0xd9])
+            let hostedCover: [String: Any] = [
+                "type": "file", "file": ["url": "https://files.example.com/cover.jpg?signature=x"]
+            ]
             let source = URL(string: "https://www.douyin.com/video/1234567890")!
             let note = DouyinVideoNote(
                 title: "抖音原文", sourceURL: source, duration: 23,
@@ -40,10 +45,12 @@ enum NotionPageWriterTests {
                     .init(seconds: 0, endSeconds: 14, text: "这段对应截图。"),
                     .init(seconds: 14, endSeconds: 23, text: "这是后面的原文。")
                 ],
-                frames: [.init(seconds: 8, jpeg: Data([0xff, 0xd8, 0xff, 0xd9]))]
+                frames: [.init(seconds: 8, jpeg: Data([0xff, 0xd8, 0xff, 0xd9]))],
+                coverJPEG: coverJPEG
             )
             func text(_ value: String) -> [[String: Any]] { [["plain_text": value]] }
             let children: [[String: Any]] = [
+                ["type": "image", "image": hostedCover.merging(["caption": text("抖音原视频封面")]) { _, new in new }],
                 ["type": "paragraph", "paragraph": ["rich_text": [["plain_text": "观看抖音原视频", "text": ["link": ["url": source.absoluteString]]]]]],
                 ["type": "paragraph", "paragraph": ["rich_text": text("视频时长 00:23 · 本机自动语音转录")]],
                 ["type": "heading_2", "heading_2": ["rich_text": text("完整转录")]],
@@ -58,10 +65,12 @@ enum NotionPageWriterTests {
             let transport = RecordingNotionTransport(responses: pageIDs.flatMap { pageID -> [RecordingNotionTransport.Response] in
                 [
                     .json(schemaJSON()),
+                    .json(["id": coverID.uuidString, "status": "pending"]),
+                    .json(["id": coverID.uuidString, "status": "uploaded"]),
                     .json(["id": id.uuidString, "status": "pending"]),
                     .json(["id": id.uuidString, "status": "uploaded"]),
                     .json(["id": pageID]),
-                    .json(readbackJSON(title: note.title, sourceURL: source.absoluteString)),
+                    .json(readbackJSON(title: note.title, sourceURL: source.absoluteString).merging(["cover": hostedCover]) { _, new in new }),
                     .json(["results": children])
                 ]
             })
@@ -74,15 +83,48 @@ enum NotionPageWriterTests {
             TestCase.expectEqual(requests.filter { $0.url?.path == "/v1/pages" && $0.httpMethod == "POST" }.count, 2)
             TestCase.expectEqual(requests.filter { $0.httpMethod == "PATCH" || $0.httpMethod == "DELETE" }.count, 0)
             TestCase.expectEqual(requests[1].url?.path, "/v1/file_uploads")
-            TestCase.expectEqual(requests[2].url?.path, "/v1/file_uploads/\(id.uuidString.lowercased())/send")
+            TestCase.expectEqual(requests[2].url?.path, "/v1/file_uploads/\(coverID.uuidString.lowercased())/send")
             TestCase.expectEqual(requests[2].value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary="), true)
-            let created = try requestBody(requests[3])
+            TestCase.expectEqual(requests[2].httpBody?.range(of: coverJPEG) != nil, true)
+            let created = try requestBody(requests[5])
             TestCase.expectNil((created["properties"] as? [String: Any])?["AI 总结"])
             let blocks = created["children"] as? [[String: Any]]
-            TestCase.expectEqual(blocks?.map { $0["type"] as? String }, ["paragraph", "paragraph", "heading_2", "paragraph", "image", "paragraph"])
-            let image = blocks?[4]["image"] as? [String: Any]
+            TestCase.expectEqual(blocks?.map { $0["type"] as? String }, ["image", "paragraph", "paragraph", "heading_2", "paragraph", "image", "paragraph"])
+            let pageCover = created["cover"] as? [String: Any]
+            TestCase.expectEqual(pageCover?["type"] as? String, "file_upload")
+            TestCase.expectEqual((pageCover?["file_upload"] as? [String: String])?["id"], coverID.uuidString.lowercased())
+            let inlineCover = blocks?.first?["image"] as? [String: Any]
+            TestCase.expectEqual((inlineCover?["file_upload"] as? [String: String])?["id"], coverID.uuidString.lowercased())
+            let image = blocks?[5]["image"] as? [String: Any]
             let upload = image?["file_upload"] as? [String: String]
             TestCase.expectEqual(upload?["id"], id.uuidString.lowercased())
+        }
+
+        await TestCase.run("抖音收藏：缺少已上传的页面封面时不报告保存成功") {
+            let id = UUID(uuidString: "1ada77a4-959b-4845-b96d-945e8dfd9d65")!
+            let source = URL(string: "https://www.douyin.com/video/1234567890")!
+            let note = DouyinVideoNote(
+                title: "抖音原文", sourceURL: source, duration: 5,
+                transcript: [.init(seconds: 0, endSeconds: 5, text: "原文。")], frames: [],
+                coverJPEG: Data([0xff, 0xd8, 0xff, 0xd9])
+            )
+            let transport = RecordingNotionTransport(responses: [
+                .json(schemaJSON()),
+                .json(["id": id.uuidString, "status": "pending"]),
+                .json(["id": id.uuidString, "status": "uploaded"]),
+                .json(["id": "page-missing-cover"]),
+                .json(readbackJSON(title: note.title, sourceURL: source.absoluteString)),
+                .empty(statusCode: 200)
+            ])
+            do {
+                _ = try await NotionPageWriter(configuration: configuration(), transport: transport).writeDouyinVideo(note)
+                TestCase.expectEqual(true, false)
+            } catch let error as NotionPageWriterError {
+                TestCase.expectEqual(error, .verificationFailed)
+            }
+            let requests = await transport.requests
+            TestCase.expectEqual(requests.last?.httpMethod, "PATCH")
+            TestCase.expectEqual(requests.last?.url?.path, "/v1/pages/page-missing-cover")
         }
 
         await TestCase.run("抖音转录：创建超时时不重发写入或把历史页面当成本次结果") {

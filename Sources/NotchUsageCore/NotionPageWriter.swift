@@ -128,17 +128,25 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
         let properties = article.map { self.properties(for: $0, schema: schema) }
             ?? [schema.titleProperty: ["title": Self.richText(note.title)]]
 
+        let coverUploadID: UUID?
+        if let coverJPEG = note.coverJPEG {
+            coverUploadID = try await uploadJPEG(coverJPEG, filename: "douyin-cover.jpg")
+        } else {
+            coverUploadID = nil
+        }
         var uploads: [UUID] = []
         for (index, frame) in note.frames.enumerated() {
-            uploads.append(try await uploadDouyinFrame(frame, index: index))
+            uploads.append(try await uploadJPEG(frame.jpeg, filename: "douyin-frame-\(index + 1).jpg"))
         }
-        let blocks = note.notionBlocks(uploadIDs: uploads)
+        let blocks = note.notionBlocks(uploadIDs: uploads, coverUploadID: coverUploadID)
         let batches = stride(from: 0, to: blocks.count, by: 80).map { start in
             Array(blocks[start..<min(start + 80, blocks.count)])
         }
         let pageID: String
         do {
-            pageID = try await createPage(properties: properties, initialChildren: batches[0].map(Self.blockPayload))
+            pageID = try await createPage(
+                properties: properties, initialChildren: batches[0].map(Self.blockPayload), coverUploadID: coverUploadID
+            )
         } catch let error as NotionPageWriterError
             where error == .malformedResponse || error == .requestTimedOut || error == .transportFailed {
             throw NotionPageWriterError.videoCreateUnconfirmed
@@ -147,10 +155,18 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
             for batch in batches.dropFirst() {
                 try await append(batch, to: pageID)
             }
-            _ = try await verifyPage(
+            let page = try await verifyPage(
                 pageID: pageID, title: article?.metadata.title ?? note.title,
                 sourceURL: article?.metadata.sourceURL, schema: schema
             )
+            if coverUploadID != nil {
+                let cover = page.object["cover"] as? [String: Any]
+                let file = cover?["file"] as? [String: Any]
+                guard cover?["type"] as? String == "file", let url = file?["url"] as? String,
+                      CollectionURLValidation.isPublicHTTPSLink(url) else {
+                    throw NotionPageWriterError.verificationFailed
+                }
+            }
             guard try await readBlocks(pageID: pageID).map(canonicalReadbackBlock) == expected else {
                 throw NotionPageWriterError.verificationFailed
             }
@@ -161,8 +177,7 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
         }
     }
 
-    private func uploadDouyinFrame(_ frame: DouyinVideoFrame, index: Int) async throws -> UUID {
-        let filename = "douyin-frame-\(index + 1).jpg"
+    private func uploadJPEG(_ jpeg: Data, filename: String) async throws -> UUID {
         let created = try await send(
             method: "POST", path: "/v1/file_uploads",
             body: ["mode": "single_part", "filename": filename, "content_type": "image/jpeg"]
@@ -174,7 +189,7 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
 
         let boundary = UUID().uuidString
         var payload = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: image/jpeg\r\n\r\n".utf8)
-        payload.append(frame.jpeg)
+        payload.append(jpeg)
         payload.append(Data("\r\n--\(boundary)--\r\n".utf8))
         let sent = try await send(
             method: "POST", path: "/v1/file_uploads/\(id.uuidString.lowercased())/send",
@@ -274,7 +289,8 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
         properties: [String: Any],
         initialChildren: [[String: Any]]?,
         iconURL: URL? = nil,
-        coverURL: URL? = nil
+        coverURL: URL? = nil,
+        coverUploadID: UUID? = nil
     ) async throws -> String {
         var body: [String: Any] = [
             "parent": ["type": "data_source_id", "data_source_id": configuration.dataSourceID],
@@ -283,7 +299,9 @@ public struct NotionPageWriter: NotionPageWriting, NotionSchemaClient, Sendable 
         if let iconURL {
             body["icon"] = ["type": "external", "external": ["url": iconURL.absoluteString]]
         }
-        if let coverURL {
+        if let coverUploadID {
+            body["cover"] = ["type": "file_upload", "file_upload": ["id": coverUploadID.uuidString.lowercased()]]
+        } else if let coverURL {
             body["cover"] = ["type": "external", "external": ["url": coverURL.absoluteString]]
         }
         if let initialChildren {

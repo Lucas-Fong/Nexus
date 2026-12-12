@@ -59,6 +59,17 @@ enum DouyinVideoTests {
             TestCase.expectEqual(audio.previewDetails, "00:12")
         }
 
+        TestCase.run("抖音收藏：修改收藏标题时保留原封面") {
+            let coverJPEG = Data([0xff, 0xd8, 0xff, 0xd9])
+            let note = DouyinVideoNote(
+                title: "原视频", sourceURL: nil, duration: 12, transcript: [],
+                frames: [], coverJPEG: coverJPEG
+            )
+            let edited = note.withTitle("新标题")
+            TestCase.expectEqual(edited.title, "新标题")
+            TestCase.expectEqual(edited.coverJPEG, coverJPEG)
+        }
+
         TestCase.run("抖音转录：跟随句末标点和时间分句，保留原话") {
             let paragraphs = DouyinVideoNote.paragraphs(from: [
                 .init(seconds: 0, endSeconds: 1, text: "第一句，"),
