@@ -74,7 +74,7 @@ enum DouyinVideoTests {
             ]
             let aligned = DouyinTranscriptAlignment.fillMissingTimes(in: note, using: reference)
             TestCase.expectEqual(aligned.map(\.text), note.map(\.text))
-            TestCase.expectEqual(aligned.map(\.timeLabel), ["00:00", "≈00:04", nil, "≈00:09"])
+            TestCase.expectEqual(aligned.map(\.timeLabel), ["00:00", "00:04", nil, "00:09"])
             TestCase.expectEqual(aligned[1].seconds, 4.1)
         }
 
