@@ -82,7 +82,7 @@ public struct CollectionDropPresentation: Equatable, Sendable {
             detail = ""
         case let .clipboardRouteDisabled(route):
             title = "\(route.title)的粘贴分流已关闭"
-            detail = "可在「功能入口 → 粘贴」开启"
+            detail = route == .douyin ? "可在「网页收藏 → 抖音转录」开启" : "可在「功能入口 → 粘贴」开启"
         case .readyTask:
             title = "松开识别为待办"
             detail = "文字会发送给已配置的模型，图片原图留在本机"

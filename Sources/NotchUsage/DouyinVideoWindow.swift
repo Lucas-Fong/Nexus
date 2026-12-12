@@ -24,10 +24,10 @@ final class DouyinVideoWindow {
         model = DouyinVideoModel(configurationStore: configurationStore)
     }
 
-    func show(pastedShare: String) {
+    func show(pastedShare: String, defaultSpeechMode: DouyinSpeechMode) {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        model.acceptPastedShare(pastedShare)
+        model.acceptPastedShare(pastedShare, defaultSpeechMode: defaultSpeechMode)
     }
 }
 
@@ -61,7 +61,7 @@ private final class DouyinVideoModel: ObservableObject {
     var sourceURL: URL? { DouyinVideoLink.parse(shareText) }
     var canSave: Bool { note != nil && pageURL == nil && stage == nil && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    func acceptPastedShare(_ text: String) {
+    func acceptPastedShare(_ text: String, defaultSpeechMode: DouyinSpeechMode) {
         guard let link = DouyinVideoLink.parse(text) else { return }
         if stage != nil {
             if link != sourceURL {
@@ -69,9 +69,13 @@ private final class DouyinVideoModel: ObservableObject {
             }
             return
         }
-        if link == sourceURL, note != nil { return }
+        if link == sourceURL, note != nil {
+            speechMode = defaultSpeechMode
+            return
+        }
         shareText = text
-        start(sourceURL: link, videoURL: nil)
+        speechMode = defaultSpeechMode
+        if !speechMode.isCloud { start(sourceURL: link, videoURL: nil) }
     }
 
     private func resetPreview() {

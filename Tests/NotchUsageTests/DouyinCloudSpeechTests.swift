@@ -4,6 +4,72 @@ import NotchUsageCore
 @MainActor
 enum DouyinCloudSpeechTests {
     static func run() async {
+        TestCase.run("抖音属于网页收藏，旧工作台配置默认使用本机普通话") {
+            var preferences = PopupWorkspacePreferences()
+            let original = try JSONEncoder().encode(preferences)
+            var legacy = try JSONSerialization.jsonObject(with: original) as! [String: Any]
+            legacy.removeValue(forKey: "douyinSpeechMode")
+            let decoded = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: JSONSerialization.data(withJSONObject: legacy))
+            TestCase.expectEqual(decoded.douyinSpeechMode, .mandarin)
+            preferences.douyinSpeechMode = .doubao
+            let saved = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: JSONEncoder().encode(preferences))
+            TestCase.expectEqual(saved.douyinSpeechMode, .doubao)
+            preferences.pasteRouting.collection = false
+            TestCase.expectEqual(preferences.pasteRouting.disabledRoute(for: .douyin), .collection)
+            TestCase.expectNil(preferences.pasteRouting.disabledRoute(for: .tasks))
+            preferences.pasteRouting.collection = true
+            preferences.pasteRouting.douyin = false
+            TestCase.expectEqual(preferences.pasteRouting.disabledRoute(for: .douyin), .douyin)
+            TestCase.expectEqual(CollectionDropPresentation(.clipboardRouteDisabled(.douyin)).detail, "可在「网页收藏 → 抖音转录」开启")
+            TestCase.expectNil(preferences.pasteRouting.disabledRoute(for: .collection))
+        }
+
+        TestCase.run("旧版云端转录配置仍能读取，豆包凭证可独立保存") {
+            let legacy = Data(#"{"qwenKey":"a-test","qwenRegion":"beijing","tencentAppID":"42","tencentSecretID":"fixtureId","tencentSecretKey":"secret-fixture"}"#.utf8)
+            var config = try JSONDecoder().decode(DouyinSpeechConfiguration.self, from: legacy)
+            TestCase.expectNil(try? config.route(for: .doubao))
+            config.doubaoAPIKey = "fixture-key"
+            let saved = try JSONDecoder().decode(DouyinSpeechConfiguration.self, from: JSONEncoder().encode(config))
+            TestCase.expectEqual(saved.doubaoAPIKey, "fixture-key")
+            TestCase.expectEqual(try saved.route(for: .doubao).mode, .doubao)
+            TestCase.expectEqual(try saved.route(for: .qwen).mode, .qwen)
+            TestCase.expectEqual(try saved.route(for: .tencent).mode, .tencent)
+        }
+
+        await TestCase.run("豆包极速版直接发送完整 WAV，返回带时间戳的原文") {
+            let wav = wavFixture(seconds: 6)
+            let fixture = SpeechFixture([
+                (200, #"{"result":{"text":"保留这是原话。","utterances":[{"start_time":1250,"end_time":2900,"text":"保留这是原话。"}]}}"#)
+            ], providerStatus: "20000000")
+            let client = DouyinCloudSpeechClient(send: fixture.send)
+            let result = try await client.transcribe(wav, duration: 6, using: .doubao(apiKey: "fixture-key", legacyAppID: nil))
+            TestCase.expectEqual(result, [.init(seconds: 1.25, endSeconds: 2.9, text: "保留这是原话。")])
+            let requests = await fixture.requests
+            guard let request = requests.first else { throw URLError(.badServerResponse) }
+            TestCase.expectEqual(request.url?.absoluteString, "https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash")
+            TestCase.expectEqual(request.value(forHTTPHeaderField: "X-Api-Key"), "fixture-key")
+            TestCase.expectEqual(request.value(forHTTPHeaderField: "X-Api-Resource-Id"), "volc.bigasr.auc_turbo")
+            let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
+            TestCase.expectEqual((body?["audio"] as? [String: String])?["data"], wav.base64EncodedString())
+            TestCase.expectEqual((body?["request"] as? [String: Any])?["show_utterances"] as? Bool, true)
+            TestCase.expectEqual((body?["request"] as? [String: Any])?["enable_ddc"] as? Bool, false)
+        }
+
+        await TestCase.run("豆包极速版不把 HTTP 200 的服务错误当作成功") {
+            let fixture = SpeechFixture([(200, "{}")], providerStatus: "55000031")
+            do {
+                _ = try await DouyinCloudSpeechClient(send: fixture.send).transcribe(
+                    Data([1]), duration: 1, using: .doubao(apiKey: "fixture-token", legacyAppID: "123")
+                )
+                TestCase.expectEqual(true, false)
+            } catch DouyinCloudSpeechError.serviceRejected(.doubao, 55000031) {
+                let request = await fixture.requests.first
+                TestCase.expectEqual(request?.value(forHTTPHeaderField: "X-Api-App-Key"), "123")
+                TestCase.expectEqual(request?.value(forHTTPHeaderField: "X-Api-Access-Key"), "fixture-token")
+                TestCase.expectNil(request?.value(forHTTPHeaderField: "X-Api-Key"))
+            }
+        }
+
         let qwenEndpoints: [(DouyinQwenRegion, String)] = [
             (.beijing, "dashscope.aliyuncs.com"),
             (.qwenPlatform, "maas.qianwenaiapi.com")
@@ -238,11 +304,13 @@ enum DouyinCloudSpeechTests {
 private actor SpeechFixture {
     private var responses: [(Int, String)]
     private let contentTypes: [String]
+    private let providerStatus: String?
     private(set) var requests: [URLRequest] = []
 
-    init(_ responses: [(Int, String)], contentTypes: [String] = []) {
+    init(_ responses: [(Int, String)], contentTypes: [String] = [], providerStatus: String? = nil) {
         self.responses = responses
         self.contentTypes = contentTypes
+        self.providerStatus = providerStatus
     }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
@@ -250,7 +318,8 @@ private actor SpeechFixture {
         guard !responses.isEmpty, let url = request.url else { throw URLError(.badServerResponse) }
         let (code, body) = responses.removeFirst()
         let index = requests.count - 1
-        let headers = ["Content-Type": contentTypes.indices.contains(index) ? contentTypes[index] : "application/json"]
+        var headers = ["Content-Type": contentTypes.indices.contains(index) ? contentTypes[index] : "application/json"]
+        headers["X-Api-Status-Code"] = providerStatus
         let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: headers)!
         return (Data(body.utf8), response)
     }

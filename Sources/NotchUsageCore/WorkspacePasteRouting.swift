@@ -31,6 +31,11 @@ public struct WorkspacePasteRouting: Codable, Equatable, Sendable {
 
     public init() {}
 
+    public func disabledRoute(for route: WorkspacePasteRoute) -> WorkspacePasteRoute? {
+        if route == .douyin, !collection { return .collection }
+        return self[route] ? nil : route
+    }
+
     public subscript(route: WorkspacePasteRoute) -> Bool {
         get {
             switch route {

@@ -1,7 +1,7 @@
 import Foundation
 
-public enum DouyinSpeechMode: String, CaseIterable, Identifiable, Sendable {
-    case mandarin, english, qwenAudioFlash, qwen, tencent
+public enum DouyinSpeechMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case mandarin, english, qwenAudioFlash, qwen, doubao, tencent
 
     public var id: Self { self }
 
@@ -11,12 +11,13 @@ public enum DouyinSpeechMode: String, CaseIterable, Identifiable, Sendable {
         case .english: "本机 · 英文"
         case .qwenAudioFlash: "千问 · Audio 3.0 Flash"
         case .qwen: "千问 · 录音文件版"
+        case .doubao: "豆包语音 · 极速版"
         case .tencent: "腾讯云 · 极速版"
         }
     }
 
     public var usesQwen: Bool { self == .qwenAudioFlash || self == .qwen }
-    public var isCloud: Bool { usesQwen || self == .tencent }
+    public var isCloud: Bool { usesQwen || self == .doubao || self == .tencent }
 
     public var noteLabel: String {
         switch self {
@@ -24,6 +25,7 @@ public enum DouyinSpeechMode: String, CaseIterable, Identifiable, Sendable {
         case .english: "本机英文语音转录"
         case .qwenAudioFlash: "千问 Audio 3.0 Flash 语音转录"
         case .qwen: "千问云端语音转录"
+        case .doubao: "豆包语音转录"
         case .tencent: "腾讯云语音转录"
         }
     }
@@ -57,6 +59,7 @@ public enum DouyinSpeechRoute: Sendable {
     case onDevice(english: Bool)
     case qwenAudioFlash(apiKey: String, region: DouyinQwenRegion)
     case qwen(apiKey: String, region: DouyinQwenRegion)
+    case doubao(apiKey: String, legacyAppID: String?)
     case tencent(appID: String, secretID: String, secretKey: String)
 
     public var mode: DouyinSpeechMode {
@@ -64,6 +67,7 @@ public enum DouyinSpeechRoute: Sendable {
         case .onDevice(let english): english ? .english : .mandarin
         case .qwenAudioFlash: .qwenAudioFlash
         case .qwen: .qwen
+        case .doubao: .doubao
         case .tencent: .tencent
         }
     }
@@ -72,6 +76,8 @@ public enum DouyinSpeechRoute: Sendable {
 public struct DouyinSpeechConfiguration: Codable, Sendable {
     public var qwenKey = ""
     public var qwenRegion: DouyinQwenRegion = .beijing
+    public var doubaoAPIKey: String?
+    public var doubaoLegacyAppID: String?
     public var tencentAppID = ""
     public var tencentSecretID = ""
     public var tencentSecretKey = ""
@@ -88,6 +94,13 @@ public struct DouyinSpeechConfiguration: Codable, Sendable {
             return mode == .qwenAudioFlash
                 ? .qwenAudioFlash(apiKey: key, region: qwenRegion)
                 : .qwen(apiKey: key, region: qwenRegion)
+        case .doubao:
+            let key = doubaoAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let appID = doubaoLegacyAppID?.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard Self.isCredential(key),
+                  appID.map({ $0.range(of: #"^[0-9]{1,20}$"#, options: .regularExpression) != nil }) ?? true
+            else { throw DouyinCloudSpeechError.notConfigured(mode) }
+            return .doubao(apiKey: key, legacyAppID: appID)
         case .tencent:
             let app = tencentAppID.trimmingCharacters(in: .whitespacesAndNewlines)
             let id = tencentSecretID.trimmingCharacters(in: .whitespacesAndNewlines)

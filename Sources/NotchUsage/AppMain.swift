@@ -816,15 +816,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showClipboardCollectionStatus(.clipboardEmpty)
             return
         }
-        guard workspacePreferences.pasteRouting[intent.route] else {
-            showClipboardCollectionStatus(.clipboardRouteDisabled(intent.route))
+        if let disabled = workspacePreferences.pasteRouting.disabledRoute(for: intent.route) {
+            showClipboardCollectionStatus(.clipboardRouteDisabled(disabled))
             return
         }
 
         switch intent {
         case let .douyin(shareText):
+            guard workspacePreferences.webCollectionEnabled else {
+                showClipboardCollectionStatus(.clipboardNotConfigured)
+                return
+            }
             overlay.dismissCardAfterAction()
-            douyinVideoWindow.show(pastedShare: shareText)
+            douyinVideoWindow.show(pastedShare: shareText, defaultSpeechMode: workspacePreferences.douyinSpeechMode)
         case let .content(.httpsURL(url)):
             let validator = CollectionDropMachine(
                 isCollectionEnabled: { [weak self] in self?.workspacePreferences.webCollectionEnabled ?? false },

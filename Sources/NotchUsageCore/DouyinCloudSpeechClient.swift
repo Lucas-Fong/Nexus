@@ -61,6 +61,8 @@ public struct DouyinCloudSpeechClient: Sendable {
             }
         case .qwen(let apiKey, let region):
             segments = try await qwen(audio: audio, apiKey: apiKey, region: region)
+        case .doubao(let apiKey, let legacyAppID):
+            segments = try await doubao(audio: audio, apiKey: apiKey, legacyAppID: legacyAppID)
         case .tencent(let appID, let secretID, let secretKey):
             segments = try await tencent(audio: audio, appID: appID, secretID: secretID, secretKey: secretKey)
         case .onDevice:
@@ -203,6 +205,42 @@ public struct DouyinCloudSpeechClient: Sendable {
         }
     }
 
+    private func doubao(audio: Data, apiKey: String, legacyAppID: String?) async throws -> [TimedSentence] {
+        let endpoint = URL(string: "https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash")!
+        var request = URLRequest(url: endpoint, timeoutInterval: 180)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("volc.bigasr.auc_turbo", forHTTPHeaderField: "X-Api-Resource-Id")
+        request.setValue(UUID().uuidString, forHTTPHeaderField: "X-Api-Request-Id")
+        request.setValue("-1", forHTTPHeaderField: "X-Api-Sequence")
+        if let legacyAppID {
+            request.setValue(legacyAppID, forHTTPHeaderField: "X-Api-App-Key")
+            request.setValue(apiKey, forHTTPHeaderField: "X-Api-Access-Key")
+        } else {
+            request.setValue(apiKey, forHTTPHeaderField: "X-Api-Key")
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "user": ["uid": "nexus"],
+            "audio": ["data": audio.base64EncodedString(), "format": "wav"],
+            "request": [
+                "model_name": "bigmodel", "enable_punc": true, "enable_ddc": false, "show_utterances": true,
+            ],
+        ])
+        let (data, response) = try await checkedResponse(request, mode: .doubao)
+        guard let code = response.value(forHTTPHeaderField: "X-Api-Status-Code").flatMap(Int.init) else {
+            throw DouyinCloudSpeechError.invalidResponse(.doubao)
+        }
+        if code == 20_000_003 { return [] }
+        guard code == 20_000_000 else { throw DouyinCloudSpeechError.serviceRejected(.doubao, code) }
+        let result = try decode(DoubaoRecognition.self, from: data, mode: .doubao).result
+        guard !result.utterances.isEmpty || result.text.isEmpty else {
+            throw DouyinCloudSpeechError.invalidResponse(.doubao)
+        }
+        return result.utterances.map {
+            TimedSentence(start: $0.startTime / 1000, end: $0.endTime / 1000, text: $0.text)
+        }
+    }
+
     private func request(_ request: URLRequest, mode: DouyinSpeechMode) async throws -> Data {
         try await checkedResponse(request, mode: mode).0
     }
@@ -277,6 +315,19 @@ struct TimedSentence {
     let start: Double
     let end: Double
     let text: String
+}
+
+private struct DoubaoRecognition: Decodable {
+    struct Result: Decodable {
+        struct Utterance: Decodable {
+            let text: String
+            let startTime: Double
+            let endTime: Double
+        }
+        let text: String
+        let utterances: [Utterance]
+    }
+    let result: Result
 }
 
 private struct QwenPolicyResponse: Decodable {

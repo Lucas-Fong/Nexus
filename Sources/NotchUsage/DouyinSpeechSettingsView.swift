@@ -12,6 +12,7 @@ struct DouyinSpeechSettingsView: View {
     @State private var secretID = ""
     @State private var secretKey = ""
     @State private var isConfigured = false
+    @State private var usesLegacyDoubao = false
     @State private var error: String?
 
     var body: some View {
@@ -29,6 +30,17 @@ struct DouyinSpeechSettingsView: View {
                 Text(mode == .qwenAudioFlash
                     ? "选择创建 Key 的平台。此模型单次最多处理 5 分钟，Nexus 会自动切分较长的音轨。"
                     : "选择创建 Key 的平台和地域。音轨会在所选服务的临时存储中保留至多 48 小时。")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else if mode == .doubao {
+                Toggle("使用旧版控制台凭证", isOn: $usesLegacyDoubao)
+                if usesLegacyDoubao {
+                    TextField("App ID", text: $appID)
+                    SecureField("Access Token", text: $apiKey)
+                } else {
+                    SecureField("豆包语音 API Key", text: $apiKey)
+                }
+                Link("豆包语音接入指南", destination: URL(string: "https://docs.volcengine.com/docs/doubao-voice/recording-file-recognition-lite-http?lang=zh")!)
+                Text("请在火山引擎开通录音文件识别极速版。")
                     .font(.callout).foregroundStyle(.secondary)
             } else {
                 TextField("腾讯云 APPID", text: $appID)
@@ -49,7 +61,7 @@ struct DouyinSpeechSettingsView: View {
                 Button("关闭") { dismiss() }
                 Button("保存凭证") { update(remove: false) }
                     .buttonStyle(.borderedProminent)
-                    .disabled(mode.usesQwen ? apiKey.isEmpty : appID.isEmpty || secretID.isEmpty || secretKey.isEmpty)
+                    .disabled(!canSave)
             }
         }
         .textFieldStyle(.roundedBorder)
@@ -59,11 +71,20 @@ struct DouyinSpeechSettingsView: View {
             do {
                 let configuration = try store.load()
                 region = configuration.qwenRegion
+                if mode == .doubao {
+                    usesLegacyDoubao = configuration.doubaoLegacyAppID != nil
+                }
                 isConfigured = (try? configuration.route(for: mode)) != nil
             } catch {
                 self.error = "无法读取本机的转录服务凭证。"
             }
         }
+    }
+
+    private var canSave: Bool {
+        if mode.usesQwen { return !apiKey.isEmpty }
+        if mode == .doubao { return !apiKey.isEmpty && (!usesLegacyDoubao || !appID.isEmpty) }
+        return !appID.isEmpty && !secretID.isEmpty && !secretKey.isEmpty
     }
 
     private var qwenKeyGuide: URL {
@@ -84,6 +105,10 @@ struct DouyinSpeechSettingsView: View {
             if mode.usesQwen {
                 configuration.qwenRegion = region
                 configuration.qwenKey = remove ? "" : apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if mode == .doubao {
+                configuration.doubaoAPIKey = remove ? nil : apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                configuration.doubaoLegacyAppID = remove || !usesLegacyDoubao
+                    ? nil : appID.trimmingCharacters(in: .whitespacesAndNewlines)
             } else {
                 configuration.tencentAppID = remove ? "" : appID.trimmingCharacters(in: .whitespacesAndNewlines)
                 configuration.tencentSecretID = remove ? "" : secretID.trimmingCharacters(in: .whitespacesAndNewlines)

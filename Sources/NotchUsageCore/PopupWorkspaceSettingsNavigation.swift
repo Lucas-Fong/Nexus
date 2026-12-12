@@ -152,7 +152,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .tickTick: "管理 Open API 连接、默认清单和工作台任务。"
         case .calendar: "选择 macOS 本地日历或企业微信，在工作台查看下一场日程。"
         case .paste: "设置工作台粘贴按钮如何处理文本、图片和链接。"
-        case .collection: "开启网页收藏并选择保存去向。"
+        case .collection: "设置网页收藏去向、抖音转录与图片转存。"
         case .notes: "设置笔记和会议纪要的保存去向与全局快捷键。"
         case .quickCapture: "选择速记的保存去向和保存快捷键。"
         case .notion: "管理 Notion 账号和各功能的保存去向。"
