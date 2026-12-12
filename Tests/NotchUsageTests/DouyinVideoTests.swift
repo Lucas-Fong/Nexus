@@ -20,6 +20,24 @@ enum DouyinVideoTests {
             TestCase.expectEqual(DouyinVideoLink.parse(share)?.absoluteString, "https://v.douyin.com/sample_12/")
         }
 
+        TestCase.run("抖音转录：从个人页弹出的收藏作品提取视频直链") {
+            let modal = "https://www.douyin.com/user/self?from_tab_name=main&modal_id=7702846766564146063&showTab=favorite_collection"
+            let expected = "https://www.douyin.com/video/7702846766564146063"
+            TestCase.expectEqual(DouyinVideoLink.parse(modal)?.absoluteString, expected)
+            TestCase.expectEqual(
+                DouyinVideoLink.parse(modal.replacingOccurrences(of: "&", with: #"\&"#))?.absoluteString, expected
+            )
+            TestCase.expectEqual(WorkspacePasteIntent.resolve(rawText: modal, readIncoming: { nil }), .douyin(modal))
+            TestCase.expectEqual(
+                DouyinVideoLink.parse("https://www.douyin.com/user/MS4wLjAB?modal_id=7702846766564146063")?.absoluteString,
+                expected
+            )
+            TestCase.expectNil(DouyinVideoLink.parse("https://www.douyin.com/user/self?modal_id=abc"))
+            TestCase.expectNil(DouyinVideoLink.parse(modal + "&modal_id=7716073331531177960"))
+            TestCase.expectNil(DouyinVideoLink.parse(modal.replacingOccurrences(of: "www.douyin.com", with: "douyin.com.example.org")))
+            TestCase.expectNil(DouyinVideoLink.parse(modal.replacingOccurrences(of: "/user/self", with: "/login")))
+        }
+
         TestCase.run("抖音转录：使用作品标题，保留原文标点并去掉平台后缀和话题") {
             TestCase.expectEqual(
                 DouyinVideoLink.workTitle("为什么练不壮，却能变强 #力量训练 #健身干货 - 抖音"),

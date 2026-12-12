@@ -4,6 +4,7 @@ public enum DouyinVideoLink {
     public static func parse(_ shareText: String) -> URL? {
         let pattern = #"https?://[^\s<>"，。；！、【】（）「」]+"#
         let text = shareText.replacingOccurrences(of: #"\://"#, with: "://")
+            .replacingOccurrences(of: #"\&"#, with: "&")
         for match in text.ranges(of: pattern) {
             let value = text[match].trimmingCharacters(in: CharacterSet(charactersIn: ".,;!)]}"))
             guard let url = URL(string: value) else { continue }
@@ -17,11 +18,21 @@ public enum DouyinVideoLink {
     }
 
     public static func canonical(_ url: URL) -> URL? {
+        guard isPageURL(url) else { return nil }
         var parts = url.path.split(separator: "/")
-        if parts.first == "share" { parts.removeFirst() }
-        guard isPageURL(url), parts.count == 2, parts[0] == "video",
-              parts[1].range(of: #"^[0-9]{8,24}$"#, options: .regularExpression) != nil else { return nil }
-        return URL(string: "https://www.douyin.com/video/\(parts[1])")
+        let videoID: String?
+        if parts.count == 2, parts[0] == "user" {
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let modalIDs = items.filter { $0.name == "modal_id" }
+            guard modalIDs.count == 1 else { return nil }
+            videoID = modalIDs[0].value
+        } else {
+            if parts.first == "share" { parts.removeFirst() }
+            guard parts.count == 2, parts[0] == "video" else { return nil }
+            videoID = String(parts[1])
+        }
+        guard let videoID, videoID.range(of: #"\A[0-9]{8,24}\z"#, options: .regularExpression) != nil else { return nil }
+        return URL(string: "https://www.douyin.com/video/\(videoID)")
     }
 
     public static func workTitle(_ value: String?) -> String? {

@@ -308,6 +308,11 @@ private struct DouyinVideoView: View {
                             .disabled(model.sourceURL == nil || model.stage != nil)
                     }
                 }
+                if model.sourceURL == nil, !model.shareText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text("请粘贴抖音作品链接，可在作品的「分享」菜单复制。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             if let stage = model.stage, model.isProcessing {
                 HStack(spacing: 9) {
