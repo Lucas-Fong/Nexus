@@ -10,9 +10,6 @@ struct WorkspaceStatusDetail {
 extension WorkspaceAIChatStatus {
     var indicator: some View {
         HStack(spacing: 4) {
-            Circle()
-                .fill(connection.color)
-                .frame(width: 6, height: 6)
             ZStack {
                 if let symbol = activity.symbol {
                     Image(systemName: symbol)
@@ -22,6 +19,9 @@ extension WorkspaceAIChatStatus {
                 }
             }
             .frame(width: 11, height: 12)
+            Circle()
+                .fill(connection.color)
+                .frame(width: 6, height: 6)
         }
         .contentShape(Rectangle())
         .help(detail)
