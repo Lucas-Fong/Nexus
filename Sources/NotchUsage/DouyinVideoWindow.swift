@@ -24,6 +24,14 @@ final class DouyinVideoWindow {
         model = DouyinVideoModel(configurationStore: configurationStore)
     }
 
+    func showQwenAudioSettings() {
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        guard model.stage == nil else { return }
+        model.speechMode = .qwenAudioFlash
+        model.serviceSettings = .qwenAudioFlash
+    }
+
     func show() {
         if model.shareText.isEmpty, let clipboard = NSPasteboard.general.string(forType: .string),
            DouyinVideoLink.parse(clipboard) != nil {

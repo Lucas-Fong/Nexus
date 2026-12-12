@@ -332,6 +332,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu(title: "Nexus")
         addQuickCaptureItem(to: menu)
         addDouyinVideoItem(to: menu)
+        let speechSettings = menu.addItem(
+            withTitle: "千问转录设置…",
+            action: #selector(openQwenSpeechSettings),
+            keyEquivalent: ""
+        )
+        speechSettings.target = self
         let settings = menu.addItem(
             withTitle: "配置弹出工作台…",
             action: #selector(openPopupWorkspaceSettingsFromMenu),
@@ -364,6 +370,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openDouyinVideoWindow() {
         douyinVideoWindow.show()
+    }
+
+    @objc private func openQwenSpeechSettings() {
+        douyinVideoWindow.showQwenAudioSettings()
     }
 
     private func configureStatusItem() {
