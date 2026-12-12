@@ -151,6 +151,22 @@ enum DouyinCloudSpeechTests {
             TestCase.expectEqual(clips.map(\.count), [44 + 170 * 32000, 44 + 170 * 32000])
         }
 
+        await TestCase.run("抖音云端转录：后段失败提示前段已经提交，并且只发出一次失败请求") {
+            let server = SpeechFixture([
+                (200, #"{"output":{"sentence":{"sentence_id":1,"begin_time":1000,"end_time":2000,"text":"第一段。","sentence_end":true},"text":"第一段。"}} "#),
+                (429, "")
+            ])
+            let route = DouyinSpeechRoute.qwenAudioFlash(apiKey: "fixture-key", region: .qwenPlatform)
+            do {
+                _ = try await DouyinCloudSpeechClient(send: server.send).transcribe(wavFixture(seconds: 212), duration: 212, using: route)
+                TestCase.expectEqual(true, false)
+            } catch DouyinCloudSpeechError.qwenClipFailed(let index, let count, _) {
+                TestCase.expectEqual(index, 2)
+                TestCase.expectEqual(count, 2)
+                TestCase.expectEqual(await server.requests.count, 2)
+            }
+        }
+
         await TestCase.run("抖音云端转录：充值后若免费额度开关仍阻止调用，提示具体原因") {
             let server = SpeechFixture([(403, #"{"code":"AllocationQuota.FreeTierOnly"}"#)])
             let route = DouyinSpeechRoute.qwenAudioFlash(apiKey: "fixture-key", region: .qwenPlatform)

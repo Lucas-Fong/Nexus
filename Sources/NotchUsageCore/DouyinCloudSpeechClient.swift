@@ -7,6 +7,7 @@ public enum DouyinCloudSpeechError: LocalizedError {
     case serviceRejected(DouyinSpeechMode, Int)
     case invalidResponse(DouyinSpeechMode)
     case qwenFreeQuotaOnly
+    case qwenClipFailed(index: Int, count: Int, reason: String)
     case taskFailed
     case timedOut
 
@@ -17,6 +18,8 @@ public enum DouyinCloudSpeechError: LocalizedError {
         case .serviceRejected(let mode, let code): "\(mode.title)返回错误 \(code)。请检查凭证、服务开通状态和余额。"
         case .invalidResponse(let mode): "\(mode.title)没有返回可用的时间戳转录。"
         case .qwenFreeQuotaOnly: "该模型的免费额度已用尽。可在千问权益页关闭「用尽即停」，再使用账户余额。"
+        case .qwenClipFailed(let index, let count, let reason):
+            "第 \(index)/\(count) 段失败。\(reason)已完成片段尚未保存，重新提取会从第一段提交。"
         case .taskFailed: "千问未能完成这次转录。请检查服务状态或换用其他转录方式。"
         case .timedOut: "等待千问转录超时。云端任务可能仍在运行。"
         }

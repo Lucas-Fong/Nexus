@@ -30,11 +30,17 @@ enum DouyinQwenAudioFlash {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("enable", forHTTPHeaderField: "X-DashScope-SSE")
             request.httpBody = body
-            let (data, response) = try await send(request)
             let duration = Double(range.count) / Double(DouyinCloudAudio.sampleRate)
             let offset = Double(range.lowerBound) / Double(DouyinCloudAudio.sampleRate)
-            let clipTranscript = try parse(data, isEventStream: response.mimeType?.lowercased() == "text/event-stream", duration: duration)
-            transcript += clipTranscript.map { .init(start: $0.start + offset, end: $0.end + offset, text: $0.text) }
+            do {
+                let (data, response) = try await send(request)
+                let clipTranscript = try parse(data, isEventStream: response.mimeType?.lowercased() == "text/event-stream", duration: duration)
+                transcript += clipTranscript.map { .init(start: $0.start + offset, end: $0.end + offset, text: $0.text) }
+            } catch where index > 0 {
+                try Task.checkCancellation()
+                let reason = (error as? DouyinCloudSpeechError)?.localizedDescription ?? "连接千问服务失败。"
+                throw DouyinCloudSpeechError.qwenClipFailed(index: index + 1, count: ranges.count, reason: reason)
+            }
         }
         return transcript
     }
