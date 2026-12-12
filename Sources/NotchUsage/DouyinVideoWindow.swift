@@ -308,7 +308,7 @@ private struct DouyinVideoView: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 HStack {
-                    Text("时长 \(DouyinVideoNote.timeLabel(note.duration)) · \(note.frames.count) 张画面 · \(note.speechMode.noteLabel)")
+                    Text("视频时长 \(DouyinVideoNote.timeLabel(note.duration.rounded())) · \(note.frames.count) 张截图 · \(note.speechMode.noteLabel)")
                         .foregroundStyle(.secondary)
                     Spacer()
                     if let pageURL = model.pageURL {
@@ -355,13 +355,13 @@ private struct DouyinVideoView: View {
                     let frame = note.frames[index]
                     if let image = NSImage(data: frame.jpeg) {
                         VStack(alignment: .leading, spacing: 5) {
+                            Text("截图取自 \(DouyinVideoNote.timeLabel(frame.seconds))")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
                             Image(nsImage: image)
                                 .resizable()
                                 .scaledToFit()
                                 .frame(maxHeight: 240)
-                            Text(frame.caption)
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
                         }
                         .padding(.leading, 43)
                     }
