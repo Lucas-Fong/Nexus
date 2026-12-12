@@ -1218,7 +1218,7 @@ struct UsageCardView: View {
         let presentation = CollectionDropPresentation(state, queueProgress: collectionStatusModel.queueProgress)
         let fontSize = collectionStatusModel.fontApplication.map { preferences.fontSize(for: $0) } ?? .standard
         return HStack(spacing: 7) {
-            if case .submitting = state {
+            if state.showsProgressIndicator {
                 ProgressView()
                     .controlSize(.small)
             } else {
@@ -1243,28 +1243,28 @@ struct UsageCardView: View {
 
     private func collectionStatusSymbol(for state: CollectionDropState) -> String {
         switch state {
-        case .submitted, .savedToNotion, .savedToFeishu, .taskAdded:
+        case .submitted, .savedToNotion, .savedToFeishu, .taskAdded, .transcriptionReady:
             "checkmark.circle.fill"
         case .savedLinkOnly, .failed, .failedWithMessage, .unconfirmed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled:
             "exclamationmark.triangle.fill"
-        case .taskInputUnavailable, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
+        case .taskInputUnavailable, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed, .transcriptionFailed:
             "exclamationmark.triangle.fill"
         case .readyTask, .recognizingTask:
             "sparkles"
-        case .idle, .ready, .notConfigured, .invalidLink, .submitting:
+        case .idle, .ready, .notConfigured, .invalidLink, .submitting, .transcribing:
             "link"
         }
     }
 
     private func collectionStatusColor(for state: CollectionDropState) -> Color {
         switch state {
-        case .submitted, .savedToNotion, .savedToFeishu, .taskAdded:
+        case .submitted, .savedToNotion, .savedToFeishu, .taskAdded, .transcriptionReady:
             .green
         case .savedLinkOnly, .failed, .failedWithMessage, .unconfirmed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled:
             .orange
-        case .taskInputUnavailable, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
+        case .taskInputUnavailable, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed, .transcriptionFailed:
             .orange
-        case .idle, .ready, .readyTask, .recognizingTask, .notConfigured, .invalidLink, .submitting:
+        case .idle, .ready, .readyTask, .recognizingTask, .notConfigured, .invalidLink, .submitting, .transcribing:
             .secondary
         }
     }

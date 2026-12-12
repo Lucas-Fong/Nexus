@@ -3,6 +3,16 @@ import NotchUsageCore
 @MainActor
 enum CollectionDropStateTests {
     static func run() {
+        TestCase.run("抖音粘贴：处理进度和等待数量同时出现在工作台底部") {
+            let state = CollectionDropState.transcribing(detail: "正在本机对齐时间戳（2/4）")
+            let presentation = CollectionDropPresentation(state, queueProgress: .init(current: 1, total: 3))
+            TestCase.expectEqual(state.showsBottomStatus, true)
+            TestCase.expectEqual(state.showsDragOverlay, false)
+            TestCase.expectEqual(state.showsProgressIndicator, true)
+            TestCase.expectEqual(presentation.title, "转录处理中")
+            TestCase.expectEqual(presentation.detail, "2 条排队 · 正在本机对齐时间戳（2/4）")
+        }
+
         TestCase.run("收藏投放：已配置链接进入刘海后等待松开") {
             let machine = CollectionDropMachine(isConfigured: { true })
             TestCase.expectEqual(machine.entered(url: "https://example.com/article"), .ready(domain: "example.com"))

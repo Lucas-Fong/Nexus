@@ -60,6 +60,24 @@ enum DouyinVideoTests {
             TestCase.expectEqual(DouyinVideoNote.timeLabel(3661), "1:01:01")
         }
 
+        TestCase.run("抖音转录：跟实际语音匹配，保留云端文字和已有时间戳") {
+            let note: [DouyinTranscriptSegment] = [
+                .init(seconds: 0, endSeconds: 2, text: "为什么 reject 是拒绝？"),
+                .init(seconds: 0, endSeconds: 12, text: "再看 project 是什么意思。", hasTimecode: false),
+                .init(seconds: 0, endSeconds: 12, text: "这句没有对应的语音。", hasTimecode: false),
+                .init(seconds: 0, endSeconds: 12, text: "最后我们讲新的例子。", hasTimecode: false)
+            ]
+            let reference: [DouyinTranscriptSegment] = [
+                .init(seconds: 0, endSeconds: 2, text: "为什么 React 是拒绝"),
+                .init(seconds: 4.1, endSeconds: 6, text: "再看 Project 是什么意思"),
+                .init(seconds: 9.3, endSeconds: 11, text: "最后我们讲新的例子")
+            ]
+            let aligned = DouyinTranscriptAlignment.fillMissingTimes(in: note, using: reference)
+            TestCase.expectEqual(aligned.map(\.text), note.map(\.text))
+            TestCase.expectEqual(aligned.map(\.timeLabel), ["00:00", "≈00:04", nil, "≈00:09"])
+            TestCase.expectEqual(aligned[1].seconds, 4.1)
+        }
+
         TestCase.run("抖音英文转录：逐句分段，保留称谓和小数") {
             let paragraphs = DouyinVideoNote.paragraphs(from: [
                 .init(seconds: 0, endSeconds: 2, text: "Dr. Smith used version 3.14. "),

@@ -702,7 +702,8 @@ final class NotchOverlayController: NSObject {
         switch collectionDropMachine.state {
         case .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .notConfigured, .invalidLink, .unconfirmed, .failed, .failedWithMessage:
             break
-        case .idle, .ready, .submitting, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled,
+        case .idle, .ready, .submitting, .transcribing, .transcriptionReady, .transcriptionFailed,
+             .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled,
              .readyTask, .taskInputUnavailable, .recognizingTask, .taskAdded, .noActionableTask,
              .imageTextNotFound, .unreadableImage, .taskFailed:
             // Clipboard-only notices are timed by AppDelegate, not this drag state machine.
@@ -724,7 +725,8 @@ final class NotchOverlayController: NSObject {
         switch collectionDropMachine.state {
         case .taskInputUnavailable, .taskAdded, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
             break
-        case .idle, .ready, .notConfigured, .invalidLink, .submitting, .submitted, .savedToNotion, .savedToFeishu,
+        case .idle, .ready, .notConfigured, .invalidLink, .submitting, .transcribing, .transcriptionReady, .transcriptionFailed,
+             .submitted, .savedToNotion, .savedToFeishu,
              .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage, .clipboardEmpty, .clipboardInvalidLink,
              .clipboardNotConfigured, .clipboardRouteDisabled, .readyTask, .recognizingTask:
             return
@@ -761,7 +763,8 @@ private extension CollectionDropState {
         switch self {
         case .ready, .readyTask:
             true
-        case .idle, .notConfigured, .invalidLink, .submitting, .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly,
+        case .idle, .notConfigured, .invalidLink, .submitting, .transcribing, .transcriptionReady, .transcriptionFailed,
+             .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly,
              .unconfirmed, .failed, .failedWithMessage, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled,
              .taskInputUnavailable, .recognizingTask, .taskAdded, .noActionableTask, .imageTextNotFound,
              .unreadableImage, .taskFailed:
@@ -1040,7 +1043,8 @@ private final class CollectionDropOverlayView: NSView {
         switch state {
         case .readyTask, .taskInputUnavailable:
             symbolName = "sparkles"
-        case .idle, .ready, .notConfigured, .invalidLink, .submitting, .submitted, .savedToNotion, .savedToFeishu,
+        case .idle, .ready, .notConfigured, .invalidLink, .submitting, .transcribing, .transcriptionReady, .transcriptionFailed,
+             .submitted, .savedToNotion, .savedToFeishu,
              .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage, .clipboardEmpty, .clipboardInvalidLink,
              .clipboardNotConfigured, .clipboardRouteDisabled, .recognizingTask, .taskAdded, .noActionableTask,
              .imageTextNotFound, .unreadableImage, .taskFailed:

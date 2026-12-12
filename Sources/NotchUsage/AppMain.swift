@@ -103,6 +103,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let notionConnectionCardModel = NotionConnectionCardModel()
     private var cardHostingView: FirstMouseHostingView<UsageCardView>?
     private var collectionSubmissionQueue = CollectionSubmissionQueue<CollectionSubmission>()
+    private struct DouyinSubmission: Sendable {
+        let link: URL
+        let mode: DouyinSpeechMode
+    }
+    private var douyinSubmissionQueue = CollectionSubmissionQueue<DouyinSubmission>()
+    private var queuedDouyinLinks: Set<URL> = []
+    private var activeDouyinStage = ""
+    private var douyinPreviewWindows: [UUID: DouyinVideoWindow] = [:]
     private var collectionSubmissionTask: Task<Void, Never>?
     private var collectionQueueFailureCount = 0
     private var backgroundCollectionStatus: CollectionDropState = .idle
@@ -124,12 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let collectionDestinationStore = FileCollectionDestinationStore()
     private let collectionConfigurationStore = FileCollectionConfigurationStore()
     private let notionCollectionConfigurationStore = FileNotionCollectionConfigurationStore()
-    private lazy var douyinVideoWindow = DouyinVideoWindow(
-        configurationStore: notionCollectionConfigurationStore,
-        onSpeechModeSelected: { [weak self] mode in
-            self?.rememberDouyinSpeechMode(mode)
-        }
-    )
+    private lazy var douyinVideoWindow = makeDouyinVideoWindow()
     private let feishuConfigurationStore = FileFeishuConfigurationStore()
     private let feishuClient = FeishuClient()
     private let flomoConfigurationStore = FileFlomoConfigurationStore()
@@ -428,6 +431,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openMediaTranscription() {
         douyinVideoWindow.importFromMenu(defaultSpeechMode: workspacePreferences.douyinSpeechMode)
+    }
+
+    private func makeDouyinVideoWindow(onClose: @escaping () -> Void = {}) -> DouyinVideoWindow {
+        DouyinVideoWindow(
+            configurationStore: notionCollectionConfigurationStore,
+            onSpeechModeSelected: { [weak self] in self?.rememberDouyinSpeechMode($0) },
+            onClose: onClose
+        )
     }
 
     private func updateNotionMeetingNotesMenuShortcut() {
@@ -843,11 +854,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showClipboardCollectionStatus(.clipboardNotConfigured)
                 return
             }
-            guard douyinVideoWindow.transcribePastedShare(shareText, defaultSpeechMode: workspacePreferences.douyinSpeechMode) else {
-                showClipboardCollectionStatus(.failedWithMessage("当前转录正在处理，完成后可粘贴下一条。"))
-                return
+            guard let link = DouyinVideoLink.parse(shareText) else { return }
+            cancelTaskRecognition()
+            setTaskStatus(.idle)
+            if queuedDouyinLinks.insert(link).inserted {
+                douyinSubmissionQueue.enqueue(.init(link: link, mode: workspacePreferences.douyinSpeechMode))
+                startNextDouyinSubmission()
             }
-            overlay.dismissCardAfterAction()
+            refreshCollectionStatusPresentation()
         case let .content(.httpsURL(url)):
             let validator = CollectionDropMachine(
                 isCollectionEnabled: { [weak self] in self?.workspacePreferences.webCollectionEnabled ?? false },
@@ -1031,6 +1045,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard self.collectionSubmissionQueue.progress == nil,
                   self.backgroundCollectionStatus == state else { return }
             self.setCollectionStatus(.idle)
+        }
+    }
+
+    private func startNextDouyinSubmission() {
+        guard let job = douyinSubmissionQueue.startNext() else { return }
+        let id = UUID()
+        activeDouyinStage = "正在准备转录"
+        let preview = makeDouyinVideoWindow { [weak self] in
+            self?.douyinPreviewWindows.removeValue(forKey: id)
+        }
+        // The next job has its own window, so it cannot replace an unsaved preview.
+        douyinPreviewWindows[id] = preview
+        preview.transcribePastedLink(job.link, defaultSpeechMode: job.mode) { [weak self] stage in
+            self?.activeDouyinStage = stage
+            self?.refreshCollectionStatusPresentation()
+        } onFinished: { [weak self] succeeded in
+            guard let self else { return }
+            queuedDouyinLinks.remove(job.link)
+            if douyinSubmissionQueue.finishCurrent() {
+                showClipboardCollectionStatus(succeeded ? .transcriptionReady : .transcriptionFailed)
+            } else {
+                startNextDouyinSubmission()
+                refreshCollectionStatusPresentation()
+            }
         }
     }
 
@@ -1608,6 +1646,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             collectionStatusModel.fontApplication = .tickTick
             collectionStatusModel.state = activeTaskStatus
             collectionStatusModel.queueProgress = nil
+        } else if let progress = douyinSubmissionQueue.progress {
+            collectionStatusModel.fontApplication = .notion
+            collectionStatusModel.state = .transcribing(detail: activeDouyinStage)
+            collectionStatusModel.queueProgress = progress
         } else if let activeProgress = collectionSubmissionQueue.progress {
             collectionStatusModel.fontApplication = collectionFontApplication
             let detail = activeCollectionArticleTitle.isEmpty ? activeCollectionDomain : activeCollectionArticleTitle

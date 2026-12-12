@@ -4,8 +4,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor
-final class DouyinVideoWindow {
+final class DouyinVideoWindow: NSObject, NSWindowDelegate {
     private let model: DouyinVideoModel
+    private let onClose: () -> Void
     private lazy var window: NSWindow = {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 700, height: 560),
@@ -15,6 +16,7 @@ final class DouyinVideoWindow {
         window.title = "抖音视频转录"
         window.minSize = CGSize(width: 610, height: 430)
         window.isReleasedWhenClosed = false
+        window.delegate = self
         window.contentViewController = NSHostingController(rootView: DouyinVideoView(model: model))
         window.center()
         return window
@@ -22,19 +24,27 @@ final class DouyinVideoWindow {
 
     init(
         configurationStore: any NotionCollectionConfigurationStoring,
-        onSpeechModeSelected: @escaping (DouyinSpeechMode) -> Void
+        onSpeechModeSelected: @escaping (DouyinSpeechMode) -> Void,
+        onClose: @escaping () -> Void = {}
     ) {
         model = DouyinVideoModel(configurationStore: configurationStore, onSpeechModeSelected: onSpeechModeSelected)
+        self.onClose = onClose
+        super.init()
     }
 
-    func transcribePastedShare(_ text: String, defaultSpeechMode: DouyinSpeechMode) -> Bool {
-        guard model.stage == nil, let link = DouyinVideoLink.parse(text) else { return false }
-        window.orderOut(nil)
-        model.acceptPastedLink(link, defaultSpeechMode: defaultSpeechMode) { [weak self] in
-            self?.show()
+    func transcribePastedLink(
+        _ link: URL, defaultSpeechMode: DouyinSpeechMode,
+        onStage: @escaping @MainActor (String) -> Void,
+        onFinished: @escaping @MainActor (Bool) -> Void
+    ) {
+        model.acceptPastedLink(link, defaultSpeechMode: defaultSpeechMode, onStage: onStage) { [weak self] in
+            guard let self else { return }
+            show()
+            onFinished(model.note != nil)
         }
-        return true
     }
+
+    func windowWillClose(_ notification: Notification) { onClose() }
 
     func importFromMenu(defaultSpeechMode: DouyinSpeechMode) {
         show()
@@ -95,7 +105,10 @@ private final class DouyinVideoModel: ObservableObject {
     var sourceURL: URL? { DouyinVideoLink.parse(shareText) }
     var canSave: Bool { note != nil && pageURL == nil && stage == nil && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    func acceptPastedLink(_ link: URL, defaultSpeechMode: DouyinSpeechMode, onFinished: @escaping () -> Void) {
+    func acceptPastedLink(
+        _ link: URL, defaultSpeechMode: DouyinSpeechMode,
+        onStage: @escaping @MainActor (String) -> Void, onFinished: @escaping () -> Void
+    ) {
         shareText = link.absoluteString
         applyDefaultSpeechMode(defaultSpeechMode)
         if note != nil {
@@ -103,7 +116,7 @@ private final class DouyinVideoModel: ObservableObject {
             onFinished()
             return
         }
-        start(.douyin(link), onFinished: onFinished)
+        start(.douyin(link), onStage: onStage, onFinished: onFinished)
     }
 
     func applyDefaultSpeechMode(_ mode: DouyinSpeechMode) {
@@ -142,7 +155,10 @@ private final class DouyinVideoModel: ObservableObject {
         start(.douyin(sourceURL))
     }
 
-    private func start(_ input: Input, onFinished: (() -> Void)? = nil) {
+    private func start(
+        _ input: Input, onStage: @escaping @MainActor (String) -> Void = { _ in },
+        onFinished: (() -> Void)? = nil
+    ) {
         guard stage == nil else { return }
         guard #available(macOS 26, *) else {
             errorMessage = DouyinVideoProcessingError.osVersion.localizedDescription
@@ -174,6 +190,7 @@ private final class DouyinVideoModel: ObservableObject {
             }
             let update: @Sendable (String) async -> Void = { [weak self] value in
                 await self?.showStage(value)
+                await onStage(value)
             }
             do {
                 let prepared: DouyinVideoNote
@@ -327,13 +344,17 @@ private struct DouyinVideoView: View {
             }
             if let note = model.note {
                 Divider()
-                TextField("收藏标题", text: $model.title)
-                    .font(.title3.bold())
-                    .textFieldStyle(.plain)
-                    .disabled(model.stage != nil || model.pageURL != nil)
                 ScrollView {
-                    preview(note)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 12) {
+                        TextField("收藏标题", text: $model.title, axis: .vertical)
+                            .font(.title3.bold())
+                            .textFieldStyle(.plain)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, 4)
+                            .disabled(model.stage != nil || model.pageURL != nil)
+                        preview(note)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Divider()
                 HStack {
@@ -388,9 +409,9 @@ private struct DouyinVideoView: View {
                         Text(segment.timeLabel ?? "—")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
-                            .frame(minWidth: 34, alignment: .leading)
+                            .frame(minWidth: 48, alignment: .leading)
                             .accessibilityLabel(Text(segment.timeLabel ?? "此段无时间戳"))
-                            .help(segment.timeLabel == nil ? "此段未返回可用时间戳" : "段落起点")
+                            .help(segment.isLocallyAligned ? "本机对齐的近似时间" : (segment.timeLabel == nil ? "此段未能对齐时间" : "段落起点"))
                         Text(segment.text)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)

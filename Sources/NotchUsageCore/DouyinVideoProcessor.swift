@@ -69,7 +69,17 @@ public enum DouyinVideoProcessor {
             await onStage("正在准备云端转录音轨")
             let wave = try await DouyinCloudAudio.wave(from: audioURL)
             await onStage("正在上传音轨并等待\(speech.mode.title)返回转录")
-            transcript = try await DouyinCloudSpeechClient().transcribe(wave, duration: duration, using: speech, onStage: onStage)
+            let recognized = try await DouyinCloudSpeechClient().transcribe(wave, duration: duration, using: speech, onStage: onStage)
+            if recognized.contains(where: { !$0.hasTimecode }) {
+                do {
+                    transcript = try await completeTimeline(recognized, audioURL: audioURL, onStage: onStage)
+                } catch {
+                    try Task.checkCancellation()
+                    transcript = recognized
+                }
+            } else {
+                transcript = recognized
+            }
         }
         guard !transcript.isEmpty else { throw DouyinVideoProcessingError.emptyTranscript }
         let frames: [DouyinVideoFrame]
@@ -84,6 +94,64 @@ public enum DouyinVideoProcessor {
             title: title, sourceURL: sourceURL, duration: duration,
             transcript: transcript, frames: frames, speechMode: speech.mode
         )
+    }
+
+    @available(macOS 26, *)
+    static func completeTimeline(
+        _ transcript: [DouyinTranscriptSegment],
+        audioURL: URL,
+        onStage: @Sendable (String) async -> Void
+    ) async throws -> [DouyinTranscriptSegment] {
+        let audio = AVURLAsset(url: audioURL)
+        let duration = try await audio.load(.duration).seconds
+        guard duration.isFinite, duration > 0 else { return transcript }
+        let english = !transcript.contains { row in
+            row.text.unicodeScalars.contains { (0x3400...0x9FFF).contains($0.value) }
+        }
+        // Short overlapping excerpts avoid gaps in the macOS dictation results on long audio.
+        let secondsPerClip = 44.0
+        let count = Int(ceil(duration / secondsPerClip))
+        var reference: [DouyinTranscriptSegment] = []
+        for index in 0..<count {
+            try Task.checkCancellation()
+            await onStage("正在本机对齐时间戳（\(index + 1)/\(count)）")
+            let first = Double(index) * secondsPerClip
+            let last = min(duration, first + secondsPerClip)
+            let clipStart = max(0, first - 2)
+            let clipEnd = min(duration, last + 2)
+            do {
+                let runs = try await recognizeExcerpt(audio, from: clipStart, to: clipEnd, english: english)
+                for run in runs where run.hasTimecode && run.endSeconds > run.seconds {
+                    let start = clipStart + run.seconds
+                    let end = min(clipEnd, clipStart + run.endSeconds)
+                    let midpoint = (start + end) / 2
+                    guard midpoint >= first, midpoint < last else { continue }
+                    reference.append(.init(seconds: start, endSeconds: end, text: run.text))
+                }
+            } catch {
+                try Task.checkCancellation()
+                if index == 0 { throw error }
+            }
+        }
+        return DouyinTranscriptAlignment.fillMissingTimes(in: transcript, using: reference)
+    }
+
+    @available(macOS 26, *)
+    private static func recognizeExcerpt(
+        _ audio: AVURLAsset, from start: Double, to end: Double, english: Bool
+    ) async throws -> [DouyinTranscriptSegment] {
+        let clipURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension("m4a")
+        defer { try? FileManager.default.removeItem(at: clipURL) }
+        guard let export = AVAssetExportSession(asset: audio, presetName: AVAssetExportPresetAppleM4A) else {
+            throw DouyinVideoProcessingError.missingAudio
+        }
+        export.timeRange = .init(
+            start: CMTime(seconds: start, preferredTimescale: 48_000),
+            end: CMTime(seconds: end, preferredTimescale: 48_000)
+        )
+        try await export.export(to: clipURL, as: .m4a)
+        return try await transcribe(clipURL, english: english, onStage: { _ in })
     }
 
     @available(macOS 26, *)
@@ -114,7 +182,10 @@ public enum DouyinVideoProcessor {
                             let range = run.audioTimeRange
                             let previousEnd = transcript.last?.endSeconds ?? result.range.start.seconds
                             let start = range?.start.seconds ?? max(previousEnd, result.range.start.seconds)
-                            transcript.append(.init(seconds: start, endSeconds: range?.end.seconds ?? start, text: text))
+                            transcript.append(.init(
+                                seconds: start, endSeconds: range?.end.seconds ?? start,
+                                text: text, hasTimecode: range != nil
+                            ))
                         }
                     }
                     return transcript

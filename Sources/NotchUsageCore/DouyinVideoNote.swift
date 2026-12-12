@@ -59,15 +59,20 @@ public struct DouyinTranscriptSegment: Equatable, Sendable {
     public let endSeconds: Double
     public let text: String
     public let hasTimecode: Bool
+    public let isLocallyAligned: Bool
 
-    public init(seconds: Double, endSeconds: Double, text: String, hasTimecode: Bool = true) {
+    public init(seconds: Double, endSeconds: Double, text: String, hasTimecode: Bool = true, isLocallyAligned: Bool = false) {
         self.seconds = seconds
         self.endSeconds = endSeconds
         self.text = text
         self.hasTimecode = hasTimecode
+        self.isLocallyAligned = isLocallyAligned
     }
 
-    public var timeLabel: String? { hasTimecode ? DouyinVideoNote.timeLabel(seconds) : nil }
+    public var timeLabel: String? {
+        guard hasTimecode else { return nil }
+        return (isLocallyAligned ? "≈" : "") + DouyinVideoNote.timeLabel(seconds)
+    }
 }
 
 public struct DouyinVideoFrame: Sendable {
