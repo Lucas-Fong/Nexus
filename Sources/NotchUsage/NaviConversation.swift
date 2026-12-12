@@ -6,10 +6,16 @@ import NotchUsageCore
 final class NaviConversation: ObservableObject {
     let model = ChatModelDispatchModel()
     @Published private(set) var availability = NaviDesktopBridge.availability()
+    @Published private(set) var isRefreshingReply = false
+    @Published private var anchor: NaviDesktopBridge.Anchor?
     private let desktop = NaviDesktopBridge()
-    private var anchor: NaviDesktopBridge.Anchor?
     private var task: Task<Void, Never>?
+    private var pollDelay: Task<Void, Never>?
     private var needsSendReview = false
+
+    var canRefreshReply: Bool {
+        !isRefreshingReply && !needsSendReview && anchor?.count == model.turns.count
+    }
 
     init() {
         model.modelName = "Navi"
@@ -25,7 +31,7 @@ final class NaviConversation: ObservableObject {
     func send(_ prompt: String, attachments: [URL]) -> Bool {
         refreshAvailability()
         guard availability == .ready else { return false }
-        guard !model.isSending, !needsSendReview else { return false }
+        guard !model.isSending, !isRefreshingReply, !needsSendReview else { return false }
 
         model.errorMessage = nil
         model.activityMessage = "正在发送给 Navi…"
@@ -36,6 +42,7 @@ final class NaviConversation: ObservableObject {
             defer {
                 model.isSending = false
                 model.isStopping = false
+                isRefreshingReply = false
                 model.activityMessage = nil
                 task = nil
             }
@@ -64,6 +71,36 @@ final class NaviConversation: ObservableObject {
     func checkDesktopConversation() async throws {
         guard let anchor else { return }
         _ = try await desktop.snapshot(for: anchor)
+    }
+
+    func refreshReply() {
+        guard canRefreshReply, let anchor, let id = model.turns.last?.id else { return }
+        isRefreshingReply = true
+        if model.isSending {
+            pollDelay?.cancel()
+            return
+        }
+
+        model.errorMessage = nil
+        model.activityMessage = "正在刷新 Navi 回复…"
+        Task {
+            defer { isRefreshingReply = false }
+            do {
+                let snapshot = try await desktop.snapshot(for: anchor)
+                guard model.turns.last?.id == id else { return }
+                let reply = snapshot.turns.last?.reply
+                updateReply(reply, at: model.turns.count - 1, completed: !snapshot.isGenerating)
+                if snapshot.isGenerating {
+                    model.activityMessage = "Navi 仍在回复，可稍后再刷新"
+                } else {
+                    model.activityMessage = reply?.isEmpty == false ? "已刷新 Navi 回复" : "暂未读到 Navi 回复，可稍后再刷新"
+                }
+            } catch {
+                guard model.turns.last?.id == id else { return }
+                model.activityMessage = nil
+                model.errorMessage = error.localizedDescription
+            }
+        }
     }
 
     func stop() {
@@ -97,13 +134,9 @@ final class NaviConversation: ObservableObject {
             }
 
             let state = wait.observe(snapshot, elapsed: clock.now - startedAt)
-            if let reply = snapshot?.turns.last?.reply, !reply.isEmpty, model.turns[position].reply != reply {
-                model.turns[position].reply = reply
-            }
-            if state == .finished {
-                model.turns[position].completed = true
-                return
-            }
+            updateReply(snapshot?.turns.last?.reply, at: position, completed: state == .finished)
+            if isRefreshingReply { isRefreshingReply = false }
+            if state == .finished { return }
 
             if model.isStopping, stopSentAt == nil, snapshot?.isGenerating == true {
                 do {
@@ -126,8 +159,28 @@ final class NaviConversation: ObservableObject {
                     : snapshot?.activity ?? "Navi 正在回复…"
                 if model.activityMessage != message { model.activityMessage = message }
             }
-            try await Task.sleep(for: waitingLonger ? .seconds(1) : .milliseconds(250))
+            if isRefreshingReply { continue }
+            let delay = Task<Void, Never> {
+                try? await Task.sleep(for: waitingLonger ? .seconds(1) : .milliseconds(250))
+            }
+            pollDelay = delay
+            await withTaskCancellationHandler {
+                await delay.value
+            } onCancel: {
+                delay.cancel()
+            }
+            pollDelay = nil
         }
+    }
+
+    private func updateReply(_ reply: String?, at position: Int, completed: Bool) {
+        guard let reply, !reply.isEmpty else { return }
+        var turn = model.turns[position]
+        guard !turn.completed || completed else { return }
+        guard turn.reply != reply || turn.completed != completed else { return }
+        turn.reply = reply
+        turn.completed = completed
+        model.turns[position] = turn
     }
 
     private enum NaviReplyError: LocalizedError {
@@ -135,7 +188,7 @@ final class NaviConversation: ObservableObject {
 
         var errorDescription: String? {
             switch self {
-            case .timedOut: "长时间未读到 Navi 回复。请查看 Navi 当前会话"
+            case .timedOut: "长时间未读到 Navi 回复，可点击「刷新回复」再试"
             case .stopUnconfirmed: "Navi 尚未确认停止。请查看 Navi 当前会话"
             }
         }

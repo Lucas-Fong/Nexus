@@ -23,6 +23,8 @@ struct ConversationTranscriptCard: View {
     let fontSize: WorkspaceFontSize
     @Binding var selectsText: Bool
     var notice: String?
+    var onRefreshReply: (() -> Void)?
+    var canRefreshReply = false
     let onClose: () -> Void
     let onFocusTranscript: () -> Void
 
@@ -44,6 +46,8 @@ struct ConversationTranscriptCard: View {
             fontSize: fontSize,
             selectsText: $selectsText,
             emptyMessage: notice == nil ? "发送消息后，回复会显示在这里。" : nil,
+            onRefreshReply: onRefreshReply,
+            canRefreshReply: canRefreshReply,
             onClose: onClose,
             onFocusTranscript: onFocusTranscript
         ) {
@@ -124,6 +128,8 @@ struct ConversationTranscriptPanel<Header: View, Content: View>: View {
     let fontSize: WorkspaceFontSize
     @Binding var selectsText: Bool
     var emptyMessage: String? = "发送消息后，回复会显示在这里。"
+    var onRefreshReply: (() -> Void)?
+    var canRefreshReply = false
     let onClose: () -> Void
     let onFocusTranscript: () -> Void
     @ViewBuilder let header: () -> Header
@@ -137,6 +143,15 @@ struct ConversationTranscriptPanel<Header: View, Content: View>: View {
                     .lineLimit(1)
                 status.indicator
                 Spacer()
+                if let onRefreshReply {
+                    Button(action: onRefreshReply) {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .accessibilityLabel("刷新回复")
+                    .accessibilityIdentifier("nexus-navi-refresh-reply")
+                    .help("刷新 Navi 回复")
+                    .disabled(!canRefreshReply)
+                }
                 if hasMessages {
                     Button(selectsText ? "返回排版" : "全选") { selectsText.toggle() }
                     Button("复制全部", action: copyTranscript)

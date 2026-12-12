@@ -991,7 +991,7 @@ struct UsageCardView: View {
     private var naviInput: some View {
         fileComposer(
             .navi, model: naviModel, focused: $naviComposerFocused, enabled: true,
-            canSubmit: naviConversation.availability == .ready,
+            canSubmit: naviConversation.availability == .ready && !naviConversation.isRefreshingReply,
             placeholder: "给 Navi 发消息…",
             send: { prompt, attachments in
                 onTranscriptVisibilityChanged(.navi)
@@ -1025,6 +1025,7 @@ struct UsageCardView: View {
             )
             .id(source)
         } else {
+            let refreshReply: (() -> Void)? = source == .navi ? { naviConversation.refreshReply() } : nil
             let turns: [ChatModelTurn] = switch source {
             case .codex: codexDispatchModel.turns
             case .chatModel: chatModelDispatchModel.turns
@@ -1043,6 +1044,8 @@ struct UsageCardView: View {
                 fontSize: fontSize,
                 selectsText: $transcriptModel.selectsText,
                 notice: source == .navi ? naviNotice : nil,
+                onRefreshReply: refreshReply,
+                canRefreshReply: naviConversation.canRefreshReply,
                 onClose: { onTranscriptVisibilityChanged(nil) },
                 onFocusTranscript: {
                     codexComposerFocused = false
