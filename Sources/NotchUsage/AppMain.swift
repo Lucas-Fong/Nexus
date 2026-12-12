@@ -113,7 +113,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
     }
-    private var collectionSubmissionQueue = CollectionSubmissionQueue<QueuedCollection>(kind: { $0.kind })
+    private var collectionSubmissionQueue = CollectionSubmissionQueue<QueuedCollection>(
+        kind: { $0.kind },
+        deduplicationKey: { item in
+            guard case let .web(submission) = item else { return nil }
+            return submission.queueURLKey
+        }
+    )
     private var queuedDouyinLinks: Set<URL> = []
     private var activeDouyinStage = ""
     private var recentDouyinStatus: CollectionDropState = .idle
@@ -835,7 +841,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func submitCollection(_ sourceText: String) {
         guard workspacePreferences.webCollectionEnabled,
               URL(string: sourceText)?.host != nil else { return }
-        collectionSubmissionQueue.enqueue(.web(.init(sourceText: sourceText, target: collectionTarget)))
+        let submission = CollectionSubmission(sourceText: sourceText, target: collectionTarget)
+        guard collectionSubmissionQueue.enqueue(.web(submission)) else { return }
         startNextCollectionSubmissions()
     }
 

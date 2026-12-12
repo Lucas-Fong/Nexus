@@ -29,6 +29,22 @@ public struct CollectionSubmission: Sendable {
         self.sourceText = sourceText
         self.target = target
     }
+
+    public var queueURLKey: String? {
+        guard var components = URLComponents(string: sourceText.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = components.scheme?.lowercased(),
+              let host = components.host?.lowercased() else { return nil }
+
+        components.scheme = scheme
+        components.host = host
+        if scheme == "https", components.port == 443 {
+            components.port = nil
+        }
+        if components.percentEncodedPath.isEmpty {
+            components.percentEncodedPath = "/"
+        }
+        return components.string
+    }
 }
 
 public struct CollectionHTTPResponse: Sendable {
