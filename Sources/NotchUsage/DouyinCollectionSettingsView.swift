@@ -17,13 +17,16 @@ struct DouyinCollectionSettingsView: View {
 
             Toggle("通过粘贴转录抖音视频", isOn: $enabled)
                 .toggleStyle(.switch)
-            Picker("默认转录服务", selection: $defaultMode) {
-                ForEach(DouyinSpeechMode.allCases) { mode in Text(mode.title).tag(mode) }
-            }
-            .pickerStyle(.menu)
-            .accessibilityIdentifier("douyin-default-speech-service")
-            if defaultMode.isCloud {
-                Button("设置转录服务凭证…") { serviceSettings = defaultMode }
+            HStack(spacing: 8) {
+                Picker("默认转录服务", selection: $defaultMode) {
+                    ForEach(DouyinSpeechMode.allCases) { mode in Text(mode.title).tag(mode) }
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("douyin-default-speech-service")
+
+                if defaultMode.isCloud {
+                    Button("设置转录服务凭证…") { serviceSettings = defaultMode }
+                }
             }
             if let credentialStatus {
                 Text(credentialStatus).font(.caption).foregroundStyle(.secondary)
