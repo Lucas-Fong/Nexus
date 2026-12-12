@@ -1,4 +1,5 @@
 import Foundation
+import NaturalLanguage
 
 enum DouyinQwenAudioFlash {
     private static let model = "qwen-audio-3.0-asr-flash"
@@ -35,7 +36,9 @@ enum DouyinQwenAudioFlash {
             do {
                 let (data, response) = try await send(request)
                 let clipTranscript = try parse(data, isEventStream: response.mimeType?.lowercased() == "text/event-stream", duration: duration)
-                transcript += clipTranscript.map { .init(start: $0.start + offset, end: $0.end + offset, text: $0.text) }
+                transcript += clipTranscript.map {
+                    .init(start: $0.start + offset, end: $0.end + offset, text: $0.text, hasTimecode: $0.hasTimecode)
+                }
             } catch where index > 0 {
                 try Task.checkCancellation()
                 let reason = (error as? DouyinCloudSpeechError)?.localizedDescription ?? "连接千问服务失败。"
@@ -49,7 +52,7 @@ enum DouyinQwenAudioFlash {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let payloads = isEventStream ? eventPayloads(data) : [data]
-        var sentences: [Int: TimedSentence] = [:]
+        var sentences: [Int: Response.Output.Sentence] = [:]
         var accumulatedText = ""
         var sawOutput = false
         for payload in payloads {
@@ -65,30 +68,85 @@ enum DouyinQwenAudioFlash {
             if let text = output.text, !text.isEmpty { accumulatedText = text }
             if let sentence = output.sentence, sentence.sentenceEnd, let end = sentence.endTime,
                sentence.beginTime >= 0, end >= sentence.beginTime, sentence.beginTime / 1000 < duration {
-                sentences[sentence.sentenceId] = .init(
-                    start: sentence.beginTime / 1000,
-                    end: min(duration, end / 1000),
-                    text: sentence.text
-                )
+                sentences[sentence.sentenceId] = sentence
             }
         }
         guard sawOutput else { throw DouyinCloudSpeechError.invalidResponse(.qwenAudioFlash) }
-        let ordered = sentences.values.sorted { $0.start < $1.start }
+        let ordered = sentences.values.sorted { $0.beginTime < $1.beginTime }
+            .flatMap { paragraphs(for: $0, duration: duration) }
         let fullText = accumulatedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let timedText = ordered.map(\.text).joined()
-        guard !fullText.isEmpty, normalized(timedText) != normalized(fullText) else { return ordered }
+        guard !fullText.isEmpty, normalized(ordered.map(\.text).joined()) != normalized(fullText) else { return ordered }
+        return reconcile(ordered, with: fullText, duration: duration)
+    }
 
-        // A JSON response can provide complete text with timing only for its last sentence.
-        // Preserve timing for the matching part and give the rest the known audio bounds.
-        if let first = ordered.first, first.start > 0, fullText.hasSuffix(timedText) {
-            let prefix = String(fullText.dropLast(timedText.count)).trimmingCharacters(in: .whitespacesAndNewlines)
-            return [.init(start: 0, end: first.start, text: prefix)] + ordered
+    private static func paragraphs(for sentence: Response.Output.Sentence, duration: Double) -> [TimedSentence] {
+        let start = sentence.beginTime / 1000
+        let end = min(duration, (sentence.endTime ?? sentence.beginTime) / 1000)
+        if let words = sentence.words, !words.isEmpty,
+           let textRuns = timedWords(words, in: sentence.text, end: end) {
+            let english = !sentence.text.unicodeScalars.contains { (0x3400...0x9FFF).contains($0.value) }
+            return DouyinVideoNote.paragraphs(from: textRuns, english: english).map {
+                .init(start: $0.seconds, end: $0.endSeconds, text: $0.text)
+            }
         }
-        if let last = ordered.last, last.end < duration, fullText.hasPrefix(timedText) {
-            let suffix = String(fullText.dropFirst(timedText.count)).trimmingCharacters(in: .whitespacesAndNewlines)
-            return ordered + [.init(start: last.end, end: duration, text: suffix)]
+        return splitText(sentence.text, start: start, end: end, firstTimed: true)
+    }
+
+    private static func timedWords(
+        _ words: [Response.Output.Sentence.Word], in text: String, end: Double
+    ) -> [DouyinTranscriptSegment]? {
+        let indexed = IndexedText(text)
+        let keys = words.map { normalized($0.text) }
+        guard keys.joined() == indexed.key, keys.allSatisfy({ !$0.isEmpty }),
+              keys.reduce(0, { $0 + $1.count }) == indexed.positions.count else { return nil }
+        var cursor = 0
+        var result: [DouyinTranscriptSegment] = []
+        for (word, key) in zip(words, keys) {
+            let next = cursor + key.count
+            let start = word.beginTime / 1000
+            guard start >= (result.last?.seconds ?? 0), start <= end, word.endTime >= word.beginTime else { return nil }
+            let lastCharacter = indexed.positions[next - 1]
+            let afterWord = text.index(after: lastCharacter)
+            let trailing = text[afterWord..<indexed.boundary(next)]
+            let punctuation = trailing.allSatisfy(\.isWhitespace) ? word.punctuation ?? "" : ""
+            let run = String(text[indexed.boundary(cursor)..<afterWord]) + punctuation + trailing
+            result.append(.init(seconds: start, endSeconds: min(end, word.endTime / 1000), text: run))
+            cursor = next
         }
-        return [.init(start: 0, end: duration, text: fullText)]
+        return result
+    }
+
+    private static func reconcile(_ timed: [TimedSentence], with text: String, duration: Double) -> [TimedSentence] {
+        let indexed = IndexedText(text)
+        var cursor = 0
+        var end = 0.0
+        var result: [TimedSentence] = []
+        for item in timed {
+            let key = normalized(item.text)
+            guard !key.isEmpty, let range = indexed.match(key, from: cursor) else { continue }
+            if cursor < range.lowerBound {
+                let gap = indexed.text[indexed.boundary(cursor)..<indexed.boundary(range.lowerBound)]
+                result += splitText(String(gap), start: min(end, item.start), end: item.start)
+            }
+            result.append(item)
+            cursor = range.upperBound
+            end = item.end
+        }
+        if cursor < indexed.key.count || result.isEmpty {
+            let suffix = indexed.text[indexed.boundary(cursor)...]
+            result += splitText(String(suffix), start: end, end: duration)
+        }
+        return result
+    }
+
+    private static func splitText(_ text: String, start: Double, end: Double, firstTimed: Bool = false) -> [TimedSentence] {
+        let tokenizer = NLTokenizer(unit: .sentence)
+        tokenizer.string = text
+        let tokens = tokenizer.tokens(for: text.startIndex..<text.endIndex)
+        let ranges = tokens.isEmpty ? [text.startIndex..<text.endIndex] : tokens
+        return ranges.enumerated().map { index, range in
+            .init(start: start, end: end, text: String(text[range]), hasTimecode: firstTimed && index == 0)
+        }
     }
 
     private static func eventPayloads(_ data: Data) -> [Data] {
@@ -123,15 +181,47 @@ enum DouyinQwenAudioFlash {
 private struct Response: Decodable {
     struct Output: Decodable {
         struct Sentence: Decodable {
+            struct Word: Decodable {
+                let beginTime: Double
+                let endTime: Double
+                let text: String
+                let punctuation: String?
+            }
+
             let sentenceId: Int
             let beginTime: Double
             let endTime: Double?
             let sentenceEnd: Bool
             let text: String
+            let words: [Word]?
         }
         let sentence: Sentence?
         let text: String?
     }
     let code: String?
     let output: Output?
+}
+
+private struct IndexedText {
+    let text: String
+    let key: String
+    let positions: [String.Index]
+
+    init(_ text: String) {
+        self.text = text
+        positions = text.indices.filter { !text[$0].isWhitespace && !text[$0].isPunctuation }
+        key = String(positions.map { text[$0] })
+    }
+
+    func boundary(_ offset: Int) -> String.Index {
+        if offset == 0 { return text.startIndex }
+        return offset < positions.count ? positions[offset] : text.endIndex
+    }
+
+    func match(_ value: String, from offset: Int) -> Range<Int>? {
+        let start = key.index(key.startIndex, offsetBy: offset)
+        guard let match = key.range(of: value, options: .caseInsensitive, range: start..<key.endIndex) else { return nil }
+        let lower = offset + key.distance(from: start, to: match.lowerBound)
+        return lower..<(lower + key.distance(from: match.lowerBound, to: match.upperBound))
+    }
 }

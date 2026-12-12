@@ -71,8 +71,12 @@ public struct DouyinCloudSpeechClient: Sendable {
         let usable = segments.compactMap { sentence -> DouyinTranscriptSegment? in
             let text = sentence.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty, sentence.start.isFinite, sentence.end.isFinite,
-                  sentence.start >= 0, sentence.start < duration, sentence.end >= sentence.start else { return nil }
-            return .init(seconds: sentence.start, endSeconds: min(sentence.end, duration), text: text)
+                  sentence.start >= 0, !sentence.hasTimecode || sentence.start < duration,
+                  sentence.end >= sentence.start else { return nil }
+            return .init(
+                seconds: min(sentence.start, duration), endSeconds: min(sentence.end, duration), text: text,
+                hasTimecode: sentence.hasTimecode
+            )
         }
         if usable.isEmpty && !segments.isEmpty { throw DouyinCloudSpeechError.invalidResponse(route.mode) }
         return usable.sorted { $0.seconds < $1.seconds }
@@ -315,6 +319,14 @@ struct TimedSentence {
     let start: Double
     let end: Double
     let text: String
+    let hasTimecode: Bool
+
+    init(start: Double, end: Double, text: String, hasTimecode: Bool = true) {
+        self.start = start
+        self.end = end
+        self.text = text
+        self.hasTimecode = hasTimecode
+    }
 }
 
 private struct DoubaoRecognition: Decodable {

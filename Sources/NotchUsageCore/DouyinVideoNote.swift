@@ -47,12 +47,16 @@ public struct DouyinTranscriptSegment: Equatable, Sendable {
     public let seconds: Double
     public let endSeconds: Double
     public let text: String
+    public let hasTimecode: Bool
 
-    public init(seconds: Double, endSeconds: Double, text: String) {
+    public init(seconds: Double, endSeconds: Double, text: String, hasTimecode: Bool = true) {
         self.seconds = seconds
         self.endSeconds = endSeconds
         self.text = text
+        self.hasTimecode = hasTimecode
     }
+
+    public var timeLabel: String? { hasTimecode ? DouyinVideoNote.timeLabel(seconds) : nil }
 }
 
 public struct DouyinVideoFrame: Sendable {
@@ -184,7 +188,7 @@ public struct DouyinVideoNote: Sendable {
             case let .frame(index):
                 return [.notionHostedImage(uploadID: uploadIDs?[index], caption: frames[index].caption)]
             case let .transcript(segment):
-                var text = "[\(Self.timeLabel(segment.seconds))] \(segment.text)"
+                var text = segment.timeLabel.map { "[\($0)] \(segment.text)" } ?? segment.text
                 var chunks: [NotionPageBlock] = []
                 while !text.isEmpty {
                     let chunk = text.prefix(900)

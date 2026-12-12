@@ -138,6 +138,7 @@ private final class DouyinVideoModel: ObservableObject {
 
     func startFromShareLink() {
         guard let sourceURL else { return }
+        shareText = sourceURL.absoluteString
         start(.douyin(sourceURL))
     }
 
@@ -262,7 +263,7 @@ private struct DouyinVideoView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     TextField("粘贴抖音分享链接或分享文字", text: $model.shareText)
                         .textFieldStyle(.roundedBorder)
@@ -280,25 +281,32 @@ private struct DouyinVideoView: View {
                     )) {
                         ForEach(DouyinSpeechMode.allCases) { mode in Text(mode.title).tag(mode) }
                     }
+                    .labelsHidden()
                     .fixedSize()
+                    .disabled(model.stage != nil)
                     if model.speechMode.isCloud {
-                        Button("设置服务…") { model.serviceSettings = model.speechMode }
+                        Button {
+                            model.serviceSettings = model.speechMode
+                        } label: {
+                            Image(systemName: "gearshape")
+                        }
+                        .accessibilityLabel("设置转录服务")
+                        .help("设置转录服务")
+                        .disabled(model.stage != nil)
+                        Text("云端按时长计费")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-                }
-                .disabled(model.stage != nil)
-                if model.speechMode.isCloud {
-                    Text("开始后会向所选服务上传音轨并按时长计费。")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-                HStack {
                     Spacer()
                     if model.isProcessing {
                         Button("取消", action: model.cancelProcessing)
+                    } else {
+                        Button(model.note == nil ? "转录" : "重新转录", action: model.startFromShareLink)
+                            .buttonStyle(.borderedProminent)
+                            .help(model.speechMode.isCloud ? "上传音轨并转录" : "在本机转录")
+                            .keyboardShortcut(model.speechMode.isCloud ? nil : .defaultAction)
+                            .disabled(model.sourceURL == nil || model.stage != nil)
                     }
-                    Button(model.speechMode.isCloud ? "上传音轨并提取" : "提取原文和画面", action: model.startFromShareLink)
-                        .buttonStyle(.borderedProminent)
-                        .keyboardShortcut(model.speechMode.isCloud ? nil : .defaultAction)
-                        .disabled(model.sourceURL == nil || model.stage != nil)
                 }
             }
             if let stage = model.stage, model.isProcessing {
@@ -372,9 +380,12 @@ private struct DouyinVideoView: View {
                 switch entry {
                 case let .transcript(segment):
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text(DouyinVideoNote.timeLabel(segment.seconds))
+                        Text(segment.timeLabel ?? "—")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
+                            .frame(minWidth: 34, alignment: .leading)
+                            .accessibilityLabel(Text(segment.timeLabel ?? "此段无时间戳"))
+                            .help(segment.timeLabel == nil ? "此段未返回可用时间戳" : "段落起点")
                         Text(segment.text)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)

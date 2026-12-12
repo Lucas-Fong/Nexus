@@ -181,7 +181,39 @@ enum DouyinCloudSpeechTests {
             let result = try await DouyinCloudSpeechClient(send: server.send).transcribe(wavFixture(seconds: 5), duration: 5, using: route)
             TestCase.expectEqual(result.map(\.seconds), [0, 2.4])
             TestCase.expectEqual(result.map(\.endSeconds), [2.4, 4])
+            TestCase.expectEqual(result.map(\.hasTimecode), [false, true])
             TestCase.expectEqual(result.map(\.text), ["开头这句。", "最后一句。"])
+        }
+
+        await TestCase.run("千问词级标点和时间把单块中英正文拆成多行") {
+            let reply = #"""
+                {"output":{"text":"先看 reject 再看 project","sentence":{"sentence_id":1,"begin_time":1000,"end_time":9500,"text":"先看 reject 再看 project","sentence_end":true,"words":[
+                    {"begin_time":1000,"end_time":1800,"text":"先看","punctuation":""},
+                    {"begin_time":1800,"end_time":3000,"text":"reject","punctuation":"。"},
+                    {"begin_time":7000,"end_time":7900,"text":"再看","punctuation":""},
+                    {"begin_time":8000,"end_time":9500,"text":"project","punctuation":"。"}
+                ]}}}
+                """#
+            let server = SpeechFixture([(200, reply)])
+            let route = DouyinSpeechRoute.qwenAudioFlash(apiKey: "fixture-key", region: .qwenPlatform)
+            let result = try await DouyinCloudSpeechClient(send: server.send).transcribe(wavFixture(seconds: 10), duration: 10, using: route)
+            TestCase.expectEqual(result.map(\.seconds), [1, 7])
+            TestCase.expectEqual(result.map(\.text), ["先看 reject。", "再看 project。"])
+        }
+
+        await TestCase.run("千问累计文本修订只影响对不上的时间，不吞掉后一段") {
+            let reply = #"""
+                data:{"output":{"sentence":{"sentence_id":1,"begin_time":1000,"end_time":5000,"text":"开始是草稿。","sentence_end":true}}}
+
+                data:{"output":{"text":"开头已经修订。后面看 project。","sentence":{"sentence_id":2,"begin_time":12000,"end_time":17000,"text":"后面看 project。","sentence_end":true}}}
+
+                """#
+            let server = SpeechFixture([(200, reply)], contentTypes: ["text/event-stream"])
+            let route = DouyinSpeechRoute.qwenAudioFlash(apiKey: "fixture-key", region: .qwenPlatform)
+            let result = try await DouyinCloudSpeechClient(send: server.send).transcribe(wavFixture(seconds: 65), duration: 65, using: route)
+            TestCase.expectEqual(result.map(\.seconds), [0, 12])
+            TestCase.expectEqual(result.map(\.hasTimecode), [false, true])
+            TestCase.expectEqual(result.map(\.text), ["开头已经修订。", "后面看 project。"])
         }
 
         await TestCase.run("抖音云端转录：Audio 3.0 Flash 分段并把流式时间戳还原到整段视频") {
