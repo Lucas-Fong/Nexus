@@ -60,9 +60,19 @@ public enum XiaohongshuNoteCapture {
         return WebArticle.validated(metadata: metadata, nodes: nodes)
     }
 
+    static func imageReferrer(for imageURL: URL, sourceURL: URL) -> URL {
+        guard XiaohongshuNoteLink.isNoteSource(sourceURL), isImageHost(imageURL.host) else { return sourceURL }
+        // The image CDN refuses the share-shortener origin.
+        return URL(string: "https://www.xiaohongshu.com/")!
+    }
+
+    private static func isImageHost(_ host: String?) -> Bool {
+        host?.lowercased().hasSuffix(".xhscdn.com") == true
+    }
+
     private static func imageURL(_ value: String) -> URL? {
         guard var address = URLComponents(string: value),
-              let host = address.host?.lowercased(), host.hasSuffix(".xhscdn.com"),
+              isImageHost(address.host),
               address.user == nil, address.password == nil, address.port == nil else { return nil }
         if address.scheme?.lowercased() == "http" { address.scheme = "https" }
         guard address.scheme?.lowercased() == "https" else { return nil }

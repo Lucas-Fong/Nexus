@@ -191,7 +191,8 @@ public struct PicGoImageUploader: Sendable {
         guard !Task.isCancelled else { throw PicGoImageUploaderError.cancelled }
         let baseName = "nexus-\(uploadTimestamp)-\(uploadBatchID)-\(index + 1)"
         let downloadedFile = directory.appendingPathComponent(baseName).appendingPathExtension("download")
-        try await downloadWithRetry(imageURL: sourceURL, referrer: referrer, destination: downloadedFile)
+        let imageReferrer = XiaohongshuNoteCapture.imageReferrer(for: sourceURL, sourceURL: referrer)
+        try await downloadWithRetry(imageURL: sourceURL, referrer: imageReferrer, destination: downloadedFile)
         guard let imageExtension = imageExtension(for: downloadedFile, originalURL: sourceURL) else {
             throw PicGoImageUploaderError.downloadFailed
         }
