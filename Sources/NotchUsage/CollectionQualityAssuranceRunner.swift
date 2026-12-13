@@ -20,10 +20,9 @@ final class CollectionQualityAssuranceRunner {
     private let runtimeConfigurationStore = PicGoRuntimeConfigurationStore()
     private let webCaptureSession = WebCaptureSession()
     private let maximumAttemptsPerCandidate = 2
-    private let progressURL = FileManager.default.urls(
-        for: .applicationSupportDirectory,
-        in: .userDomainMask
-    ).first!.appendingPathComponent("Nexus/collection-qa-progress.json")
+    private let progressURL = NexusStorageLocation.directory(
+        in: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    ).appendingPathComponent("collection-qa-progress.json")
 
     private let campaign = CollectionQACampaign.resolve(
         environmentValue: ProcessInfo.processInfo.environment["NEXUS_QA_CAMPAIGN"]

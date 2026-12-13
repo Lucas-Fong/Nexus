@@ -40,7 +40,7 @@ public enum CollectionConfigurationStoreError: Error, Equatable, Sendable {
 /// Stores the collection endpoint in Nexus-owned application support only.
 /// The caller supplies the Application Support directory, never a direct file path.
 public struct FileCollectionConfigurationStore: CollectionConfigurationStoring, Sendable {
-    private static let directoryName = "Nexus"
+    private static let directoryName = NexusStorageLocation.directoryName
     private static let fileName = "collection.json"
 
     private let applicationSupportRoot: URL

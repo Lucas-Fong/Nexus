@@ -108,8 +108,9 @@ struct MuseConnectionIssue: Sendable {
 @MainActor
 final class MuseConnectionLog {
     static var defaultURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Logs/Nexus", isDirectory: true)
+        let logs = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Logs", isDirectory: true)
+        return NexusStorageLocation.directory(in: logs)
             .appendingPathComponent("MuseConnection.log")
     }
 

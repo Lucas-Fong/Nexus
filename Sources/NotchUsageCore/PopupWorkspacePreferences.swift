@@ -79,7 +79,9 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         if let path = codexDefaultDirectoryPath, path.hasPrefix("/") {
             return URL(fileURLWithPath: path, isDirectory: true)
         }
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Codex/Nexus", isDirectory: true)
+        let codex = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Documents/Codex", isDirectory: true)
+        return NexusStorageLocation.directory(in: codex)
     }
 
     public init(
