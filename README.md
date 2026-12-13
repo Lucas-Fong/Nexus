@@ -27,7 +27,7 @@ open "$HOME/Applications/Nexus.app"
 
 ### 检查更新
 
-在「公共设置 → 支持」查看当前版本和构建号。点击「检查更新」查询 GitHub 上的正式版本标签。对应的 GitHub Release 有 DMG 时，Nexus 会提供下载入口。私有仓库的发布记录可通过本机已登录且有仓库权限的 GitHub CLI 查询。
+在「公共设置 → 支持」查看当前版本。点击「检查更新」查询 GitHub 上的正式版本标签。对应的 GitHub Release 有 DMG 时，Nexus 会提供下载入口。私有仓库的发布记录可通过本机已登录且有仓库权限的 GitHub CLI 查询。
 
 ### 发布版本号
 

@@ -7,7 +7,6 @@ struct NexusUpdateSettingsView: View {
     @State private var isChecking = false
 
     private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-    private let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
 
     var body: some View {
         GroupBox("版本与更新") {
@@ -53,8 +52,7 @@ struct NexusUpdateSettingsView: View {
 
     private var versionText: String {
         guard let version else { return "当前版本未知" }
-        guard let build else { return "当前版本 \(version)" }
-        return "当前版本 \(version)（构建 \(build)）"
+        return "当前版本 \(version)"
     }
 
     @MainActor
