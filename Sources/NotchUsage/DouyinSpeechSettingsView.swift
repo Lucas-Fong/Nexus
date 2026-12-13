@@ -9,48 +9,28 @@ struct DouyinSpeechSettingsView: View {
     @State private var region: DouyinQwenRegion = .beijing
     @State private var apiKey = ""
     @FocusState private var qwenKeyFocused: Bool
-    @State private var appID = ""
-    @State private var secretID = ""
-    @State private var secretKey = ""
     @State private var isConfigured = false
-    @State private var usesLegacyDoubao = false
     @State private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(mode.title).font(.title2.bold())
-            if mode.usesQwen {
-                Picker("接入平台", selection: $region) {
-                    ForEach(DouyinQwenRegion.allCases) { region in Text(region.title).tag(region) }
-                }
-                SecureField("千问 API Key", text: $apiKey)
-                    .focused($qwenKeyFocused)
-                HStack {
-                    Link("API Key 获取指南", destination: qwenKeyGuide)
-                    Link("免费额度", destination: qwenQuotaGuide)
-                }
-                Text(mode == .qwenAudioFlash
-                    ? "选择创建 Key 的平台。此模型单次最多处理 5 分钟，Nexus 会自动切分较长的音轨。"
-                    : "选择创建 Key 的平台和地域。音轨会在所选服务的临时存储中保留至多 48 小时。")
-                    .font(.callout).foregroundStyle(.secondary)
-            } else if mode == .doubao {
-                Toggle("使用旧版控制台凭证", isOn: $usesLegacyDoubao)
-                if usesLegacyDoubao {
-                    TextField("App ID", text: $appID)
-                    SecureField("Access Token", text: $apiKey)
-                } else {
-                    SecureField("豆包语音 API Key", text: $apiKey)
-                }
-                Link("豆包语音接入指南", destination: URL(string: "https://docs.volcengine.com/docs/doubao-voice/recording-file-recognition-lite-http?lang=zh")!)
-                Text("请在火山引擎开通录音文件识别极速版。")
-                    .font(.callout).foregroundStyle(.secondary)
-            } else {
-                TextField("腾讯云 APPID", text: $appID)
-                SecureField("SecretId", text: $secretID)
-                SecureField("SecretKey", text: $secretKey)
-                Link("腾讯云开通及密钥指南", destination: URL(string: "https://cloud.tencent.com/document/api/1093/52097")!)
+            Picker("接入平台", selection: $region) {
+                ForEach(availableRegions) { region in Text(region.title).tag(region) }
             }
-            Text(isConfigured ? "已保存凭证。重新填写可替换凭证。" : "凭证保存在这台 Mac 上，转录按上传的音频时长计费。")
+            SecureField("转录 API Key", text: $apiKey)
+                .focused($qwenKeyFocused)
+            HStack {
+                Link("API Key 获取指南", destination: qwenKeyGuide)
+                Link("免费额度", destination: qwenQuotaGuide)
+            }
+            if let price = mode.pricePerMinute(in: region) {
+                Text("按量标价 \(price)")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Text(platformHelp)
+                .font(.callout).foregroundStyle(.secondary)
+            Text(credentialHelp)
                 .font(.callout).foregroundStyle(.secondary)
             if let error {
                 Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.orange)
@@ -63,7 +43,7 @@ struct DouyinSpeechSettingsView: View {
                 Button("关闭") { dismiss() }
                 Button("保存凭证") { update(remove: false) }
                     .buttonStyle(.borderedProminent)
-                    .disabled(!canSave)
+                    .disabled(apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .textFieldStyle(.roundedBorder)
@@ -73,21 +53,39 @@ struct DouyinSpeechSettingsView: View {
             do {
                 let configuration = try store.load()
                 isConfigured = (try? configuration.route(for: mode)) != nil
-                region = mode == .qwenAudioFlash && !isConfigured ? .qwenPlatform : configuration.qwenRegion
-                qwenKeyFocused = mode.usesQwen
-                if mode == .doubao {
-                    usesLegacyDoubao = configuration.doubaoLegacyAppID != nil
+                if !availableRegions.contains(configuration.qwenRegion) {
+                    region = .beijing
+                    error = DouyinCloudSpeechError.paraformerRegionUnavailable.localizedDescription
+                } else {
+                    region = mode == .qwenAudioFlash && !isConfigured ? .qwenPlatform : configuration.qwenRegion
                 }
+                qwenKeyFocused = true
             } catch {
                 self.error = "无法读取本机的转录服务凭证。"
             }
         }
     }
 
-    private var canSave: Bool {
-        if mode.usesQwen { return !apiKey.isEmpty }
-        if mode == .doubao { return !apiKey.isEmpty && (!usesLegacyDoubao || !appID.isEmpty) }
-        return !appID.isEmpty && !secretID.isEmpty && !secretKey.isEmpty
+    private var availableRegions: [DouyinQwenRegion] {
+        DouyinQwenRegion.allCases.filter { mode != .paraformer || $0.supportsParaformer }
+    }
+
+    private var platformHelp: String {
+        switch mode {
+        case .qwenAudioFlash:
+            "选择创建 Key 的平台。此模型单次最多处理 5 分钟，Nexus 会自动切分较长的音轨。"
+        case .paraformer:
+            "与千问转录共用接入平台和 API Key。更换或移除凭证也会影响千问转录。"
+        default:
+            "选择创建 Key 的平台和地域。音轨会在所选服务的临时存储中保留至多 48 小时。"
+        }
+    }
+
+    private var credentialHelp: String {
+        if isConfigured { return "已保存凭证。重新填写可替换凭证。" }
+        return mode == .paraformer
+            ? "凭证保存在这台 Mac 上。按识别到的语音时长计费。"
+            : "凭证保存在这台 Mac 上。转录按上传的音频时长计费。"
     }
 
     private var qwenKeyGuide: URL {
@@ -105,19 +103,13 @@ struct DouyinSpeechSettingsView: View {
     private func update(remove: Bool) {
         do {
             var configuration = try store.load()
-            if mode.usesQwen {
-                configuration.qwenRegion = region
-                configuration.qwenKey = remove ? "" : apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            } else if mode == .doubao {
-                configuration.doubaoAPIKey = remove ? nil : apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-                configuration.doubaoLegacyAppID = remove || !usesLegacyDoubao
-                    ? nil : appID.trimmingCharacters(in: .whitespacesAndNewlines)
+            if remove {
+                configuration.qwenKey = ""
             } else {
-                configuration.tencentAppID = remove ? "" : appID.trimmingCharacters(in: .whitespacesAndNewlines)
-                configuration.tencentSecretID = remove ? "" : secretID.trimmingCharacters(in: .whitespacesAndNewlines)
-                configuration.tencentSecretKey = remove ? "" : secretKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                configuration.qwenRegion = region
+                configuration.qwenKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                _ = try configuration.route(for: mode)
             }
-            if !remove { _ = try configuration.route(for: mode) }
             try store.save(configuration)
             dismiss()
         } catch let error as DouyinCloudSpeechError {

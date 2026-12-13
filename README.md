@@ -70,14 +70,13 @@ Lucas 确认验收并同意推送到 `main` 后，才在发布提交的 `Resourc
 
 在「功能入口 → 粘贴」可分别开启待办和网页收藏。抖音转录是网页收藏的子功能，可在「功能入口 → 网页收藏 → 抖音转录」单独开关并设置默认服务。普通网页链接使用网页收藏的保存去向，文本和图片进入待办识别。
 
-转录与选帧需要 macOS 26 或更新版本。「转录方式」默认是「本机 · 普通话」，纯英文视频可选「本机 · 英文」。首次使用对应语言时，系统可能会下载语音模型。
+转录与选帧需要 macOS 26 或更新版本。默认使用「千问 · 录音文件版」。也可选择「本机 · 普通话」或「本机 · 英文」，首次使用相应语言时，系统可能会下载语音模型。
 
-可在「网页收藏 → 抖音转录」选择云端服务并填写自己的凭证。每条视频也可在转录窗口切换服务。开始转录时，Nexus 提取并上传音轨，按服务方返回的时间点插放截图。当前云端音轨转换为 16 kHz 单声道 WAV，单次上限 100 MB，约 52 分钟。
+可在「网页收藏 → 抖音转录」选择云端服务并填写自己的凭证。可在转录窗口临时为当前视频切换服务。开始转录时，Nexus 提取并上传音轨，按服务方返回的时间点插放截图。当前云端音轨转换为 16 kHz 单声道 WAV，单次上限 100 MB，约 52 分钟。
 
 - **千问 · Audio 3.0 Flash**使用 `qwen-audio-3.0-asr-flash`，与千问录音文件版共用同一平台的 API Key。音轨会直接提交给模型，较长的音频会分段转录，时间点按各段在原视频的位置合并。[千问 AI 平台接口](https://platform.qianwenai.com/docs/api-reference/speech-recognition/qwen-audio-asr/http-api) · [模型计费](https://platform.qianwenai.com/docs/models/qwen-audio-3-0-asr-flash)
 - **千问 · 录音文件版**使用 `qwen3-asr-flash-filetrans`。在「接入平台」选择创建按量 API Key 的位置，可选阿里云百炼华北2（北京）、阿里云百炼新加坡或千问 AI 平台。音轨使用对应平台的临时存储，最多保留 48 小时。用免费额度前，可在相应平台确认余额并开通「免费额度用完即停」。[百炼 API Key](https://help.aliyun.com/zh/model-studio/get-api-key) · [千问 AI 平台 API Key](https://platform.qianwenai.com/docs/api-reference/preparation/api-key)
-- **豆包语音 · 极速版**需要开通录音文件识别极速版。可填入新版控制台的语音 API Key，或旧版的 App ID 和 Access Token。音轨直接提交给火山引擎。[豆包语音接入指南](https://docs.volcengine.com/docs/doubao-voice/recording-file-recognition-lite-http?lang=zh)
-- **腾讯云 · 极速版**使用中英混说引擎 `16k_zh_en`。先在腾讯云语音识别控制台开通服务，再创建云 API 密钥，填入 APPID、SecretId 和 SecretKey。该引擎按录音文件识别极速版大模型 1.0 计费。[服务及密钥](https://cloud.tencent.com/document/api/1093/52097) · [计费](https://cloud.tencent.com/document/product/1093/35686)
+- **Paraformer v2 · 低价**使用 `paraformer-v2`，支持千问 AI 平台和阿里云百炼华北2（北京），共用对应平台的 API Key。和千问录音文件版一样，一次提交整段音轨，每个自然段显示一个大致起点。按量标价为 ¥0.0048/分钟。[千问 AI 平台定价](https://platform.qianwenai.com/docs/models/paraformer-v2) · [百炼接口](https://help.aliyun.com/zh/model-studio/paraformer-recorded-speech-recognition-restful-api)
 
 Nexus 使用权限为 `0600` 的本机配置文件保存云端凭证。在转录窗口可点击「转录」，也可以导入本地音频或视频。使用云端服务时，音轨按所选服务计费。
 

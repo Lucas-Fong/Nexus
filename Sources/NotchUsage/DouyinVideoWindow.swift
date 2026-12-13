@@ -31,12 +31,10 @@ final class DouyinVideoWindow: NSObject, NSWindowDelegate {
 
     init(
         configurationStore: any NotionCollectionConfigurationStoring,
-        onSpeechModeSelected: @escaping (DouyinSpeechMode) -> Void,
         onReviewChanged: (() -> Void)? = nil
     ) {
         model = DouyinVideoModel(
             configurationStore: configurationStore,
-            onSpeechModeSelected: onSpeechModeSelected,
             onReviewChanged: onReviewChanged ?? {}
         )
         self.onReviewChanged = onReviewChanged
@@ -111,7 +109,8 @@ private final class DouyinVideoModel: ObservableObject {
         }
     }
     @Published var title = ""
-    @Published private(set) var speechMode: DouyinSpeechMode = .mandarin
+    @Published private(set) var speechMode: DouyinSpeechMode = .defaultSelection
+    @Published private(set) var speechRegion: DouyinQwenRegion = .beijing
     @Published var serviceSettings: DouyinSpeechMode?
     @Published private(set) var note: DouyinVideoNote? {
         didSet { onReviewChanged() }
@@ -132,17 +131,14 @@ private final class DouyinVideoModel: ObservableObject {
 
     let speechStore = DouyinSpeechConfigurationStore()
     private let configurationStore: any NotionCollectionConfigurationStoring
-    private let onSpeechModeSelected: (DouyinSpeechMode) -> Void
     private let onReviewChanged: () -> Void
     private var processingTask: Task<Void, Never>?
 
     init(
         configurationStore: any NotionCollectionConfigurationStoring,
-        onSpeechModeSelected: @escaping (DouyinSpeechMode) -> Void,
         onReviewChanged: @escaping () -> Void
     ) {
         self.configurationStore = configurationStore
-        self.onSpeechModeSelected = onSpeechModeSelected
         self.onReviewChanged = onReviewChanged
     }
 
@@ -165,12 +161,16 @@ private final class DouyinVideoModel: ObservableObject {
 
     func applyDefaultSpeechMode(_ mode: DouyinSpeechMode) {
         speechMode = mode
+        refreshSpeechRegion()
+    }
+
+    func refreshSpeechRegion() {
+        speechRegion = (try? speechStore.load().qwenRegion) ?? .beijing
     }
 
     func selectSpeechMode(_ mode: DouyinSpeechMode) {
         guard stage == nil, mode != speechMode else { return }
         speechMode = mode
-        onSpeechModeSelected(mode)
     }
 
     func resetPreview() {
@@ -354,7 +354,7 @@ private struct DouyinVideoView: View {
                         .accessibilityLabel("设置转录服务")
                         .help("设置转录服务")
                         .disabled(model.stage != nil)
-                        Text("云端按时长计费")
+                        Text(model.speechMode.pricePerMinute(in: model.speechRegion) ?? "云端按时长计费")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -413,7 +413,7 @@ private struct DouyinVideoView: View {
         .padding([.top, .horizontal], 22)
         .padding(.bottom, model.note == nil ? 22 : 14)
         .frame(minWidth: 600, minHeight: 400)
-        .sheet(item: $model.serviceSettings) { mode in
+        .sheet(item: $model.serviceSettings, onDismiss: model.refreshSpeechRegion) { mode in
             DouyinSpeechSettingsView(mode: mode, store: model.speechStore)
         }
     }
@@ -469,7 +469,7 @@ private struct DouyinVideoView: View {
             }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("完整转录").font(.headline)
-                if note.speechMode == .qwen {
+                if note.speechMode.usesReadingParagraphs {
                     Text("时间为段落的大致起点")
                         .font(.caption)
                         .foregroundStyle(.secondary)

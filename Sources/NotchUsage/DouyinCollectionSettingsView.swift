@@ -8,6 +8,7 @@ struct DouyinCollectionSettingsView: View {
     private let store = DouyinSpeechConfigurationStore()
     @State private var serviceSettings: DouyinSpeechMode?
     @State private var credentialStatus: String?
+    @State private var pricePerMinute: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -31,6 +32,9 @@ struct DouyinCollectionSettingsView: View {
             if let credentialStatus {
                 Text(credentialStatus).font(.caption).foregroundStyle(.secondary)
             }
+            if let pricePerMinute {
+                Text("按量标价 \(pricePerMinute)").font(.caption).foregroundStyle(.secondary)
+            }
             Text(defaultMode.isCloud
                 ? "粘贴抖音链接会在后台上传音轨并按所选服务计费。转录完成后弹出预览，由你确认是否保存。"
                 : "粘贴抖音链接会使用 macOS 语音模型后台转录，完成后弹出预览，由你确认是否保存。")
@@ -47,13 +51,20 @@ struct DouyinCollectionSettingsView: View {
     }
 
     private func updateCredentialStatus() {
+        pricePerMinute = nil
         guard defaultMode.isCloud else {
             credentialStatus = nil
             return
         }
         do {
             let configuration = try store.load()
-            credentialStatus = (try? configuration.route(for: defaultMode)) != nil ? "已保存凭证" : "待配置凭证"
+            pricePerMinute = defaultMode.pricePerMinute(in: configuration.qwenRegion)
+            _ = try configuration.route(for: defaultMode)
+            credentialStatus = "已保存凭证"
+        } catch DouyinCloudSpeechError.paraformerRegionUnavailable {
+            credentialStatus = "Paraformer v2 需要千问 AI 平台或百炼北京地域的凭证。"
+        } catch DouyinCloudSpeechError.notConfigured {
+            credentialStatus = "待配置凭证"
         } catch {
             credentialStatus = "无法读取已保存的凭证。"
         }

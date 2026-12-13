@@ -56,7 +56,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
     public var quickAddEnabled: Bool
     public var webCollectionEnabled: Bool
     public var pasteRouting = WorkspacePasteRouting()
-    public var douyinSpeechMode: DouyinSpeechMode = .mandarin
+    public var douyinSpeechMode: DouyinSpeechMode = .defaultSelection
     public var notesProvider: WorkspaceNotesProvider
     public var notionMeetingNotesShortcut: NotionMeetingNotesShortcut
     public var notionNoteShortcut: NotionMeetingNotesShortcut
@@ -219,7 +219,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         quickAddEnabled = try container.decode(Bool.self, forKey: .quickAddEnabled)
         webCollectionEnabled = try container.decodeIfPresent(Bool.self, forKey: .webCollectionEnabled) ?? true
         pasteRouting = try container.decodeIfPresent(WorkspacePasteRouting.self, forKey: .pasteRouting) ?? .init()
-        douyinSpeechMode = (try? container.decode(DouyinSpeechMode.self, forKey: .douyinSpeechMode)) ?? .mandarin
+        douyinSpeechMode = (try? container.decode(DouyinSpeechMode.self, forKey: .douyinSpeechMode)) ?? .defaultSelection
         notesProvider = (try? container.decode(WorkspaceNotesProvider.self, forKey: .notesProvider)) ?? .notion
         notionMeetingNotesShortcut = try container.decodeIfPresent(NotionMeetingNotesShortcut.self, forKey: .notionMeetingNotesShortcut) ?? .default
         notionNoteShortcut = try container.decodeIfPresent(NotionMeetingNotesShortcut.self, forKey: .notionNoteShortcut) ?? .noteDefault

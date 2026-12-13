@@ -1,7 +1,9 @@
 import Foundation
 
 public enum DouyinSpeechMode: String, Codable, CaseIterable, Identifiable, Sendable {
-    case mandarin, english, qwenAudioFlash, qwen, doubao, tencent
+    case qwen, paraformer, qwenAudioFlash, mandarin, english
+
+    public static let defaultSelection: Self = .qwen
 
     public var id: Self { self }
 
@@ -11,13 +13,21 @@ public enum DouyinSpeechMode: String, Codable, CaseIterable, Identifiable, Senda
         case .english: "本机 · 英文"
         case .qwenAudioFlash: "千问 · Audio 3.0 Flash"
         case .qwen: "千问 · 录音文件版"
-        case .doubao: "豆包语音 · 极速版"
-        case .tencent: "腾讯云 · 极速版"
+        case .paraformer: "Paraformer v2 · 低价"
         }
     }
 
-    public var usesQwen: Bool { self == .qwenAudioFlash || self == .qwen }
-    public var isCloud: Bool { usesQwen || self == .doubao || self == .tencent }
+    public var isCloud: Bool { self != .mandarin && self != .english }
+    public var usesReadingParagraphs: Bool { self == .qwen || self == .paraformer }
+
+    // Published usage rates before free quotas or discounts.
+    public func pricePerMinute(in region: DouyinQwenRegion) -> String? {
+        switch self {
+        case .qwen, .qwenAudioFlash: region == .singapore ? "¥0.0156/分钟" : "¥0.0132/分钟"
+        case .paraformer: region.supportsParaformer ? "¥0.0048/分钟" : nil
+        case .mandarin, .english: nil
+        }
+    }
 
     public var noteLabel: String {
         switch self {
@@ -25,8 +35,7 @@ public enum DouyinSpeechMode: String, Codable, CaseIterable, Identifiable, Senda
         case .english: "本机英文语音转录"
         case .qwenAudioFlash: "千问 Audio 3.0 Flash 语音转录"
         case .qwen: "千问云端语音转录"
-        case .doubao: "豆包语音转录"
-        case .tencent: "腾讯云语音转录"
+        case .paraformer: "Paraformer v2 云端语音转录"
         }
     }
 }
@@ -44,6 +53,8 @@ public enum DouyinQwenRegion: String, CaseIterable, Identifiable, Codable, Senda
         }
     }
 
+    public var supportsParaformer: Bool { self != .singapore }
+
     var endpoint: URL {
         let host: String
         switch self {
@@ -59,16 +70,14 @@ public enum DouyinSpeechRoute: Sendable {
     case onDevice(english: Bool)
     case qwenAudioFlash(apiKey: String, region: DouyinQwenRegion)
     case qwen(apiKey: String, region: DouyinQwenRegion)
-    case doubao(apiKey: String, legacyAppID: String?)
-    case tencent(appID: String, secretID: String, secretKey: String)
+    case paraformer(apiKey: String, region: DouyinQwenRegion)
 
     public var mode: DouyinSpeechMode {
         switch self {
         case .onDevice(let english): english ? .english : .mandarin
         case .qwenAudioFlash: .qwenAudioFlash
         case .qwen: .qwen
-        case .doubao: .doubao
-        case .tencent: .tencent
+        case .paraformer: .paraformer
         }
     }
 }
@@ -76,11 +85,6 @@ public enum DouyinSpeechRoute: Sendable {
 public struct DouyinSpeechConfiguration: Codable, Sendable {
     public var qwenKey = ""
     public var qwenRegion: DouyinQwenRegion = .beijing
-    public var doubaoAPIKey: String?
-    public var doubaoLegacyAppID: String?
-    public var tencentAppID = ""
-    public var tencentSecretID = ""
-    public var tencentSecretKey = ""
 
     public init() {}
 
@@ -88,27 +92,17 @@ public struct DouyinSpeechConfiguration: Codable, Sendable {
         switch mode {
         case .mandarin, .english:
             return .onDevice(english: mode == .english)
-        case .qwenAudioFlash, .qwen:
+        case .qwenAudioFlash, .qwen, .paraformer:
+            if mode == .paraformer && !qwenRegion.supportsParaformer {
+                throw DouyinCloudSpeechError.paraformerRegionUnavailable
+            }
             let key = qwenKey.trimmingCharacters(in: .whitespacesAndNewlines)
             guard Self.isCredential(key) else { throw DouyinCloudSpeechError.notConfigured(mode) }
-            return mode == .qwenAudioFlash
-                ? .qwenAudioFlash(apiKey: key, region: qwenRegion)
-                : .qwen(apiKey: key, region: qwenRegion)
-        case .doubao:
-            let key = doubaoAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let appID = doubaoLegacyAppID?.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard Self.isCredential(key),
-                  appID.map({ $0.range(of: #"^[0-9]{1,20}$"#, options: .regularExpression) != nil }) ?? true
-            else { throw DouyinCloudSpeechError.notConfigured(mode) }
-            return .doubao(apiKey: key, legacyAppID: appID)
-        case .tencent:
-            let app = tencentAppID.trimmingCharacters(in: .whitespacesAndNewlines)
-            let id = tencentSecretID.trimmingCharacters(in: .whitespacesAndNewlines)
-            let key = tencentSecretKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard app.range(of: #"^[0-9]{1,20}$"#, options: .regularExpression) != nil,
-                  id.range(of: #"^[a-zA-Z0-9]{1,128}$"#, options: .regularExpression) != nil,
-                  Self.isCredential(key) else { throw DouyinCloudSpeechError.notConfigured(mode) }
-            return .tencent(appID: app, secretID: id, secretKey: key)
+            switch mode {
+            case .qwenAudioFlash: return .qwenAudioFlash(apiKey: key, region: qwenRegion)
+            case .paraformer: return .paraformer(apiKey: key, region: qwenRegion)
+            default: return .qwen(apiKey: key, region: qwenRegion)
+            }
         }
     }
 
