@@ -1,6 +1,10 @@
 import Foundation
 
 Task { @MainActor in
+    if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "nexus-updates" {
+        await NexusUpdateTests.run()
+        exit(TestCase.failureCount == 0 ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "navi-chat" {
         NaviDesktopTranscriptTests.run()
         exit(TestCase.failureCount == 0 ? 0 : 1)
@@ -214,6 +218,7 @@ Task { @MainActor in
         PopupWorkspaceSettingsNavigationTests.run()
         exit(TestCase.failureCount == 0 ? 0 : 1)
     }
+    await NexusUpdateTests.run()
     ChatModelTests.run()
     WorkspaceAIChatStatusTests.run()
     NaviDesktopTranscriptTests.run()
