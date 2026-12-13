@@ -46,6 +46,15 @@ public enum DouyinVideoLink {
         return headline.isEmpty ? title : headline
     }
 
+    public static func isPublicVideoURL(_ url: URL) -> Bool {
+        guard url.scheme == "https", url.user == nil, url.password == nil, url.port == nil,
+              let host = url.host?.lowercased() else { return false }
+        // The official embedded player also serves public video from this specific CDN host.
+        if host == "v5-dy-ov-experiment.zjcdn.com" { return true }
+        let domains = ["douyinvod.com", "douyin.com", "bytecdn.cn", "bytecdn.com", "amemv.com", "snssdk.com"]
+        return domains.contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
     public static func isPageURL(_ url: URL) -> Bool {
         guard let host = url.host?.lowercased(), url.user == nil, url.password == nil, url.port == nil,
               ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return false }

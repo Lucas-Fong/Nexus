@@ -38,6 +38,18 @@ enum DouyinVideoTests {
             TestCase.expectNil(DouyinVideoLink.parse(modal.replacingOccurrences(of: "/user/self", with: "/login")))
         }
 
+        TestCase.run("抖音转录：只接受官方播放器返回的 HTTPS 视频域名") {
+            let host = "v5-dy-ov-experiment.zjcdn.com"
+            TestCase.expectEqual(DouyinVideoLink.isPublicVideoURL(URL(string: "https://\(host)/video/tos/test.mp4")!), true)
+            TestCase.expectEqual(DouyinVideoLink.isPublicVideoURL(URL(string: "https://v3.douyinvod.com/video")!), true)
+            for address in [
+                "http://\(host)/video", "https://\(host):8443/video", "https://demo@\(host)/video",
+                "https://\(host).example.org/video", "https://unrelated.zjcdn.com/video"
+            ] {
+                TestCase.expectEqual(DouyinVideoLink.isPublicVideoURL(URL(string: address)!), false)
+            }
+        }
+
         TestCase.run("抖音转录：使用作品标题，保留原文标点并去掉平台后缀和话题") {
             TestCase.expectEqual(
                 DouyinVideoLink.workTitle("为什么练不壮，却能变强 #力量训练 #健身干货 - 抖音"),
