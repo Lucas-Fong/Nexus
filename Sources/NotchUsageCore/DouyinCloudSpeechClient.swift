@@ -79,7 +79,8 @@ public struct DouyinCloudSpeechClient: Sendable {
             )
         }
         if usable.isEmpty && !segments.isEmpty { throw DouyinCloudSpeechError.invalidResponse(route.mode) }
-        return usable.sorted { $0.seconds < $1.seconds }
+        let ordered = usable.sorted { $0.seconds < $1.seconds }
+        return route.mode == .qwen ? DouyinVideoNote.readingParagraphs(from: ordered) : ordered
     }
 
     private func qwen(audio: Data, apiKey: String, region: DouyinQwenRegion) async throws -> [TimedSentence] {
@@ -116,7 +117,7 @@ public struct DouyinCloudSpeechClient: Sendable {
         submit.setValue("enable", forHTTPHeaderField: "X-DashScope-OssResourceResolve")
         submit.httpBody = try JSONSerialization.data(withJSONObject: [
             "model": Self.qwenModel, "input": ["file_url": "oss://\(objectKey)"],
-            "parameters": ["channel_id": [0], "enable_itn": false]
+            "parameters": ["channel_id": [0], "enable_itn": false, "enable_words": true]
         ])
         let submission = try await qwenTask(submit)
         guard let taskID = submission.taskId,

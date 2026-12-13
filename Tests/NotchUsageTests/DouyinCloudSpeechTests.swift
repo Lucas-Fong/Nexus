@@ -75,7 +75,7 @@ enum DouyinCloudSpeechTests {
             (.qwenPlatform, "maas.qianwenaiapi.com")
         ]
         for (region, host) in qwenEndpoints {
-            await TestCase.run("抖音云端转录：千问上传、排队和读回保留真实时间点（\(region.title)）") {
+            await TestCase.run("抖音云端转录：千问录音文件版一次识别并按话题归段（\(region.title)）") {
                 let server = SpeechFixture([
                     (200, #"{"data":{"upload_host":"https://one.oss-cn-beijing.aliyuncs.com","upload_dir":"temp","oss_access_key_id":"fixture-oss","signature":"sig","policy":"policy","x_oss_object_acl":"private","x_oss_forbid_overwrite":"true"}}"#),
                     (204, ""),
@@ -83,16 +83,27 @@ enum DouyinCloudSpeechTests {
                     (503, ""),
                     (200, #"{"output":{"task_status":"RUNNING"}}"#),
                     (200, #"{"output":{"task_status":"SUCCEEDED","result":{"transcription_url":"http://result.oss-cn-beijing.aliyuncs.com/result%20file.json?signature=temporary%2Bkey"}}}"#),
-                    (200, #"{"transcripts":[{"channel_id":0,"sentences":[{"begin_time":1250,"end_time":2450,"text":"OpenAI 发布了新版本。"},{"begin_time":3000,"end_time":4350,"text":"We tested it."}]}]}"#)
+                    (200, #"""
+                    {"transcripts":[{"channel_id":0,"sentences":[
+                      {"begin_time":1250,"end_time":2450,"text":"We compared this week's store sales with the same report from the previous week."},
+                      {"begin_time":9000,"end_time":10000,"text":"OpenAI 的结果也记录下来了。"},
+                      {"begin_time":13000,"end_time":22000,"text":"接下来聊库存。先核对牛奶和咖啡豆，再决定下周要补多少。"},
+                      {"begin_time":38000,"end_time":39000,"text":"供应商确认以后再下单。"}
+                    ]}]}
+                    """#)
                 ])
                 let client = DouyinCloudSpeechClient(send: server.send, wait: {})
                 do {
                     let result = try await client.transcribe(
-                        Data("sample audio".utf8), duration: 5, using: .qwen(apiKey: "fixture-key", region: region)
+                        Data("sample audio".utf8), duration: 45, using: .qwen(apiKey: "fixture-key", region: region)
                     )
-                    TestCase.expectEqual(result.map(\.seconds), [1.25, 3])
-                    TestCase.expectEqual(result.map(\.endSeconds), [2.45, 4.35])
-                    TestCase.expectEqual(result.map(\.text), ["OpenAI 发布了新版本。", "We tested it."])
+                    TestCase.expectEqual(result.map(\.seconds), [1.25, 13])
+                    TestCase.expectEqual(result.map(\.endSeconds), [10, 39])
+                    TestCase.expectEqual(result.map(\.hasTimecode), [true, true])
+                    TestCase.expectEqual(result.map(\.text), [
+                        "We compared this week's store sales with the same report from the previous week. OpenAI 的结果也记录下来了。",
+                        "接下来聊库存。先核对牛奶和咖啡豆，再决定下周要补多少。供应商确认以后再下单。"
+                    ])
                     let requests = await server.requests
                     TestCase.expectEqual(requests.count, 7)
                     guard requests.count == 7 else { return }
@@ -104,8 +115,14 @@ enum DouyinCloudSpeechTests {
                     TestCase.expectEqual(upload.contains("sample audio"), true)
                     TestCase.expectEqual(upload.contains("fixture-key"), false)
                     TestCase.expectEqual(requests[2].value(forHTTPHeaderField: "X-DashScope-OssResourceResolve"), "enable")
-                    let submission = String(decoding: requests[2].httpBody ?? Data(), as: UTF8.self)
-                    TestCase.expectEqual(submission.contains("language"), false)
+                    let submissions = requests.filter {
+                        $0.httpMethod == "POST" && $0.url?.path == "/api/v1/services/audio/asr/transcription"
+                    }
+                    TestCase.expectEqual(submissions.count, 1)
+                    let submission = try JSONSerialization.jsonObject(with: requests[2].httpBody ?? Data()) as? [String: Any]
+                    let parameters = submission?["parameters"] as? [String: Any]
+                    TestCase.expectEqual(parameters?["enable_words"] as? Bool, true)
+                    TestCase.expectNil(parameters?["language"])
                     TestCase.expectEqual(requests[3].url, requests[4].url)
                     TestCase.expectEqual(requests[5].url?.path, "/api/v1/tasks/task-123")
                     TestCase.expectEqual(requests[6].url?.absoluteString,

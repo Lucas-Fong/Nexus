@@ -467,7 +467,14 @@ private struct DouyinVideoView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Text("完整转录").font(.headline)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("完整转录").font(.headline)
+                if note.speechMode == .qwen {
+                    Text("时间为段落的大致起点")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
             ForEach(Array(note.timeline.enumerated()), id: \.offset) { _, entry in
                 switch entry {
                 case let .transcript(segment):

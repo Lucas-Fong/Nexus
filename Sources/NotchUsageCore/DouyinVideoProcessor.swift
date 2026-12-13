@@ -71,7 +71,7 @@ public enum DouyinVideoProcessor {
             let wave = try await DouyinCloudAudio.wave(from: audioURL)
             await onStage("正在上传音轨并等待\(speech.mode.title)返回转录")
             let recognized = try await DouyinCloudSpeechClient().transcribe(wave, duration: duration, using: speech, onStage: onStage)
-            if recognized.contains(where: { !$0.hasTimecode }) {
+            if speech.mode != .qwen && recognized.contains(where: { !$0.hasTimecode }) {
                 do {
                     transcript = try await completeTimeline(recognized, audioURL: audioURL, onStage: onStage)
                 } catch {
