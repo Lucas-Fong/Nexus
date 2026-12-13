@@ -227,7 +227,7 @@ private final class DouyinPublicRequest: NSObject, URLSessionDownloadDelegate, S
             let domains: [String]
             switch self {
             case .page: return DouyinVideoLink.isPageURL(url)
-            case .video: domains = ["douyinvod.com", "douyin.com", "bytecdn.cn", "bytecdn.com", "amemv.com", "snssdk.com"]
+            case .video: return DouyinVideoLink.isPublicVideoURL(url)
             case .cover: domains = ["douyinpic.com", "byteimg.com", "douyincdn.com", "douyin.com", "iesdouyin.com"]
             }
             return domains.contains { host == $0 || host.hasSuffix("." + $0) }

@@ -46,6 +46,15 @@ public enum DouyinVideoLink {
         return headline.isEmpty ? title : headline
     }
 
+    public static func isPublicVideoURL(_ url: URL) -> Bool {
+        guard url.scheme == "https", url.user == nil, url.password == nil, url.port == nil,
+              let host = url.host?.lowercased() else { return false }
+        // The official embedded player also serves public video from this specific CDN host.
+        if host == "v5-dy-ov-experiment.zjcdn.com" { return true }
+        let domains = ["douyinvod.com", "douyin.com", "bytecdn.cn", "bytecdn.com", "amemv.com", "snssdk.com"]
+        return domains.contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
     public static func isPageURL(_ url: URL) -> Bool {
         guard let host = url.host?.lowercased(), url.user == nil, url.password == nil, url.port == nil,
               ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return false }
@@ -164,6 +173,44 @@ public struct DouyinVideoNote: Sendable {
         }
         finish(addFullStop: true)
         return paragraphs
+    }
+
+    static func readingParagraphs(from sentences: [DouyinTranscriptSegment]) -> [DouyinTranscriptSegment] {
+        guard var paragraph = sentences.first else { return [] }
+        var paragraphs: [DouyinTranscriptSegment] = []
+        for sentence in sentences.dropFirst() {
+            if startsNewReadingParagraph(after: paragraph.text, before: sentence.text) {
+                paragraphs.append(paragraph)
+                paragraph = sentence
+            } else {
+                let separator = readingSeparator(after: paragraph.text, before: sentence.text)
+                paragraph = .init(
+                    seconds: paragraph.seconds, endSeconds: max(paragraph.endSeconds, sentence.endSeconds),
+                    text: paragraph.text + separator + sentence.text, hasTimecode: paragraph.hasTimecode
+                )
+            }
+        }
+        paragraphs.append(paragraph)
+        return paragraphs
+    }
+
+    private static func startsNewReadingParagraph(after paragraph: String, before sentence: String) -> Bool {
+        // Keep the opening and continuation of a thought together, even across a long audio pause.
+        let tail = paragraph.reversed().drop(while: { #"”’」』）】"')]"#.contains($0) })
+        guard let last = tail.first, "。！？.!?".contains(last) else { return false }
+
+        let length = paragraph.count
+        let topicOpening = #"^(?:第[一二三四五六七八九十0-9]+(?:个|类|点|步|部分|项)|首先|其次|具体来说|后来|另外|最后|总的来说|总之|接下来|说了这么多|那(?:么|怎么|和)|除了[^。！？]{1,24}(?:还|也)|(?:first|second|third|next|finally|in summary|to sum up|on the other hand)\b)"#
+        let changesTopic = length >= 64 && sentence.range(of: topicOpening, options: [.regularExpression, .caseInsensitive]) != nil
+        // For prose without a clear transition, prefer another paragraph at a complete sentence.
+        return changesTopic || (length >= 95 && length + sentence.count > 190)
+    }
+
+    private static func readingSeparator(after paragraph: String, before sentence: String) -> String {
+        guard let last = paragraph.last, let first = sentence.first,
+              last.isASCII, first.isASCII, first.isLetter || first.isNumber,
+              last.isLetter || last.isNumber || #".,:;!?"')]"#.contains(last) else { return "" }
+        return " "
     }
 
     private static func endsEnglishSentence(_ sentence: String) -> Bool {

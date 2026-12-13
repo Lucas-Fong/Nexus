@@ -66,12 +66,12 @@ public enum DouyinVideoProcessor {
         case .onDevice(let english):
             let segments = try await transcribe(audioURL, english: english, onStage: onStage)
             transcript = DouyinVideoNote.paragraphs(from: segments, english: english)
-        case .qwenAudioFlash, .qwen, .doubao, .tencent:
+        case .qwenAudioFlash, .qwen, .paraformer:
             await onStage("正在准备云端转录音轨")
             let wave = try await DouyinCloudAudio.wave(from: audioURL)
             await onStage("正在上传音轨并等待\(speech.mode.title)返回转录")
             let recognized = try await DouyinCloudSpeechClient().transcribe(wave, duration: duration, using: speech, onStage: onStage)
-            if recognized.contains(where: { !$0.hasTimecode }) {
+            if speech.mode == .qwenAudioFlash && recognized.contains(where: { !$0.hasTimecode }) {
                 do {
                     transcript = try await completeTimeline(recognized, audioURL: audioURL, onStage: onStage)
                 } catch {

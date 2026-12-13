@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 public enum DouyinCloudSpeechError: LocalizedError {
@@ -6,10 +5,11 @@ public enum DouyinCloudSpeechError: LocalizedError {
     case unsupportedAudio
     case serviceRejected(DouyinSpeechMode, Int)
     case invalidResponse(DouyinSpeechMode)
+    case paraformerRegionUnavailable
     case qwenFreeQuotaOnly
     case qwenClipFailed(index: Int, count: Int, reason: String)
-    case taskFailed
-    case timedOut
+    case taskFailed(DouyinSpeechMode)
+    case timedOut(DouyinSpeechMode)
 
     public var errorDescription: String? {
         switch self {
@@ -17,11 +17,12 @@ public enum DouyinCloudSpeechError: LocalizedError {
         case .unsupportedAudio: "云端转录的 WAV 音轨上限是 100 MB（约 52 分钟）。请缩短视频后重试。"
         case .serviceRejected(let mode, let code): "\(mode.title)返回错误 \(code)。请检查凭证、服务开通状态和余额。"
         case .invalidResponse(let mode): "\(mode.title)没有返回可用的时间戳转录。"
+        case .paraformerRegionUnavailable: "Paraformer v2 支持千问 AI 平台和阿里云百炼北京地域。请使用对应平台的 API Key。"
         case .qwenFreeQuotaOnly: "该模型的免费额度已用尽。可在千问权益页关闭「用尽即停」，再使用账户余额。"
         case .qwenClipFailed(let index, let count, let reason):
             "第 \(index)/\(count) 段失败。\(reason)已完成片段尚未保存，重新提取会从第一段提交。"
-        case .taskFailed: "千问未能完成这次转录。请检查服务状态或换用其他转录方式。"
-        case .timedOut: "等待千问转录超时。云端任务可能仍在运行。"
+        case .taskFailed(let mode): "\(mode.title)未能完成这次转录。请检查服务状态或换用其他转录方式。"
+        case .timedOut(let mode): "等待\(mode.title)转录超时。云端任务可能仍在运行。"
         }
     }
 }
@@ -30,19 +31,15 @@ public struct DouyinCloudSpeechClient: Sendable {
     public typealias Transport = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
     static let audioByteLimit = 100_000_000
     static let durationLimit: Double = 7200
-    private static let qwenModel = "qwen3-asr-flash-filetrans"
     private let send: Transport
     private let wait: @Sendable () async throws -> Void
-    private let now: @Sendable () -> Date
 
     public init(
         send: @escaping Transport = Self.sendRequest,
-        wait: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(2)) },
-        now: @escaping @Sendable () -> Date = { .now }
+        wait: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(2)) }
     ) {
         self.send = send
         self.wait = wait
-        self.now = now
     }
 
     public func transcribe(
@@ -60,11 +57,10 @@ public struct DouyinCloudSpeechClient: Sendable {
                 try await checkedResponse(request, mode: .qwenAudioFlash)
             }
         case .qwen(let apiKey, let region):
-            segments = try await qwen(audio: audio, apiKey: apiKey, region: region)
-        case .doubao(let apiKey, let legacyAppID):
-            segments = try await doubao(audio: audio, apiKey: apiKey, legacyAppID: legacyAppID)
-        case .tencent(let appID, let secretID, let secretKey):
-            segments = try await tencent(audio: audio, appID: appID, secretID: secretID, secretKey: secretKey)
+            segments = try await transcribeFile(audio, model: .qwen, apiKey: apiKey, region: region)
+        case .paraformer(let apiKey, let region):
+            guard region.supportsParaformer else { throw DouyinCloudSpeechError.paraformerRegionUnavailable }
+            segments = try await transcribeFile(audio, model: .paraformer, apiKey: apiKey, region: region)
         case .onDevice:
             throw DouyinCloudSpeechError.invalidResponse(route.mode)
         }
@@ -79,16 +75,20 @@ public struct DouyinCloudSpeechClient: Sendable {
             )
         }
         if usable.isEmpty && !segments.isEmpty { throw DouyinCloudSpeechError.invalidResponse(route.mode) }
-        return usable.sorted { $0.seconds < $1.seconds }
+        let ordered = usable.sorted { $0.seconds < $1.seconds }
+        return route.mode.usesReadingParagraphs ? DouyinVideoNote.readingParagraphs(from: ordered) : ordered
     }
 
-    private func qwen(audio: Data, apiKey: String, region: DouyinQwenRegion) async throws -> [TimedSentence] {
+    private func transcribeFile(
+        _ audio: Data, model: FileTranscriptionModel, apiKey: String, region: DouyinQwenRegion
+    ) async throws -> [TimedSentence] {
+        let mode = model.mode
         var policyURL = URLComponents(url: region.endpoint.appendingPathComponent("uploads"), resolvingAgainstBaseURL: false)!
-        policyURL.queryItems = [.init(name: "action", value: "getPolicy"), .init(name: "model", value: Self.qwenModel)]
-        let policyData = try await request(bearerRequest(policyURL.url!, apiKey: apiKey), mode: .qwen)
-        let policy = try decode(QwenPolicyResponse.self, from: policyData, mode: .qwen).data
+        policyURL.queryItems = [.init(name: "action", value: "getPolicy"), .init(name: "model", value: model.rawValue)]
+        let policyData = try await request(bearerRequest(policyURL.url!, apiKey: apiKey), mode: mode)
+        let policy = try decode(FileUploadPolicy.self, from: policyData, mode: mode).data
         guard let uploadURL = URL(string: policy.uploadHost), Self.isAliyunStorage(uploadURL) else {
-            throw DouyinCloudSpeechError.invalidResponse(.qwen)
+            throw DouyinCloudSpeechError.invalidResponse(mode)
         }
         let filename = "\(UUID().uuidString).wav"
         let objectKey = "\(policy.uploadDir)/\(filename)"
@@ -108,60 +108,64 @@ public struct DouyinCloudSpeechClient: Sendable {
         upload.httpMethod = "POST"
         upload.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         upload.httpBody = body
-        _ = try await request(upload, mode: .qwen)
+        _ = try await request(upload, mode: mode)
 
         var submit = bearerRequest(region.endpoint.appendingPathComponent("services/audio/asr/transcription"), apiKey: apiKey)
         submit.httpMethod = "POST"
         submit.setValue("enable", forHTTPHeaderField: "X-DashScope-Async")
         submit.setValue("enable", forHTTPHeaderField: "X-DashScope-OssResourceResolve")
-        submit.httpBody = try JSONSerialization.data(withJSONObject: [
-            "model": Self.qwenModel, "input": ["file_url": "oss://\(objectKey)"],
-            "parameters": ["channel_id": [0], "enable_itn": false]
-        ])
-        let submission = try await qwenTask(submit)
+        submit.httpBody = try JSONSerialization.data(withJSONObject: model.payload(file: "oss://\(objectKey)"))
+        let data = try await request(submit, mode: mode)
+        let submission = try decode(FileTranscriptionTask.self, from: data, mode: mode).output
         guard let taskID = submission.taskId,
               taskID.range(of: #"^[A-Za-z0-9_-]{1,128}$"#, options: .regularExpression) != nil else {
-            throw DouyinCloudSpeechError.invalidResponse(.qwen)
+            throw DouyinCloudSpeechError.invalidResponse(mode)
         }
         let query = bearerRequest(region.endpoint.appendingPathComponent("tasks").appendingPathComponent(taskID), apiKey: apiKey)
         for _ in 0..<300 {
             try await wait()
             try Task.checkCancellation()
-            let data = try await qwenRead(query)
-            let task = try decode(QwenTask.self, from: data, mode: .qwen).output
+            let data = try await readFileTranscription(query, mode: mode)
+            let task = try decode(FileTranscriptionTask.self, from: data, mode: mode).output
             switch task.taskStatus {
             case "PENDING", "RUNNING":
                 continue
             case "SUCCEEDED":
-                guard let address = task.result?.transcriptionUrl, let url = Self.secureResultURL(address) else {
-                    throw DouyinCloudSpeechError.invalidResponse(.qwen)
+                let address: String?
+                switch model {
+                case .qwen:
+                    address = task.result?.transcriptionUrl
+                case .paraformer:
+                    guard let results = task.results, results.count == 1, let result = results.first else {
+                        throw DouyinCloudSpeechError.invalidResponse(mode)
+                    }
+                    guard result.subtaskStatus == "SUCCEEDED" else { throw DouyinCloudSpeechError.taskFailed(mode) }
+                    address = result.transcriptionUrl
                 }
-                let data = try await qwenRead(URLRequest(url: url, timeoutInterval: 60))
-                let result = try decode(QwenTranscripts.self, from: data, mode: .qwen)
+                guard let address, let url = Self.secureResultURL(address) else {
+                    throw DouyinCloudSpeechError.invalidResponse(mode)
+                }
+                let data = try await readFileTranscription(URLRequest(url: url, timeoutInterval: 60), mode: mode)
+                let result = try decode(FileTranscripts.self, from: data, mode: mode)
                 return result.transcripts.flatMap { channel in
                     channel.sentences.map { TimedSentence(start: $0.beginTime / 1000, end: $0.endTime / 1000, text: $0.text) }
                 }
             default:
-                throw DouyinCloudSpeechError.taskFailed
+                throw DouyinCloudSpeechError.taskFailed(mode)
             }
         }
-        throw DouyinCloudSpeechError.timedOut
+        throw DouyinCloudSpeechError.timedOut(mode)
     }
 
-    private func qwenTask(_ request: URLRequest) async throws -> QwenTask.Output {
-        let data = try await self.request(request, mode: .qwen)
-        return try decode(QwenTask.self, from: data, mode: .qwen).output
-    }
-
-    private func qwenRead(_ request: URLRequest) async throws -> Data {
+    private func readFileTranscription(_ request: URLRequest, mode: DouyinSpeechMode) async throws -> Data {
         for _ in 0..<2 {
             do {
-                return try await self.request(request, mode: .qwen)
+                return try await self.request(request, mode: mode)
             } catch where Self.isTemporary(error) {
                 try await wait()
             }
         }
-        return try await self.request(request, mode: .qwen)
+        return try await self.request(request, mode: mode)
     }
 
     private static func isTemporary(_ error: any Error) -> Bool {
@@ -174,77 +178,6 @@ public struct DouyinCloudSpeechClient: Sendable {
         }
     }
 
-    private func tencent(audio: Data, appID: String, secretID: String, secretKey: String) async throws -> [TimedSentence] {
-        let host = "asr.cloud.tencent.com"
-        let path = "/asr/flash/v1/\(appID)"
-        var endpoint = URLComponents()
-        endpoint.scheme = "https"
-        endpoint.host = host
-        endpoint.path = path
-        endpoint.queryItems = [
-            .init(name: "engine_type", value: "16k_zh_en"),
-            .init(name: "first_channel_only", value: "1"),
-            .init(name: "secretid", value: secretID),
-            .init(name: "timestamp", value: String(Int(now().timeIntervalSince1970))),
-            .init(name: "voice_format", value: "wav"),
-            .init(name: "word_info", value: "3")
-        ]
-        guard let query = endpoint.percentEncodedQuery, let url = endpoint.url else {
-            throw DouyinCloudSpeechError.notConfigured(.tencent)
-        }
-        let message = Data("POST\(host)\(path)?\(query)".utf8)
-        let key = SymmetricKey(data: Data(secretKey.utf8))
-        let signature = HMAC<Insecure.SHA1>.authenticationCode(for: message, using: key)
-        var upload = URLRequest(url: url, timeoutInterval: 180)
-        upload.httpMethod = "POST"
-        upload.setValue(Data(signature).base64EncodedString(), forHTTPHeaderField: "Authorization")
-        upload.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        upload.httpBody = audio
-        let data = try await request(upload, mode: .tencent)
-        let result = try decode(TencentResult.self, from: data, mode: .tencent)
-        guard result.code == 0 else { throw DouyinCloudSpeechError.serviceRejected(.tencent, result.code) }
-        guard let channels = result.flashResult else { throw DouyinCloudSpeechError.invalidResponse(.tencent) }
-        return channels.flatMap { channel in
-            channel.sentenceList.map { TimedSentence(start: $0.startTime / 1000, end: $0.endTime / 1000, text: $0.text) }
-        }
-    }
-
-    private func doubao(audio: Data, apiKey: String, legacyAppID: String?) async throws -> [TimedSentence] {
-        let endpoint = URL(string: "https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash")!
-        var request = URLRequest(url: endpoint, timeoutInterval: 180)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("volc.bigasr.auc_turbo", forHTTPHeaderField: "X-Api-Resource-Id")
-        request.setValue(UUID().uuidString, forHTTPHeaderField: "X-Api-Request-Id")
-        request.setValue("-1", forHTTPHeaderField: "X-Api-Sequence")
-        if let legacyAppID {
-            request.setValue(legacyAppID, forHTTPHeaderField: "X-Api-App-Key")
-            request.setValue(apiKey, forHTTPHeaderField: "X-Api-Access-Key")
-        } else {
-            request.setValue(apiKey, forHTTPHeaderField: "X-Api-Key")
-        }
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
-            "user": ["uid": "nexus"],
-            "audio": ["data": audio.base64EncodedString(), "format": "wav"],
-            "request": [
-                "model_name": "bigmodel", "enable_punc": true, "enable_ddc": false, "show_utterances": true,
-            ],
-        ])
-        let (data, response) = try await checkedResponse(request, mode: .doubao)
-        guard let code = response.value(forHTTPHeaderField: "X-Api-Status-Code").flatMap(Int.init) else {
-            throw DouyinCloudSpeechError.invalidResponse(.doubao)
-        }
-        if code == 20_000_003 { return [] }
-        guard code == 20_000_000 else { throw DouyinCloudSpeechError.serviceRejected(.doubao, code) }
-        let result = try decode(DoubaoRecognition.self, from: data, mode: .doubao).result
-        guard !result.utterances.isEmpty || result.text.isEmpty else {
-            throw DouyinCloudSpeechError.invalidResponse(.doubao)
-        }
-        return result.utterances.map {
-            TimedSentence(start: $0.startTime / 1000, end: $0.endTime / 1000, text: $0.text)
-        }
-    }
-
     private func request(_ request: URLRequest, mode: DouyinSpeechMode) async throws -> Data {
         try await checkedResponse(request, mode: mode).0
     }
@@ -253,7 +186,7 @@ public struct DouyinCloudSpeechClient: Sendable {
         try Task.checkCancellation()
         let (data, response) = try await send(request)
         guard (200..<300).contains(response.statusCode) else {
-            if mode.usesQwen, response.statusCode == 403,
+            if response.statusCode == 403,
                let errorBody = try? JSONDecoder().decode(QwenErrorBody.self, from: data),
                errorBody.code == "AllocationQuota.FreeTierOnly" {
                 throw DouyinCloudSpeechError.qwenFreeQuotaOnly
@@ -329,20 +262,32 @@ struct TimedSentence {
     }
 }
 
-private struct DoubaoRecognition: Decodable {
-    struct Result: Decodable {
-        struct Utterance: Decodable {
-            let text: String
-            let startTime: Double
-            let endTime: Double
+private enum FileTranscriptionModel: String {
+    case qwen = "qwen3-asr-flash-filetrans"
+    case paraformer = "paraformer-v2"
+
+    var mode: DouyinSpeechMode { self == .qwen ? .qwen : .paraformer }
+
+    func payload(file: String) -> [String: Any] {
+        switch self {
+        case .qwen:
+            [
+                "model": rawValue, "input": ["file_url": file],
+                "parameters": ["channel_id": [0], "enable_itn": false, "enable_words": true],
+            ]
+        case .paraformer:
+            [
+                "model": rawValue, "input": ["file_urls": [file]],
+                "parameters": [
+                    "channel_id": [0], "language_hints": ["zh", "en"],
+                    "timestamp_alignment_enabled": false, "disfluency_removal_enabled": false,
+                ],
+            ]
         }
-        let text: String
-        let utterances: [Utterance]
     }
-    let result: Result
 }
 
-private struct QwenPolicyResponse: Decodable {
+private struct FileUploadPolicy: Decodable {
     struct Policy: Decodable {
         let uploadHost: String
         let uploadDir: String
@@ -355,17 +300,21 @@ private struct QwenPolicyResponse: Decodable {
     let data: Policy
 }
 
-private struct QwenTask: Decodable {
+private struct FileTranscriptionTask: Decodable {
     struct Output: Decodable {
-        struct Result: Decodable { let transcriptionUrl: String? }
+        struct Result: Decodable {
+            let transcriptionUrl: String?
+            let subtaskStatus: String?
+        }
         let taskId: String?
         let taskStatus: String
         let result: Result?
+        let results: [Result]?
     }
     let output: Output
 }
 
-private struct QwenTranscripts: Decodable {
+private struct FileTranscripts: Decodable {
     struct Channel: Decodable {
         struct Sentence: Decodable {
             let beginTime: Double
@@ -375,19 +324,6 @@ private struct QwenTranscripts: Decodable {
         let sentences: [Sentence]
     }
     let transcripts: [Channel]
-}
-
-private struct TencentResult: Decodable {
-    struct Channel: Decodable {
-        struct Sentence: Decodable {
-            let startTime: Double
-            let endTime: Double
-            let text: String
-        }
-        let sentenceList: [Sentence]
-    }
-    let code: Int
-    let flashResult: [Channel]?
 }
 
 private struct QwenErrorBody: Decodable {

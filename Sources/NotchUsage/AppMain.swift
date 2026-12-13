@@ -448,7 +448,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func makeDouyinVideoWindow(onReviewChanged: (() -> Void)? = nil) -> DouyinVideoWindow {
         DouyinVideoWindow(
             configurationStore: notionCollectionConfigurationStore,
-            onSpeechModeSelected: { [weak self] in self?.rememberDouyinSpeechMode($0) },
             onReviewChanged: onReviewChanged
         )
     }
@@ -1752,13 +1751,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func saveFloatingBallPosition(_ position: FloatingBallPosition, displayID: String?) {
         workspacePreferences.floatingBallPosition = position
         workspacePreferences.floatingBallDisplayID = displayID
-        try? workspacePreferencesStore.save(workspacePreferences)
-        updatePopupWorkspaceSettingsWindow()
-    }
-
-    private func rememberDouyinSpeechMode(_ mode: DouyinSpeechMode) {
-        guard mode != workspacePreferences.douyinSpeechMode else { return }
-        workspacePreferences.douyinSpeechMode = mode
         try? workspacePreferencesStore.save(workspacePreferences)
         updatePopupWorkspaceSettingsWindow()
     }
