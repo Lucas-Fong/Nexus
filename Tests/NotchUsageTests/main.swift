@@ -1,6 +1,10 @@
 import Foundation
 
 Task { @MainActor in
+    if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "screen-awake" {
+        await ScreenAwakeSessionTests.run()
+        exit(TestCase.failureCount == 0 ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "navi-chat" {
         NaviDesktopTranscriptTests.run()
         exit(TestCase.failureCount == 0 ? 0 : 1)
@@ -228,6 +232,10 @@ Task { @MainActor in
     PopupWorkspaceSettingsNavigationTests.run()
     WorkspaceApplicationOrderTests.run()
     LaunchPresentationPolicyTests.run()
+    // Exercise the real IOKit assertions on a local Mac when requested.
+    if ProcessInfo.processInfo.environment["NEXUS_STATUS_ITEM_INTEGRATION"] == "1" {
+        await ScreenAwakeSessionTests.run()
+    }
     FloatingBallTests.run()
     // Creating an NSStatusItem registers the test executable in macOS menu-bar settings.
     // Run the native integration test only when explicitly requested.
