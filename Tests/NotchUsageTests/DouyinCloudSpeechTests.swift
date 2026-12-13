@@ -37,13 +37,36 @@ enum DouyinCloudSpeechTests {
             TestCase.expectNil(preferences.pasteRouting.disabledRoute(for: .collection))
         }
 
-        TestCase.run("旧版云端配置保留千问凭证") {
-            let legacy = Data(#"{"qwenKey":"a-test","qwenRegion":"beijing","doubaoAPIKey":"retired-fixture","tencentAppID":"42","tencentSecretID":"fixture-id","tencentSecretKey":"fixture-secret"}"#.utf8)
-            let configuration = try JSONDecoder().decode(DouyinSpeechConfiguration.self, from: legacy)
-            TestCase.expectEqual(configuration.qwenKey, "a-test")
-            TestCase.expectEqual(configuration.qwenRegion, .beijing)
+        TestCase.run("旧转录凭证可升级、保存并回退到上一个正式版") {
+            let legacy = Data(#"{"qwenKey":"a-test","qwenRegion":"beijing","doubaoAPIKey":"retired-fixture","doubaoLegacyAppID":"24","tencentAppID":"42","tencentSecretID":"fixture-id","tencentSecretKey":"fixture-secret"}"#.utf8)
+            var configuration = try JSONDecoder().decode(DouyinSpeechConfiguration.self, from: legacy)
             TestCase.expectEqual(try configuration.route(for: .qwen).mode, .qwen)
             TestCase.expectEqual(try configuration.route(for: .paraformer).mode, .paraformer)
+
+            configuration.qwenKey = "replacement"
+            let previous = try JSONDecoder().decode(
+                PreviousSpeechConfiguration.self, from: JSONEncoder().encode(configuration)
+            )
+            TestCase.expectEqual(previous.qwenKey, "replacement")
+            TestCase.expectEqual(previous.qwenRegion, .beijing)
+            TestCase.expectEqual(previous.doubaoAPIKey, "retired-fixture")
+            TestCase.expectEqual(previous.doubaoLegacyAppID, "24")
+            TestCase.expectEqual(previous.tencentAppID, "42")
+            TestCase.expectEqual(previous.tencentSecretID, "fixture-id")
+            TestCase.expectEqual(previous.tencentSecretKey, "fixture-secret")
+        }
+
+        TestCase.run("候验版保存的精简转录配置仍可回退") {
+            let candidate = Data(#"{"qwenKey":"a-test","qwenRegion":"qwenPlatform"}"#.utf8)
+            let current = try JSONDecoder().decode(DouyinSpeechConfiguration.self, from: candidate)
+            let previous = try JSONDecoder().decode(
+                PreviousSpeechConfiguration.self, from: JSONEncoder().encode(current)
+            )
+            TestCase.expectEqual(previous.qwenKey, "a-test")
+            TestCase.expectEqual(previous.qwenRegion, .qwenPlatform)
+            TestCase.expectEqual(previous.tencentAppID, "")
+            TestCase.expectEqual(previous.tencentSecretID, "")
+            TestCase.expectEqual(previous.tencentSecretKey, "")
         }
 
         await TestCase.run("Paraformer 使用共享凭证，一次转录并合并为带起点的自然段") {
@@ -362,6 +385,17 @@ enum DouyinCloudSpeechTests {
         return wav
     }
 
+}
+
+// The credential fields required by Nexus 1.6.0.
+private struct PreviousSpeechConfiguration: Decodable {
+    let qwenKey: String
+    let qwenRegion: DouyinQwenRegion
+    let doubaoAPIKey: String?
+    let doubaoLegacyAppID: String?
+    let tencentAppID: String
+    let tencentSecretID: String
+    let tencentSecretKey: String
 }
 
 private actor SpeechFixture {

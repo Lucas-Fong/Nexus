@@ -86,7 +86,25 @@ public struct DouyinSpeechConfiguration: Codable, Sendable {
     public var qwenKey = ""
     public var qwenRegion: DouyinQwenRegion = .beijing
 
+    // Keep the on-disk schema readable by Nexus 1.6.0 after a rollback.
+    private var doubaoAPIKey: String?
+    private var doubaoLegacyAppID: String?
+    private var tencentAppID = ""
+    private var tencentSecretID = ""
+    private var tencentSecretKey = ""
+
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        qwenKey = try container.decode(String.self, forKey: .qwenKey)
+        qwenRegion = try container.decode(DouyinQwenRegion.self, forKey: .qwenRegion)
+        doubaoAPIKey = try container.decodeIfPresent(String.self, forKey: .doubaoAPIKey)
+        doubaoLegacyAppID = try container.decodeIfPresent(String.self, forKey: .doubaoLegacyAppID)
+        tencentAppID = try container.decodeIfPresent(String.self, forKey: .tencentAppID) ?? ""
+        tencentSecretID = try container.decodeIfPresent(String.self, forKey: .tencentSecretID) ?? ""
+        tencentSecretKey = try container.decodeIfPresent(String.self, forKey: .tencentSecretKey) ?? ""
+    }
 
     public func route(for mode: DouyinSpeechMode) throws -> DouyinSpeechRoute {
         switch mode {
