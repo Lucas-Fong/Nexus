@@ -25,6 +25,10 @@ open "$HOME/Applications/Nexus.app"
 
 默认会安装到当前用户的 `~/Applications/Nexus.app`，避免 Documents 的文件提供商改写应用签名。若需要改用其他位置，可在运行构建脚本前设置 `CODEX_NOTCH_APP_PATH` 为目标 `.app` 的绝对路径。应用不会出现在 Dock；状态菜单提供“立即刷新”“打开 Codex”“配置弹出工作台…”和“退出 Nexus”。
 
+### 检查更新
+
+在「公共设置 → 支持」查看当前版本。点击「检查更新」查询 GitHub 上的正式版本标签。对应的 GitHub Release 有 DMG 时，Nexus 会提供下载入口。私有仓库的发布记录可通过本机已登录且有仓库权限的 GitHub CLI 查询。
+
 ### 发布版本号
 
 日常改动、本机验收版和试用版沿用 `main` 的 `CFBundleShortVersionString` 和 `CFBundleVersion`。使用 Git 分支和提交短号区分候验构建，试用包文件名附上提交短号。
