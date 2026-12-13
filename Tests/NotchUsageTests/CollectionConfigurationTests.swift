@@ -5,6 +5,12 @@ import NotchUsageCore
 @MainActor
 enum CollectionConfigurationTests {
     static func run() {
+        TestCase.run("试用版使用单独的本地配置目录") {
+            TestCase.expectEqual(NexusStorageLocation.name(for: "com.lucasfong.nexus.trial"), "Nexus Trial")
+            TestCase.expectEqual(NexusStorageLocation.name(for: "com.lucasfong.codex-notch"), "Nexus")
+            TestCase.expectEqual(NexusStorageLocation.name(for: nil), "Nexus")
+        }
+
         TestCase.run("收藏配置：首次读取没有本地配置") {
             let fixture = try CollectionConfigurationFixture()
             defer { fixture.cleanup() }
