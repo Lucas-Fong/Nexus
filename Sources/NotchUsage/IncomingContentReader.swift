@@ -33,8 +33,9 @@ enum IncomingContentReader {
 
         let text = pasteboard.string(forType: .string)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if let text, !text.isEmpty, let urlContent = explicitURLContent(in: text) {
-            return urlContent
+        if let text, !text.isEmpty {
+            if let note = XiaohongshuNoteLink.parse(text) { return .httpsURL(note) }
+            if let urlContent = explicitURLContent(in: text) { return urlContent }
         }
 
         if let imageData = imageData(from: pasteboard) {

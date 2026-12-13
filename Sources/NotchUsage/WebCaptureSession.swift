@@ -9,6 +9,7 @@ enum WebCaptureSessionError: Error {
     case loadFailed(String)
     case invalidArticle(String)
     case captureFailed(WebCaptureFailureStage)
+    case xiaohongshuLoginRequired
 }
 
 /// A Nexus-owned WebKit session. It never reads browser profiles, cookies, history or selection;
@@ -32,6 +33,9 @@ final class WebCaptureSession: NSObject, WKNavigationDelegate, NSWindowDelegate 
     private var hasStartedVisibleCaptureRetry = false
     private var hasDetectedVerificationInterstitial = false
     private var isCaptureScriptInFlight = false
+    private var xiaohongshuInspectionTask: Task<Void, Never>?
+    private var xiaohongshuExpectedNoteID: String?
+    private var hasReloadedXiaohongshuAfterLogin = false
 
     init(dataStore: WKWebsiteDataStore = .default()) {
         self.dataStore = dataStore
@@ -46,6 +50,8 @@ final class WebCaptureSession: NSObject, WKNavigationDelegate, NSWindowDelegate 
         return try await withCheckedThrowingContinuation { continuation in
             captureContinuation = continuation
             originalCaptureURL = url
+            xiaohongshuExpectedNoteID = XiaohongshuNoteLink.noteID(in: url)
+            hasReloadedXiaohongshuAfterLogin = false
             staticDocumentFailureStage = nil
             hasStartedVisibleCaptureRetry = false
             hasDetectedVerificationInterstitial = false
@@ -84,7 +90,63 @@ final class WebCaptureSession: NSObject, WKNavigationDelegate, NSWindowDelegate 
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === activeWebView else { return }
+        if let sourceURL = originalCaptureURL, XiaohongshuNoteLink.isNoteSource(sourceURL) {
+            xiaohongshuInspectionTask?.cancel()
+            xiaohongshuInspectionTask = Task { @MainActor [weak self, weak webView] in
+                while !Task.isCancelled, let self, let webView,
+                      webView === self.activeWebView {
+                    if await self.inspectXiaohongshuNote(in: webView, sourceURL: sourceURL) { return }
+                    try? await Task.sleep(for: .milliseconds(400))
+                }
+            }
+            return
+        }
         inspectLoadedDocument(in: webView)
+    }
+
+    private func inspectXiaohongshuNote(in webView: WKWebView, sourceURL: URL) async -> Bool {
+        guard !webView.isLoading, let address = webView.url else { return false }
+        if XiaohongshuNoteLink.isLoginPage(address) {
+            if xiaohongshuExpectedNoteID == nil {
+                xiaohongshuExpectedNoteID = XiaohongshuNoteLink.loginDestinationNoteID(in: address)
+            }
+            if visibleCaptureWindow == nil {
+                captureTimeoutWorkItem?.cancel()
+                presentVisibleCaptureWindow(
+                    containing: webView,
+                    title: "Nexus 小红书收藏（登录后自动继续）",
+                    activatesApplication: true
+                )
+                beginCaptureTimeout(for: webView, milliseconds: 180_000)
+            }
+            return false
+        }
+        guard let noteID = XiaohongshuNoteLink.noteID(in: address) else {
+            // If login lands on the home page, revisit the exact share URL once.
+            if visibleCaptureWindow != nil, !hasReloadedXiaohongshuAfterLogin,
+               XiaohongshuNoteLink.isWebsite(address), ["/", "/explore"].contains(address.path) {
+                hasReloadedXiaohongshuAfterLogin = true
+                loadURLRequest(for: sourceURL, in: webView)
+                return false
+            }
+            finishCapture(.failure(WebCaptureSessionError.invalidArticle("未打开小红书笔记详情")))
+            return true
+        }
+        if let expectedID = xiaohongshuExpectedNoteID, noteID != expectedID {
+            finishCapture(.failure(WebCaptureSessionError.invalidArticle("小红书笔记与原链接不一致")))
+            return true
+        }
+        xiaohongshuExpectedNoteID = noteID
+        let payload = try? await webView.callAsyncJavaScript(
+            XiaohongshuNoteCapture.javaScript, arguments: ["noteID": noteID], in: nil, contentWorld: .page
+        )
+        guard !Task.isCancelled, webView === activeWebView else { return true }
+        guard webView.url == address,
+              let article = XiaohongshuNoteCapture.article(from: payload, noteURL: address, sourceURL: sourceURL) else {
+            return false
+        }
+        finishCapture(.success(article))
+        return true
     }
 
     private func inspectLoadedDocument(in webView: WKWebView) {
@@ -351,7 +413,14 @@ final class WebCaptureSession: NSObject, WKNavigationDelegate, NSWindowDelegate 
     private func beginCaptureTimeout(for webView: WKWebView, milliseconds: Int) {
         let timeout = DispatchWorkItem { [weak self, weak webView] in
             guard let self, let webView, webView === self.activeWebView else { return }
-            self.retryOrFinish(.failure(WebCaptureSessionError.loadFailed("网页加载超时")))
+            let error: WebCaptureSessionError
+            if let sourceURL = self.originalCaptureURL, XiaohongshuNoteLink.isNoteSource(sourceURL),
+               let address = webView.url, XiaohongshuNoteLink.isLoginPage(address) {
+                error = .xiaohongshuLoginRequired
+            } else {
+                error = .loadFailed("网页加载超时")
+            }
+            self.retryOrFinish(.failure(error))
         }
         captureTimeoutWorkItem = timeout
         DispatchQueue.main.asyncAfter(
@@ -475,6 +544,10 @@ final class WebCaptureSession: NSObject, WKNavigationDelegate, NSWindowDelegate 
               window === visibleCaptureWindow else { return }
         visibleCaptureWindow = nil
         guard activeWebView != nil, captureContinuation != nil else { return }
+        if let sourceURL = originalCaptureURL, XiaohongshuNoteLink.isNoteSource(sourceURL) {
+            finishCapture(.failure(WebCaptureSessionError.xiaohongshuLoginRequired))
+            return
+        }
         retryOrFinish(.failure(WebCaptureSessionError.loadFailed("网页解析窗口被关闭")))
     }
 
@@ -494,6 +567,8 @@ final class WebCaptureSession: NSObject, WKNavigationDelegate, NSWindowDelegate 
     private func finishCapture(_ result: Result<WebArticle, Error>) {
         let continuation = captureContinuation
         captureContinuation = nil
+        xiaohongshuInspectionTask?.cancel()
+        xiaohongshuInspectionTask = nil
         visibleCaptureWindow?.delegate = nil
         visibleCaptureWindow?.close()
         visibleCaptureWindow = nil

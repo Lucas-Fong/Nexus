@@ -1,4 +1,5 @@
 import Foundation
+import JavaScriptCore
 import NotchUsageCore
 
 @MainActor
@@ -16,6 +17,84 @@ enum WorkspacePasteTests {
                 WorkspacePasteIntent.resolve(rawText: nil) { .httpsURL(typedURL) },
                 .douyin(typedURL.absoluteString)
             )
+        }
+
+        TestCase.run("粘贴分流：从小红书分享文案提取唯一的笔记链接") {
+            let text = #"测试笔记：周末读书分享... https\://xhslink.com/o/Sample123 复制口令，直达【小红书】阅读好文\~"#
+            let url = URL(string: "https://xhslink.com/o/Sample123")!
+            let paste = WorkspacePasteIntent.resolve(rawText: text) { .text(text) }
+            TestCase.expectEqual(paste, .content(.httpsURL(url)))
+            TestCase.expectEqual(paste?.route, .collection)
+            TestCase.expectEqual(
+                XiaohongshuNoteLink.parse("笔记 http://xhslink.com/a/AbCdEf，复制打开小红书")?.absoluteString,
+                "https://xhslink.com/a/AbCdEf"
+            )
+            TestCase.expectEqual(
+                XiaohongshuNoteLink.parse(#"分享 https://www.xiaohongshu.com/explore/0123456789abcdef01234567?xsec_token=abc%3D\&xsec_source=app_share"#)?.absoluteString,
+                "https://www.xiaohongshu.com/explore/0123456789abcdef01234567?xsec_token=abc%3D&xsec_source=app_share"
+            )
+        }
+
+        TestCase.run("粘贴分流：不从混合链接或仿冒小红书地址中提取笔记") {
+            for text in [
+                "文案 https://xhslink.com/o/abc 和 https://example.com",
+                "文案 https://xhslink.com.example.net/o/abc",
+                "文案 https://xhslink.com@sample.org/o/abc",
+                "文案 https://www.xiaohongshu.com/login"
+            ] {
+                TestCase.expectEqual(
+                    WorkspacePasteIntent.resolve(rawText: text) { .text(text) },
+                    .content(.text(text))
+                )
+            }
+        }
+
+        TestCase.run("小红书采集：只提取目标笔记的正文及全部声明配图") {
+            let noteID = "0123456789abcdef01234567"
+            let sourceURL = URL(string: "https://xhslink.com/o/Sample123")!
+            let noteURL = URL(string: "https://www.xiaohongshu.com/discovery/item/\(noteID)")!
+            let context = JSContext()!
+            let payload = context.evaluateScript("""
+            const window = { __INITIAL_STATE__: { note: { noteDetailMap: {
+              unrelated: { note: { title: '推荐笔记' } },
+              '\(noteID)': { note: {
+                noteId: '\(noteID)', title: '图文笔记', desc: '首段\\n\\n第二段 #标签',
+                user: { nickname: '作者' }, time: 1797138369000,
+                imageList: [
+                  { urlDefault: 'http://sns-webpic-qc.xhscdn.com/one.webp' },
+                  { infoList: [{ imageScene: 'WB_DFT', url: 'https://sns-webpic-qc.xhscdn.com/two.webp' }] }
+                ]
+              } }
+            } } } };
+            (function(noteID) {
+            \(XiaohongshuNoteCapture.javaScript)
+            })('\(noteID)');
+            """)?.toDictionary() as? [String: Any]
+            let article = XiaohongshuNoteCapture.article(from: payload, noteURL: noteURL, sourceURL: sourceURL)
+            TestCase.expectEqual(article?.metadata.sourceURL, sourceURL)
+            TestCase.expectEqual(article?.metadata.title, "图文笔记")
+            TestCase.expectEqual(article?.metadata.author, "作者")
+            TestCase.expectEqual(article?.nodes, [
+                .paragraph("首段"),
+                .paragraph("第二段 #标签"),
+                .image(sourceURL: URL(string: "https://sns-webpic-qc.xhscdn.com/one.webp")!, alt: nil),
+                .image(sourceURL: URL(string: "https://sns-webpic-qc.xhscdn.com/two.webp")!, alt: nil)
+            ])
+            let otherNote = URL(string: "https://www.xiaohongshu.com/explore/000000000000000000000000")!
+            TestCase.expectNil(XiaohongshuNoteCapture.article(from: payload, noteURL: otherNote, sourceURL: sourceURL))
+            var incomplete = payload
+            incomplete?["images"] = ["https://sns-webpic-qc.xhscdn.com/one.webp", ""]
+            TestCase.expectNil(XiaohongshuNoteCapture.article(from: incomplete, noteURL: noteURL, sourceURL: sourceURL))
+        }
+
+        TestCase.run("小红书采集：登录跳转后仍绑定原笔记") {
+            var login = URLComponents(string: "https://www.xiaohongshu.com/login")!
+            login.queryItems = [.init(
+                name: "redirectPath", value: "http://www.xiaohongshu.com/discovery/item/0123456789abcdef01234567"
+            )]
+            TestCase.expectEqual(XiaohongshuNoteLink.loginDestinationNoteID(in: login.url!), "0123456789abcdef01234567")
+            login.host = "login.example.org"
+            TestCase.expectNil(XiaohongshuNoteLink.loginDestinationNoteID(in: login.url!))
         }
 
         TestCase.run("粘贴分流：普通链接走收藏，文本和图片走待办") {

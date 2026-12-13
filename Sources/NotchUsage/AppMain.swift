@@ -1313,6 +1313,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 errorLog.record(.webCaptureFailed, task: task)
             }
+            if XiaohongshuNoteLink.isNoteSource(sourceURL) {
+                if case WebCaptureSessionError.xiaohongshuLoginRequired = error {
+                    return .failedWithMessage("请在 Nexus 中登录小红书后重试")
+                }
+                return .failedWithMessage("未能读取小红书笔记正文和图片")
+            }
             guard let fallback = WebArticle.validated(
                 metadata: .init(title: sourceURL.host ?? "网页收藏", sourceURL: sourceURL),
                 nodes: [.paragraph("正文未能解析，已保存原始链接。")]

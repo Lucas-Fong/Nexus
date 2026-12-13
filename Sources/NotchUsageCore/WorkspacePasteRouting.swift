@@ -65,6 +65,9 @@ public enum WorkspacePasteIntent: Equatable, Sendable {
         if let rawText, DouyinVideoLink.parse(rawText) != nil {
             return .douyin(rawText)
         }
+        if let rawText, let note = XiaohongshuNoteLink.parse(rawText) {
+            return .content(.httpsURL(note))
+        }
         guard let content = readIncoming() else { return nil }
         if case let .httpsURL(url) = content, DouyinVideoLink.parse(url.absoluteString) != nil {
             return .douyin(url.absoluteString)
