@@ -4,7 +4,7 @@ import SwiftUI
 
 struct AIPlatformConnectionGuide: View {
     let platform: PopupWorkspaceSettingsSection
-    @State private var expanded = true
+    @State private var expanded = false
 
     var body: some View {
         GroupBox {
