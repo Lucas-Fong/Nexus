@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import NotchUsageCore
 
@@ -73,6 +74,33 @@ enum QuickCaptureTests {
                 }
             }
             TestCase.expectEqual(await fixture.requests.count, 2)
+        }
+
+        TestCase.run("Flomo 接受只有 URL 格式的剪贴板内容") {
+            let pasteboard = NSPasteboard.withUniqueName()
+            defer { pasteboard.releaseGlobally() }
+            let endpoint = "https://inbox.flomoapp.com/api/v1/memo/M0000/example/"
+            pasteboard.declareTypes([.URL], owner: nil)
+            pasteboard.setString(endpoint, forType: .URL)
+            TestCase.expectEqual(FlomoWebhookPasteboard.read(from: pasteboard)?.absoluteString, endpoint)
+        }
+
+        TestCase.run("Flomo 接受文本链接，忽略网页标题并拒绝普通网页") {
+            let pasteboard = NSPasteboard.withUniqueName()
+            defer { pasteboard.releaseGlobally() }
+            let endpoint = "https://flomoapp.com/iwh/M0000/example/"
+            TestCase.expectEqual(FlomoWebhookPasteboard.read(from: pasteboard), nil)
+            pasteboard.declareTypes([.string], owner: nil)
+            pasteboard.setString(" \(endpoint)\n", forType: .string)
+            TestCase.expectEqual(FlomoWebhookPasteboard.read(from: pasteboard)?.absoluteString, endpoint)
+
+            pasteboard.declareTypes([.string, .URL], owner: nil)
+            pasteboard.setString("Flomo 记录 API", forType: .string)
+            pasteboard.setString(endpoint, forType: .URL)
+            TestCase.expectEqual(FlomoWebhookPasteboard.read(from: pasteboard)?.absoluteString, endpoint)
+
+            pasteboard.setString("https://flomoapp.com/mine?source=incoming_webhook", forType: .URL)
+            TestCase.expectEqual(FlomoWebhookPasteboard.read(from: pasteboard), nil)
         }
 
         TestCase.run("Flomo 配置可移除，错误链接不会覆盖本机已保存的配置") {

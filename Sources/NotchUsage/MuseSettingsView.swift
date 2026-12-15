@@ -31,12 +31,6 @@ struct MuseSettingsView: View {
                     if let version = model.version {
                         Text("muse-cli \(version)").font(.caption.monospaced()).foregroundStyle(.secondary)
                     }
-                    if model.state == .authorizationRequired {
-                        Text("首次连接需要为社区 CLI 授权 Muse 网页登录会话。授权完成后，回到这里连接主聊天。")
-                            .font(.callout).foregroundStyle(.secondary)
-                        Link("查看 CLI 授权说明",
-                             destination: URL(string: "https://github.com/nikships/muse-cli#log-in-once")!)
-                    }
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)

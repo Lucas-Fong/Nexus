@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 public enum FlomoQuickCaptureError: LocalizedError, Equatable, Sendable {
@@ -26,6 +27,19 @@ public enum FlomoQuickCaptureError: LocalizedError, Equatable, Sendable {
         case .http, .unconfirmed:
             "Flomo 保存状态未确认。请先检查 Flomo 笔记后再重试。"
         }
+    }
+}
+
+@MainActor
+public enum FlomoWebhookPasteboard {
+    public static func read(from pasteboard: NSPasteboard) -> URL? {
+        for type: NSPasteboard.PasteboardType in [.string, .URL] {
+            if let value = pasteboard.string(forType: type),
+               let url = FlomoQuickCaptureClient.webhookURL(from: value) {
+                return url
+            }
+        }
+        return nil
     }
 }
 

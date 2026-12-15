@@ -305,6 +305,9 @@ private struct PopupWorkspaceSettingsView: View {
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                         }
+                        if model.selectedSection.sidebarGroup == .aiPlatforms {
+                            AIPlatformConnectionGuide(platform: model.selectedSection)
+                        }
                         sectionContent
                     }
                     .frame(maxWidth: 680, alignment: .leading)
