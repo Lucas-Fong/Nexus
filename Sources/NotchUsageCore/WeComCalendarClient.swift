@@ -90,11 +90,13 @@ public actor WeComCalendarClient {
 
         let today = calendar.startOfDay(for: now)
         let end = calendar.date(byAdding: .day, value: 7, to: today) ?? now.addingTimeInterval(7 * 86400)
+        // WeCom can omit today's events when the report starts partway through the day.
+        // Keep the display filter based on the current time.
         var cached = resourceCache
         if let onFirstDay, let tomorrow = calendar.date(byAdding: .day, value: 1, to: today), now < tomorrow, tomorrow < end {
             do {
                 let first = try await calendarDocuments(
-                    session, credential, calendarURL: url, interval: now..<tomorrow, cached: cached
+                    session, credential, calendarURL: url, interval: today..<tomorrow, cached: cached
                 )
                 try Task.checkCancellation()
                 await onFirstDay(Self.decodeEvents(first, in: now..<tomorrow, timeZone: calendar.timeZone))
@@ -107,7 +109,7 @@ public actor WeComCalendarClient {
             try Task.checkCancellation()
         }
         let documents = try await calendarDocuments(
-            session, credential, calendarURL: url, interval: now..<end, cached: cached
+            session, credential, calendarURL: url, interval: today..<end, cached: cached
         )
         try Task.checkCancellation()
         resourceCache = documents.resources.filter { $0.key.etag != nil }
