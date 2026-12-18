@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// A stable, human-readable handle for one collection submission in the current process.
@@ -99,6 +100,18 @@ public enum NexusCollectionLogDetail: Equatable, Sendable {
             "PicGo 已转存 \(imageCount) 张原图"
         case .picGoImageInput, .notionSchemaCheckFailure, .notionWriteInput, .notionWriteFailure, .feishuWriteFailure:
             nil
+        }
+    }
+
+    fileprivate var previewFailureReason: String? {
+        // Permission errors can carry dynamic operation, resource and scope strings.
+        switch self {
+        case .feishuWriteFailure(.missingScopes):
+            "飞书应用缺少 API 权限（99991672）"
+        case let .feishuWriteFailure(.resourceForbidden(_, _, _, code)):
+            "飞书资源访问被拒绝（\(code)）"
+        default:
+            failureReason
         }
     }
 
@@ -329,6 +342,14 @@ public enum WebCaptureFailureStage: Equatable, Sendable {
 /// Keeps a short-lived, bounded account of classified collection task events for the current
 /// Nexus process. The log is memory-only so a support export cannot become a credential store.
 public final class NexusErrorLog: @unchecked Sendable {
+    public struct RecentError: Identifiable, Equatable, Sendable {
+        public let id = UUID()
+        public let occurredAt: Date
+        public let message: String
+        public let taskIdentifier: String?
+        public let failureReason: String?
+    }
+
     private struct Entry: Sendable {
         let occurredAt: Date
         let event: NexusErrorLogEvent
@@ -341,7 +362,18 @@ public final class NexusErrorLog: @unchecked Sendable {
     private let now: @Sendable () -> Date
     private let lock = NSLock()
     private var entries: [Entry] = []
+    // Keep only safe summaries, even when later progress events fill the export buffer.
+    private var errorSummaries: [RecentError] = []
+    private let errorChanges = PassthroughSubject<Void, Never>()
     private var nextCollectionTaskOrdinal = 1
+
+    public var recentErrors: [RecentError] {
+        lock.withLock { errorSummaries }
+    }
+
+    public var errorRecorded: AnyPublisher<Void, Never> {
+        errorChanges.eraseToAnyPublisher()
+    }
 
     public init(
         maximumEntries: Int = 100,
@@ -382,16 +414,27 @@ public final class NexusErrorLog: @unchecked Sendable {
         detail: NexusCollectionLogDetail? = nil
     ) {
         lock.lock()
+        let occurredAt = now()
         append(
             .init(
-                occurredAt: now(),
+                occurredAt: occurredAt,
                 event: event,
                 task: task,
                 title: title.map(Self.redactedTitle),
                 detail: detail
             )
         )
+        if event.level == .error {
+            errorSummaries.insert(RecentError(
+                occurredAt: occurredAt,
+                message: event.message,
+                taskIdentifier: task?.identifier,
+                failureReason: detail?.previewFailureReason
+            ), at: 0)
+            if errorSummaries.count > 5 { errorSummaries.removeLast() }
+        }
         lock.unlock()
+        if event.level == .error { errorChanges.send() }
     }
 
     public func finish(_ task: NexusCollectionLogTask, outcome: NexusTaskLogOutcome) {

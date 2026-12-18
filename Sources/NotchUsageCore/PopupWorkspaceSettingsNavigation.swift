@@ -145,11 +145,11 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
 
     public var subtitle: String {
         switch self {
-        case .display: "设置工作台入口和菜单栏图标，调整应用显示顺序。"
+        case .display: "选择工作台入口，调整菜单栏图标和应用顺序。"
         case .appearance: "设置明暗模式、配色和工作台字号。"
         case .sharedModel: "设置 Nexus 识别待办时使用的模型，不影响各 AI 平台的对话。"
-        case .permissions: "查看 Nexus 的权限状态，按需逐项申请。"
-        case .support: "查看版本、检查更新和导出脱敏错误日志。"
+        case .permissions: "查看系统权限，管理各服务的连接与授权。"
+        case .support: "检查更新，查看本次运行的最近 5 条错误或下载日志。"
         case .codex: "检查 Codex 本地状态，设置额度显示和新任务工作目录。"
         case .dsh: "设置本机 DSH、测试连接并管理工作台对话入口。"
         case .muse: "连接个人版 Muse 的主聊天，设置刘海工作台显示。"

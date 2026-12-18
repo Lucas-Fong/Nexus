@@ -4,102 +4,163 @@ import SwiftUI
 import NotchUsageCore
 
 struct WorkspacePermissionSettingsView: View {
+    private enum Detail: Hashable, Identifiable {
+        case accessibility, calendar, services(PopupWorkspaceSettingsSidebarGroup)
+        var id: Self { self }
+    }
+
+    @Environment(\.workspaceAccent) private var accent
     @ObservedObject var localCalendar: LocalCalendarModel
     let onSelectService: (PopupWorkspaceSettingsSection) -> Void
     @State private var accessibilityGranted = AXIsProcessTrusted()
+    @State private var detail: Detail?
+    @State private var destination: PopupWorkspaceSettingsSection?
+    @State private var hoveredService: PopupWorkspaceSettingsSection?
 
-    private var services: [PopupWorkspaceSettingsSection] {
-        PopupWorkspaceSettingsSection.sections(in: .aiPlatforms).filter { $0 != .navi }
-            + PopupWorkspaceSettingsSection.sections(in: .tools)
+    private var calendarStatus: String {
+        if localCalendar.isRequestingAccess { return "等待授权" }
+        if localCalendar.canRead { return "已授权" }
+        if #available(macOS 14, *), localCalendar.authorization == .writeOnly { return "仅可写入" }
+        return "未授权"
     }
 
     var body: some View {
-        accessibilitySettings
-        calendarSettings
-        GroupBox("第三方服务授权") {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), alignment: .leading)], alignment: .leading) {
-                ForEach(services) { service in
-                    Button {
-                        onSelectService(service)
-                    } label: {
-                        HStack(spacing: 6) {
-                            WorkspaceApplicationIconView(icon: service.sidebarIcon, size: 18)
-                            Text(service == .calendar ? "企业微信日历" : service.rawValue)
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                }
+        VStack(alignment: .leading, spacing: 22) {
+            SettingsListGroup(title: "macOS 权限") {
+                SettingsDetailRow(symbol: "accessibility", title: "辅助功能",
+                                  detail: "让 Nexus 在后台向 Navi 发消息、读取回复和停止生成",
+                                  status: accessibilityGranted ? "已授权" : "未授权",
+                                  active: accessibilityGranted) { detail = .accessibility }
+                SettingsRowDivider()
+                SettingsDetailRow(symbol: "calendar", title: "本地日历",
+                                  detail: localCalendar.errorMessage ?? (localCalendar.canRead
+                                      ? "在工作台显示这台 Mac 上的日程" : "需要读取权限才能显示本地日程"),
+                                  status: calendarStatus, active: localCalendar.canRead) { detail = .calendar }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
+
+            SettingsListGroup(title: "第三方服务授权") {
+                serviceRow(.aiPlatforms, symbol: "sparkles")
+                SettingsRowDivider()
+                serviceRow(.tools, symbol: "wrench.and.screwdriver")
+            }
         }
         .onAppear(perform: refresh)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refresh()
         }
+        .sheet(item: $detail, onDismiss: {
+            if let destination {
+                self.destination = nil
+                onSelectService(destination)
+            }
+        }) { item in
+            switch item {
+            case .accessibility: accessibilitySettings
+            case .calendar: calendarSettings
+            case .services(let group): serviceList(group)
+            }
+        }
+    }
+
+    private func services(in group: PopupWorkspaceSettingsSidebarGroup) -> [PopupWorkspaceSettingsSection] {
+        PopupWorkspaceSettingsSection.sections(in: group).filter { $0 != .navi }
+    }
+
+    private func name(for service: PopupWorkspaceSettingsSection) -> String {
+        service == .calendar ? "企业微信日历" : service.rawValue
+    }
+
+    private func serviceRow(_ group: PopupWorkspaceSettingsSidebarGroup, symbol: String) -> some View {
+        let items = services(in: group)
+        let summary = items.prefix(3).map(name).joined(separator: "、") + (items.count > 3 ? " 等" : "")
+        return SettingsDetailRow(symbol: symbol, title: group.rawValue, detail: summary,
+                                 status: "\(items.count) 项") { detail = .services(group) }
+    }
+
+    private func serviceList(_ group: PopupWorkspaceSettingsSidebarGroup) -> some View {
+        let items = services(in: group)
+        return SettingsDetailSheet(title: group.rawValue) {
+            Text("选择服务，前往对应的设置页管理连接和授权。")
+                .font(.callout).foregroundStyle(.secondary)
+            VStack(spacing: 0) {
+                ForEach(items) { service in
+                    if service != items.first { Divider().padding(.leading, 46) }
+                    Button {
+                        destination = service
+                        detail = nil
+                    } label: {
+                        HStack(spacing: 10) {
+                            WorkspaceApplicationIconView(icon: service.sidebarIcon, size: 22)
+                            Text(name(for: service))
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(height: 42).contentShape(Rectangle())
+                        .background(hoveredService == service ? accent.opacity(0.06) : Color.clear)
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hoveredService = $0 ? service : nil }
+                    .accessibilityLabel("前往\(name(for: service))设置")
+                }
+            }
+            .background(.background, in: RoundedRectangle(cornerRadius: 10))
+        }
     }
 
     private var accessibilitySettings: some View {
-        GroupBox("辅助功能") {
-            VStack(alignment: .leading, spacing: 8) {
-                status(accessibilityGranted ? "已授权" : "未授权", granted: accessibilityGranted)
-                Text("让 Nexus 在后台读取 Navi 回复、提交消息和停止生成。")
+        SettingsDetailSheet(title: "辅助功能") {
+            status(accessibilityGranted ? "已授权" : "未授权", granted: accessibilityGranted)
+            if !accessibilityGranted {
+                Text("在系统设置中添加或启用当前运行的 Nexus。")
                     .font(.callout).foregroundStyle(.secondary)
-                HStack {
-                    if !accessibilityGranted {
-                        Button("申请辅助功能") {
-                            let options = ["AXTrustedCheckOptionPrompt": true]
-                            _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
-                            refresh()
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                    Button("打开辅助功能系统设置") { openPrivacyPane("Accessibility") }
+                Button("在访达定位 Nexus") {
+                    NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
                 }
-                if !accessibilityGranted {
-                    Text("在系统设置中添加或启用当前运行的 Nexus。")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Button("在访达定位 Nexus") {
-                        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
-                    }
-                    .help(Bundle.main.bundlePath)
-                }
+                .help(Bundle.main.bundlePath)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
+            HStack {
+                if !accessibilityGranted {
+                    Button("申请辅助功能") {
+                        let options = ["AXTrustedCheckOptionPrompt": true]
+                        _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+                        refresh()
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                Button("打开辅助功能系统设置") { openPrivacyPane("Accessibility") }
+            }
         }
     }
 
     private var calendarSettings: some View {
-        GroupBox("本地日历") {
-            VStack(alignment: .leading, spacing: 8) {
-                status(localCalendar.canRead ? "已授权" : "未获得读取权限", granted: localCalendar.canRead)
-                Text("在工作台显示 macOS 日程。")
-                    .font(.callout).foregroundStyle(.secondary)
-                HStack {
-                    if localCalendar.canRequestAccess {
-                        Button("申请读取本地日历") { Task { await localCalendar.requestAccess() } }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(localCalendar.isRequestingAccess)
-                    }
-                    Button("打开日历系统设置") { openPrivacyPane("Calendars") }
+        SettingsDetailSheet(title: "本地日历") {
+            status(calendarStatus, granted: localCalendar.canRead)
+            Text("允许读取后，可在「工具 → 日历」选择要显示的日历。")
+                .font(.callout).foregroundStyle(.secondary)
+            HStack {
+                if localCalendar.canRequestAccess {
+                    Button("申请读取本地日历") { Task { await localCalendar.requestAccess() } }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(localCalendar.isRequestingAccess)
                 }
-                if localCalendar.isRequestingAccess {
-                    ProgressView("等待 macOS 日历授权…").controlSize(.small)
-                }
-                if let error = localCalendar.errorMessage {
-                    Text(error).font(.caption).foregroundStyle(.secondary)
-                }
+                Button("打开日历系统设置") { openPrivacyPane("Calendars") }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
+            if localCalendar.isRequestingAccess {
+                ProgressView("等待 macOS 日历授权…").controlSize(.small)
+            }
+            if let error = localCalendar.errorMessage {
+                Text(error).font(.callout).foregroundStyle(.secondary)
+            }
         }
     }
 
     private func status(_ title: String, granted: Bool) -> some View {
         Label(title, systemImage: granted ? "checkmark.circle.fill" : "exclamationmark.circle")
             .font(.callout.weight(.medium))
-            .foregroundStyle(granted ? .green : .secondary)
+            .foregroundStyle(granted ? accent : .secondary)
     }
 
     private func openPrivacyPane(_ pane: String) {
