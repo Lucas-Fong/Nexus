@@ -109,14 +109,14 @@ struct MuseConnectionIssue: Sendable {
 final class MuseConnectionLog {
     static var defaultURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Logs/Nexus", isDirectory: true)
+            .appendingPathComponent("Library/Logs/\(NexusEdition.current.dataDirectoryName)", isDirectory: true)
             .appendingPathComponent("MuseConnection.log")
     }
 
     let url: URL
     private let maximumEntries = 300
     private let formatter = ISO8601DateFormatter()
-    private let logger = Logger(subsystem: "Nexus", category: "MuseConnection")
+    private let logger = Logger(subsystem: NexusEdition.current.dataDirectoryName, category: "MuseConnection")
 
     init(url: URL) {
         self.url = url

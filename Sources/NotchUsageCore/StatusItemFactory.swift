@@ -10,7 +10,12 @@ public enum StatusItemFactory {
         item.behavior = [.removalAllowed]
         item.button?.image = ribbonTemplate
         item.button?.imagePosition = .imageOnly
-        item.button?.toolTip = "Nexus"
+        item.button?.toolTip = NexusEdition.current.displayName
+        if NexusEdition.current == .beta {
+            item.length = NSStatusItem.variableLength
+            item.button?.imagePosition = .imageLeading
+            item.button?.title = "内测"
+        }
         return item
     }
 
@@ -40,7 +45,7 @@ public enum StatusItemFactory {
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = "Nexus"
+        image.accessibilityDescription = NexusEdition.current.displayName
         return image
     }()
 }

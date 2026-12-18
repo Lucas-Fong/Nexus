@@ -145,7 +145,8 @@ public struct WeComCLICalendarClient: Sendable {
     ) {
         self.applicationSupportRoot = applicationSupportRoot
         self.executableURL = executableURL
-        profileDirectory = applicationSupportRoot.appendingPathComponent("Nexus/WeComCLI", isDirectory: true)
+        profileDirectory = NexusEdition.current.dataDirectory(in: applicationSupportRoot)
+            .appendingPathComponent("WeComCLI", isDirectory: true)
     }
 
     public var profileIdentity: String? {

@@ -117,7 +117,8 @@ public struct SharedModelConfigurationStore: Sendable {
     public init(directory: URL? = nil) {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         // Reuse the existing file so upgrades keep credentials without copying them.
-        let directory = directory ?? support.appendingPathComponent("Nexus/ChatModel", isDirectory: true)
+        let directory = directory ?? NexusEdition.current.dataDirectory(in: support)
+            .appendingPathComponent("ChatModel", isDirectory: true)
         fileURL = directory.appendingPathComponent("configuration.json")
     }
 

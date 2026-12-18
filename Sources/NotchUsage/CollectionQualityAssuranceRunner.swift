@@ -20,10 +20,9 @@ final class CollectionQualityAssuranceRunner {
     private let runtimeConfigurationStore = PicGoRuntimeConfigurationStore()
     private let webCaptureSession = WebCaptureSession()
     private let maximumAttemptsPerCandidate = 2
-    private let progressURL = FileManager.default.urls(
-        for: .applicationSupportDirectory,
-        in: .userDomainMask
-    ).first!.appendingPathComponent("Nexus/collection-qa-progress.json")
+    private let progressURL = NexusEdition.current.dataDirectory(
+        in: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    ).appendingPathComponent("collection-qa-progress.json")
 
     private let campaign = CollectionQACampaign.resolve(
         environmentValue: ProcessInfo.processInfo.environment["NEXUS_QA_CAMPAIGN"]
@@ -158,7 +157,9 @@ final class CollectionQualityAssuranceRunner {
         }
         let directory = progressURL.deletingLastPathComponent()
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+            )
             try data.write(to: progressURL, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: progressURL.path)
         } catch {

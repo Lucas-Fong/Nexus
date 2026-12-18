@@ -114,9 +114,9 @@ struct WorkspacePermissionSettingsView: View {
         SettingsDetailSheet(title: "辅助功能") {
             status(accessibilityGranted ? "已授权" : "未授权", granted: accessibilityGranted)
             if !accessibilityGranted {
-                Text("在系统设置中添加或启用当前运行的 Nexus。")
+                Text("在系统设置中添加或启用 \(NexusEdition.current.displayName)。")
                     .font(.callout).foregroundStyle(.secondary)
-                Button("在访达定位 Nexus") {
+                Button("在访达定位 \(NexusEdition.current.displayName)") {
                     NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
                 }
                 .help(Bundle.main.bundlePath)

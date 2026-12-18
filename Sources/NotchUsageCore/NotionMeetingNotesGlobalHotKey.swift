@@ -106,6 +106,7 @@ public struct NotionMeetingNotesShortcut: Codable, Equatable, Sendable {
     public var includesControl: Bool { modifiers & UInt32(controlKey) != 0 }
     public var includesOption: Bool { modifiers & UInt32(optionKey) != 0 }
     public var includesShift: Bool { modifiers & UInt32(shiftKey) != 0 }
+    var addingShift: Self { Self(keyCode: keyCode, modifiers: modifiers | UInt32(shiftKey)) }
     public var includesCommand: Bool { modifiers & UInt32(cmdKey) != 0 }
 
     private static func keyName(for keyCode: UInt32) -> String {

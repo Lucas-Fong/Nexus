@@ -60,7 +60,7 @@ struct WorkspaceDisplaySettingsView: View {
                     .help("找不到菜单栏图标？")
                     .accessibilityLabel("菜单栏图标显示帮助")
                     .popover(isPresented: $showsMenuHelp) {
-                        Text("请在「系统设置 → 菜单栏 → 允许在菜单栏显示」中开启 Codex Notch（Nexus 原名称）。菜单栏空间不足时，系统也可能隐藏图标。")
+                        Text("请在「系统设置 → 菜单栏 → 允许在菜单栏显示」中开启 \(NexusEdition.current.displayName)。旧版名称可能显示为 Codex Notch。菜单栏空间不足时，系统也可能隐藏图标。")
                             .font(.callout).frame(width: 250).padding(14)
                     }
                     Toggle("在菜单栏显示仪表盘图标", isOn: $preferences.menuBarIconEnabled)

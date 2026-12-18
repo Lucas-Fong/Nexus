@@ -225,7 +225,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
             backing: .buffered,
             defer: false
         )
-        window.title = "配置弹出工作台"
+        window.title = "\(NexusEdition.current.displayName) · 配置弹出工作台"
         window.minSize = NSSize(width: 700, height: 500)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: view)
@@ -329,7 +329,7 @@ private struct PopupWorkspaceSettingsView: View {
             Divider()
             HStack {
                 Spacer()
-                Button("退出 Nexus", role: .destructive, action: onQuit)
+                Button("退出 \(NexusEdition.current.displayName)", role: .destructive, action: onQuit)
                     .buttonStyle(.bordered)
             }
             .padding(16)

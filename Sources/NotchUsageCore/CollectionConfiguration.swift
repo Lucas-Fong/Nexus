@@ -40,7 +40,7 @@ public enum CollectionConfigurationStoreError: Error, Equatable, Sendable {
 /// Stores the collection endpoint in Nexus-owned application support only.
 /// The caller supplies the Application Support directory, never a direct file path.
 public struct FileCollectionConfigurationStore: CollectionConfigurationStoring, Sendable {
-    private static let directoryName = "Nexus"
+    private let directoryName: String
     private static let fileName = "collection.json"
 
     private let applicationSupportRoot: URL
@@ -48,8 +48,10 @@ public struct FileCollectionConfigurationStore: CollectionConfigurationStoring, 
 
     public init(
         applicationSupportRoot: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!,
-        expectedUserID: uid_t = getuid()
+        expectedUserID: uid_t = getuid(),
+        edition: NexusEdition = .current
     ) {
+        self.directoryName = edition.dataDirectoryName
         self.applicationSupportRoot = applicationSupportRoot
         self.expectedUserID = expectedUserID
     }
@@ -142,7 +144,7 @@ public struct FileCollectionConfigurationStore: CollectionConfigurationStoring, 
             throw CollectionConfigurationStoreError.insecurePath
         }
 
-        let descriptor = openat(rootDescriptor, Self.directoryName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        let descriptor = openat(rootDescriptor, directoryName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
         if descriptor >= 0 {
             do {
                 try validateDirectoryDescriptor(descriptor)
@@ -157,10 +159,10 @@ public struct FileCollectionConfigurationStore: CollectionConfigurationStoring, 
             if errno == ENOENT { return nil }
             throw CollectionConfigurationStoreError.insecurePath
         }
-        guard mkdirat(rootDescriptor, Self.directoryName, 0o700) == 0 || errno == EEXIST else {
+        guard mkdirat(rootDescriptor, directoryName, 0o700) == 0 || errno == EEXIST else {
             throw CollectionConfigurationStoreError.ioFailure
         }
-        let createdDescriptor = openat(rootDescriptor, Self.directoryName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        let createdDescriptor = openat(rootDescriptor, directoryName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
         guard createdDescriptor >= 0 else { throw CollectionConfigurationStoreError.insecurePath }
         do {
             try validateDirectoryDescriptor(createdDescriptor)

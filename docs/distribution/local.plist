@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>Nexus（本地测试版）</string>
+    <key>CFBundleDisplayName</key>
+    <string>Nexus（本地测试版）</string>
+    <key>NexusEdition</key>
+    <string>local</string>
+</dict>
+</plist>

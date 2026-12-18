@@ -903,7 +903,7 @@ private final class FloatingBallView: HoverTrackingView {
         toolTip = "悬停打开 Nexus 工作台，拖动调整位置"
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel("Nexus 工作台悬浮球")
+        setAccessibilityLabel("\(NexusEdition.current.displayName) 工作台悬浮球")
     }
 
     required init?(coder: NSCoder) { nil }

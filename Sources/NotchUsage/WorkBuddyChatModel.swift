@@ -38,9 +38,12 @@ final class WorkBuddyCardModel: ObservableObject {
               let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
         else { return false }
 
-        let directory = support.appendingPathComponent("Nexus/WorkBuddy", isDirectory: true)
+        let directory = NexusEdition.current.dataDirectory(in: support)
+            .appendingPathComponent("WorkBuddy", isDirectory: true)
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+            )
         } catch {
             conversation.errorMessage = "无法创建 CodeBuddy 对话目录"
             return false

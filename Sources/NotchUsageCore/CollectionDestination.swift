@@ -41,9 +41,11 @@ public struct FileCollectionDestinationStore: CollectionDestinationStoring, Send
 
     public init(
         applicationSupportRoot: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!,
-        expectedUserID: uid_t = getuid()
+        expectedUserID: uid_t = getuid(),
+        edition: NexusEdition = .current
     ) {
-        file = .init(applicationSupportRoot: applicationSupportRoot, fileName: "collection-destination.json", expectedUserID: expectedUserID)
+        file = .init(applicationSupportRoot: applicationSupportRoot, fileName: "collection-destination.json",
+                     expectedUserID: expectedUserID, edition: edition)
     }
 
     public func load() throws -> CollectionDestination {

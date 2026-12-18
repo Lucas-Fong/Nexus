@@ -97,7 +97,7 @@ public struct CanvasCaptureAsset: Equatable, Sendable {
 
     private static func managedCaptureRoot() -> URL {
         FileManager.default.temporaryDirectory
-            .appendingPathComponent("Nexus-CanvasCapture", isDirectory: true)
+            .appendingPathComponent("\(NexusEdition.current.dataDirectoryName)-CanvasCapture", isDirectory: true)
             .resolvingSymlinksInPath()
             .standardizedFileURL
     }

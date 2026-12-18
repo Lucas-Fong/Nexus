@@ -10,8 +10,9 @@ struct DSHChatSettingsView: View {
     @State private var apiKey = ""
     @State private var saveError: String?
 
-    private static let keyFile = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/Nexus/DSH/api-key").path
+    private static let keyFile = NexusEdition.current.dataDirectory(
+        in: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    ).appendingPathComponent("DSH/api-key").path
 
     private var draftConfiguration: DSHConfiguration {
         var configuration = model.configuration

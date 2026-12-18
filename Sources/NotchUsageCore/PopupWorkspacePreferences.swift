@@ -43,7 +43,18 @@ public enum WorkspacePalette: String, Codable, CaseIterable, Sendable {
 }
 
 public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
-    public static let `default` = PopupWorkspacePreferences()
+    public static let `default` = initialPreferences(for: .current)
+
+    public static func initialPreferences(for edition: NexusEdition) -> Self {
+        guard edition == .beta else { return Self() }
+        // Only change first-launch defaults. Saved positions and shortcuts always win.
+        return Self(
+            notionMeetingNotesShortcut: NotionMeetingNotesShortcut.default.addingShift,
+            notionNoteShortcut: NotionMeetingNotesShortcut.noteDefault.addingShift,
+            workspaceEntryMode: .floatingBall,
+            floatingBallPosition: FloatingBallAnchor.bottomLeft.position
+        )
+    }
 
     public var workspaceEntryMode: WorkspaceEntryMode
     public var floatingBallPosition: FloatingBallPosition
@@ -96,7 +107,8 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         if let path = codexDefaultDirectoryPath, path.hasPrefix("/") {
             return URL(fileURLWithPath: path, isDirectory: true)
         }
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Codex/Nexus", isDirectory: true)
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Documents/Codex/\(NexusEdition.current.dataDirectoryName)", isDirectory: true)
     }
 
     public init(

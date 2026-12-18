@@ -213,13 +213,14 @@ enum NexusPrivateJSONFileError: Error, Equatable, Sendable {
 
 /// Common file primitive for Nexus-owned JSON settings. It never accepts direct file paths.
 struct NexusPrivateJSONFile: Sendable {
-    private static let directoryName = "Nexus"
+    private let directoryName: String
 
     private let applicationSupportRoot: URL
     private let fileName: String
     private let expectedUserID: uid_t
 
-    init(applicationSupportRoot: URL, fileName: String, expectedUserID: uid_t) {
+    init(applicationSupportRoot: URL, fileName: String, expectedUserID: uid_t, edition: NexusEdition = .current) {
+        self.directoryName = edition.dataDirectoryName
         self.applicationSupportRoot = applicationSupportRoot
         self.fileName = fileName
         self.expectedUserID = expectedUserID
@@ -227,7 +228,7 @@ struct NexusPrivateJSONFile: Sendable {
 
     var fileURL: URL {
         applicationSupportRoot
-            .appendingPathComponent(Self.directoryName, isDirectory: true)
+            .appendingPathComponent(directoryName, isDirectory: true)
             .appendingPathComponent(fileName, isDirectory: false)
     }
 
@@ -306,7 +307,7 @@ struct NexusPrivateJSONFile: Sendable {
             throw NexusPrivateJSONFileError.insecurePath
         }
 
-        let directoryDescriptor = openat(rootDescriptor, Self.directoryName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        let directoryDescriptor = openat(rootDescriptor, directoryName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
         if directoryDescriptor >= 0 {
             do {
                 try validateDirectoryDescriptor(directoryDescriptor)
@@ -320,10 +321,10 @@ struct NexusPrivateJSONFile: Sendable {
             if errno == ENOENT { return nil }
             throw NexusPrivateJSONFileError.insecurePath
         }
-        guard mkdirat(rootDescriptor, Self.directoryName, 0o700) == 0 || errno == EEXIST else {
+        guard mkdirat(rootDescriptor, directoryName, 0o700) == 0 || errno == EEXIST else {
             throw NexusPrivateJSONFileError.ioFailure
         }
-        let createdDescriptor = openat(rootDescriptor, Self.directoryName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        let createdDescriptor = openat(rootDescriptor, directoryName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
         guard createdDescriptor >= 0 else { throw NexusPrivateJSONFileError.insecurePath }
         do {
             try validateDirectoryDescriptor(createdDescriptor)

@@ -32,7 +32,7 @@ enum NaviDesktopError: LocalizedError {
 /// Text turns use targeted accessibility actions. Selecting files uses Navi’s native file picker.
 actor NaviDesktopBridge {
     static let bundleIdentifier = "ai.entverse.navi"
-    private let logger = Logger(subsystem: "com.lucasfong.codex-notch", category: "NaviChat")
+    private let logger = Logger(subsystem: NexusEdition.current.bundleIdentifier, category: "NaviChat")
 
     typealias Anchor = NaviDesktopTranscript.Anchor
 

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>com.lucasfong.codex-notch.beta</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleName</key>
+    <string>Nexus（内测版）</string>
+    <key>CFBundleDisplayName</key>
+    <string>Nexus（内测版）</string>
+    <key>NexusEdition</key>
+    <string>beta</string>
+</dict>
+</plist>

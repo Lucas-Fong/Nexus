@@ -13,7 +13,36 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
 @main
 struct NotchUsageApp {
     static func main() {
+        let bundle = Bundle.main
+        if bundle.bundleURL.pathExtension == "app" {
+            ProcessInfo.processInfo.processName = NexusEdition.current.displayName
+        }
         let app = NSApplication.shared
+        guard NexusEdition.current.acceptsBundle(
+            identifier: bundle.bundleIdentifier,
+            marker: bundle.infoDictionary?["NexusEdition"] as? String,
+            fileName: bundle.bundleURL.lastPathComponent
+        ), NexusEdition.current != .beta || NexusBetaVersion(info: bundle.infoDictionary ?? [:]) != nil else {
+            let alert = NSAlert()
+            alert.messageText = "Nexus 安装包的版本标识不一致"
+            alert.informativeText = "请检查应用名称和安装来源，重新安装对应版本。"
+            alert.runModal()
+            return
+        }
+        if NexusEdition.current == .beta {
+            do {
+                let root = try FileManager.default.url(
+                    for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
+                )
+                try NexusEdition.beta.prepareDataDirectory(in: root)
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "无法打开内测版数据目录"
+                alert.informativeText = "请检查「Application Support」中的 Nexus-Beta 是否为当前用户独享的目录，且没有链接到其他版本。"
+                alert.runModal()
+                return
+            }
+        }
         if CommandLine.arguments.contains("--collection-qa") {
             app.setActivationPolicy(.regular)
             let runner = CollectionQualityAssuranceRunner()
@@ -361,7 +390,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func configureApplicationMenu() {
         let mainMenu = NSMenu()
         let application = NSMenuItem()
-        let menu = NSMenu(title: "Nexus")
+        application.title = NexusEdition.current.displayName
+        let menu = NSMenu(title: NexusEdition.current.displayName)
         addQuickCaptureItem(to: menu)
         addTranscriptionItem(to: menu)
         let settings = menu.addItem(
@@ -371,7 +401,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         settings.target = self
         menu.addItem(.separator())
-        let quitItem = menu.addItem(withTitle: "退出 Nexus", action: #selector(quit), keyEquivalent: "q")
+        let quitItem = menu.addItem(withTitle: "退出 \(NexusEdition.current.displayName)", action: #selector(quit), keyEquivalent: "q")
         quitItem.target = self
         application.submenu = menu
         mainMenu.addItem(application)
@@ -406,9 +436,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        let item = StatusItemFactory.make(autosaveName: "com.lucasfong.codex-notch.status-item")
+        let item = StatusItemFactory.make(autosaveName: "\(NexusEdition.current.bundleIdentifier).status-item")
 
         let menu = NSMenu()
+        menu.addItem(withTitle: NexusEdition.current.displayName, action: nil, keyEquivalent: "")
+        menu.addItem(.separator())
         menu.addItem(withTitle: "立即刷新", action: #selector(refreshNow), keyEquivalent: "r")
 
         let screenAwake = menu.addItem(withTitle: "", action: #selector(toggleScreenAwake), keyEquivalent: "")
@@ -444,7 +476,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "配置弹出工作台…", action: #selector(openPopupWorkspaceSettingsFromMenu), keyEquivalent: ",")
 
         menu.addItem(.separator())
-        menu.addItem(withTitle: "退出 Nexus", action: #selector(quit), keyEquivalent: "q")
+        menu.addItem(withTitle: "退出 \(NexusEdition.current.displayName)", action: #selector(quit), keyEquivalent: "q")
         item.menu = menu
         statusItem = item
     }
