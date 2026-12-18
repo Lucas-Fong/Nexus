@@ -2,6 +2,8 @@ import AppKit
 import NotchUsageCore
 import SwiftUI
 
+typealias CalendarInvitationReply = @MainActor (WorkspaceCalendarEvent.ParticipationStatus) async throws -> Void
+
 @MainActor
 final class CalendarEventWindowController: NSWindowController {
     init() {
@@ -24,12 +26,13 @@ final class CalendarEventWindowController: NSWindowController {
         appearance: WorkspaceAppearance,
         localCalendarItemID: String? = nil,
         notesProvider: WorkspaceNotesProvider = .notion,
+        onReply: CalendarInvitationReply? = nil,
         onCreateNotionMeetingRecord: (() -> Void)? = nil,
         onCreateNotionNote: (() -> Void)? = nil
     ) {
         guard let window else { return }
         window.contentView = NSHostingView(rootView: CalendarEventDetails(
-            event: event, provider: provider, localCalendarItemID: localCalendarItemID, notesProvider: notesProvider,
+            event: event, provider: provider, localCalendarItemID: localCalendarItemID, notesProvider: notesProvider, onReply: onReply,
             onCreateNotionMeetingRecord: onCreateNotionMeetingRecord, onCreateNotionNote: onCreateNotionNote
         ))
         WorkspaceAppearanceApplier.apply(appearance, to: window)
@@ -45,13 +48,17 @@ private struct CalendarEventDetails: View {
     let details: WorkspaceCalendarEventDetails
     let localCalendarItemID: String?
     let notesProvider: WorkspaceNotesProvider
+    let onReply: CalendarInvitationReply?
     let onCreateNotionMeetingRecord: (() -> Void)?
     let onCreateNotionNote: (() -> Void)?
     @State private var openError: String?
+    @State private var participationStatus: WorkspaceCalendarEvent.ParticipationStatus?
+    @State private var isReplying = false
+    @State private var replyError: String?
 
     init(
         event: WorkspaceCalendarEvent, provider: WorkspaceCalendarProvider, localCalendarItemID: String?,
-        notesProvider: WorkspaceNotesProvider,
+        notesProvider: WorkspaceNotesProvider, onReply: CalendarInvitationReply?,
         onCreateNotionMeetingRecord: (() -> Void)?, onCreateNotionNote: (() -> Void)?
     ) {
         self.event = event
@@ -59,8 +66,10 @@ private struct CalendarEventDetails: View {
         details = WorkspaceCalendarEventDetails(event: event)
         self.localCalendarItemID = localCalendarItemID
         self.notesProvider = notesProvider
+        self.onReply = onReply
         self.onCreateNotionMeetingRecord = onCreateNotionMeetingRecord
         self.onCreateNotionNote = onCreateNotionNote
+        _participationStatus = State(initialValue: event.participationStatus)
     }
 
     private var nativeMeetingURL: URL? {
@@ -78,6 +87,8 @@ private struct CalendarEventDetails: View {
         onCreateNotionMeetingRecord != nil || onCreateNotionNote != nil
     }
 
+    private var hasInvitationResponse: Bool { onReply != nil && participationStatus != nil }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
@@ -90,7 +101,7 @@ private struct CalendarEventDetails: View {
                 .padding(.horizontal, 24)
                 .padding(.vertical, 20)
             }
-            if hasCalendarActions || hasNotionActions {
+            if hasInvitationResponse || hasCalendarActions || hasNotionActions {
                 actions
             }
         }
@@ -103,6 +114,49 @@ private struct CalendarEventDetails: View {
             }
             return .handled
         })
+    }
+
+    @ViewBuilder
+    private var invitationResponse: some View {
+        if let onReply, let participationStatus {
+            if participationStatus == .needsAction {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("回复企微邀请").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        Button("接受") { reply(.accepted, using: onReply) }
+                        Button("待定") { reply(.tentative, using: onReply) }
+                        Button("拒绝", role: .destructive) { reply(.declined, using: onReply) }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isReplying)
+                    if isReplying { ProgressView("正在同步回复…").controlSize(.small) }
+                    if let replyError { Text(replyError).font(.callout).foregroundStyle(.secondary) }
+                }
+            } else {
+                let label = switch participationStatus {
+                case .accepted: "已接受"
+                case .tentative: "待定"
+                case .declined: "已拒绝"
+                case .needsAction: "待回复"
+                }
+                Text(label).font(.callout).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func reply(_ choice: WorkspaceCalendarEvent.ParticipationStatus, using action: @escaping CalendarInvitationReply) {
+        guard !isReplying else { return }
+        isReplying = true
+        replyError = nil
+        Task { @MainActor in
+            defer { isReplying = false }
+            do {
+                try await action(choice)
+                participationStatus = choice
+            } catch {
+                replyError = (error as? WeComCalendarReplyError)?.errorDescription ?? "企微回复暂时未能同步。"
+            }
+        }
     }
 
     private var header: some View {
@@ -204,6 +258,7 @@ private struct CalendarEventDetails: View {
         VStack(alignment: .leading, spacing: 0) {
             Divider()
             VStack(alignment: .leading, spacing: 8) {
+                invitationResponse
                 if let openError {
                     Label(openError, systemImage: "exclamationmark.circle")
                         .font(.callout)

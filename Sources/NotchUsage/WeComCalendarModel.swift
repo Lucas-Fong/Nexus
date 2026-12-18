@@ -19,7 +19,9 @@ final class WeComCalendarModel: ObservableObject {
     @Published private var credential: WeComCalendarCredential?
     private var sourceSnapshot: WeComCalendarSourceSnapshot?
     private var sourceTask: Task<Void, Never>?
-    private var currentSourceID: String?
+    private var currentSourceIDs: Set<String> = []
+    private var snapshots: [String: WeComCalendarAgendaSnapshot] = [:]
+    private var firstDayEvents: [String: [WorkspaceCalendarEvent]] = [:]
     private var lastRequest: Date?
     private var refreshTask: Task<Void, Never>?
     private var refreshID = UUID()
@@ -30,10 +32,9 @@ final class WeComCalendarModel: ObservableObject {
         restoreConnection()
     }
 
-    func loadSources(selectedSourceID: String?, force: Bool = false) {
+    func loadSources(force: Bool = false) {
         guard sourceTask == nil, !isConnecting else { return }
         restoreConnection()
-        guard selectedSourceID == nil || force else { return }
         guard hasSavedConnection, let credential else { return }
         if !force, sourceSnapshot?.isFresh(at: .now) == true { return }
 
@@ -70,10 +71,10 @@ final class WeComCalendarModel: ObservableObject {
             needsCredentials = false
             credential = candidate
             sources = found
+            updateDisplayedAgenda()
             settingsMessage = save ? "连接已保存，找到 \(found.count) 个企微日历。" : nil
             if save {
-                let selected = found.first(where: { $0.id == currentSourceID })
-                refresh(sourceID: selected?.id, force: true)
+                refresh(sourceIDs: currentSourceIDs.intersection(found.map(\.id)), force: true)
             }
             return true
         } catch {
@@ -101,16 +102,18 @@ final class WeComCalendarModel: ObservableObject {
         }
     }
 
-    func refresh(sourceID: String?, force: Bool = false) {
-        if sourceID != currentSourceID {
+    func refresh(sourceIDs: Set<String>, force: Bool = false) {
+        if sourceIDs != currentSourceIDs {
             cancelRefresh()
-            currentSourceID = sourceID
-            clearDisplayedAgenda()
+            currentSourceIDs = sourceIDs
+            snapshots = snapshots.filter { sourceIDs.contains($0.key) }
+            firstDayEvents = firstDayEvents.filter { sourceIDs.contains($0.key) }
+            if !sourceIDs.isEmpty { restoreAgenda() }
+            updateDisplayedAgenda()
             calendarMessage = nil
             lastRequest = nil
-            if let sourceID { restoreAgenda(sourceID: sourceID) }
         }
-        guard let sourceID, refreshTask == nil else { return }
+        guard !sourceIDs.isEmpty, refreshTask == nil else { return }
         if !force, let lastRequest, Date().timeIntervalSince(lastRequest) < 60 { return }
 
         let id = UUID()
@@ -125,38 +128,123 @@ final class WeComCalendarModel: ObservableObject {
                     self.isRefreshing = false
                 }
             }
-            do {
-                self.restoreConnection()
-                guard let credential = self.credential else {
-                    self.needsCredentials = true
-                    self.calendarMessage = "请填写企微日历同步账号和同步密码。"
-                    return
-                }
-                let onFirstDay: (@Sendable ([WorkspaceCalendarEvent]) async -> Void)?
-                if WorkspaceCalendarEvent.upcoming(in: self.events).isEmpty {
-                    self.hasLoadedFirstDay = false
-                    onFirstDay = { [weak self] events in
-                        await self?.showFirstDay(events, refreshID: id)
-                    }
-                } else {
-                    onFirstDay = nil
-                }
-                let fetched = try await self.client.events(credential: credential, sourceID: sourceID, onFirstDay: onFirstDay)
-                guard self.refreshID == id else { return }
-                let fetchedAt = Date.now
-                self.needsCredentials = false
-                self.events = fetched
-                self.hasLoadedFirstDay = false
-                self.lastSyncedAt = fetchedAt
-                self.calendarMessage = nil
-                try? self.credentialStore.saveAgenda(fetched, for: credential.account, sourceID: sourceID, fetchedAt: fetchedAt)
-            } catch {
-                guard self.refreshID == id else { return }
-                if self.requiresCredentialEntry(after: error) {
-                    self.requireCredentialsAgain()
-                }
-                self.calendarMessage = self.message(for: error)
+            // Let a run of checkbox changes settle before starting network requests.
+            if !force {
+                do { try await Task.sleep(for: .milliseconds(250)) }
+                catch { return }
             }
+            self.restoreConnection()
+            guard let credential = self.credential else {
+                self.needsCredentials = true
+                self.calendarMessage = "请填写企微日历同步账号和同步密码。"
+                return
+            }
+            await self.fetchAgendas(sourceIDs, credential: credential, refreshID: id)
+        }
+    }
+
+    private func fetchAgendas(_ sourceIDs: Set<String>, credential: WeComCalendarCredential, refreshID id: UUID) async {
+        let now = Date.now
+        snapshots = snapshots.filter { $0.value.isUsable(at: now) }
+        updateDisplayedAgenda()
+        let previewIDs = sourceIDs.subtracting(snapshots.keys)
+        let failed = await withTaskGroup(of: (String, Result<[WorkspaceCalendarEvent], Error>).self) { group in
+            var remaining = sourceIDs.sorted().makeIterator()
+            var failures: [Error] = []
+            func enqueueNext() {
+                guard let sourceID = remaining.next() else { return }
+                group.addTask {
+                    await self.fetchAgenda(sourceID, credential: credential, preview: previewIDs.contains(sourceID),
+                                           refreshID: id, now: now)
+                }
+            }
+            for _ in 0..<min(3, sourceIDs.count) { enqueueNext() }
+            for await (sourceID, result) in group {
+                guard self.refreshID == id else { group.cancelAll(); break }
+                switch result {
+                case .success(let events):
+                    self.snapshots[sourceID] = .init(events: events, fetchedAt: .now)
+                    self.firstDayEvents.removeValue(forKey: sourceID)
+                    self.needsCredentials = false
+                    self.updateDisplayedAgenda()
+                case .failure(let error):
+                    failures.append(error)
+                }
+                enqueueNext()
+            }
+            return failures
+        }
+        guard refreshID == id else { return }
+        let successfulCount = sourceIDs.count - failed.count
+        if successfulCount > 0 {
+            try? credentialStore.saveAgendas(snapshots, for: credential.account)
+        }
+        if let firstError = failed.first {
+            if failed.allSatisfy(requiresCredentialEntry), successfulCount == 0 {
+                requireCredentialsAgain()
+            }
+            if sourceIDs.count == 1 {
+                calendarMessage = message(for: firstError)
+            } else if successfulCount > 0 {
+                calendarMessage = "\(failed.count) 个日历同步失败，已显示可用日程。"
+            } else {
+                calendarMessage = "所选日历同步失败。\(message(for: firstError))"
+            }
+        } else {
+            calendarMessage = nil
+        }
+    }
+
+    private func fetchAgenda(_ sourceID: String, credential: WeComCalendarCredential, preview: Bool,
+                             refreshID id: UUID, now: Date) async -> (String, Result<[WorkspaceCalendarEvent], Error>) {
+        let onFirstDay: (@Sendable ([WorkspaceCalendarEvent]) async -> Void)?
+        if preview {
+            onFirstDay = { [weak self] events in
+                await self?.showFirstDay(events, sourceID: sourceID, refreshID: id)
+            }
+        } else {
+            onFirstDay = nil
+        }
+        do {
+            try Task.checkCancellation()
+            let events = try await client.events(credential: credential, sourceID: sourceID, now: now, onFirstDay: onFirstDay)
+            return (sourceID, .success(events))
+        } catch {
+            return (sourceID, .failure(error))
+        }
+    }
+
+    func reply(to event: WorkspaceCalendarEvent, with choice: WorkspaceCalendarEvent.ParticipationStatus) async throws {
+        guard let sourceID = event.calDAVSourceID, currentSourceIDs.contains(sourceID),
+              hasSavedConnection, let credential else {
+            throw WeComCalendarReplyError.unavailable
+        }
+        defer {
+            if currentSourceIDs.contains(sourceID), self.credential?.account == credential.account {
+                cancelRefresh()
+                refresh(sourceIDs: currentSourceIDs, force: true)
+            }
+        }
+        try await client.reply(to: event, with: choice, credential: credential, sourceID: sourceID)
+        if currentSourceIDs.contains(sourceID), self.credential?.account == credential.account {
+            if let snapshot = snapshots[sourceID] {
+                var events = snapshot.events
+                updateReply(in: &events, for: event, choice: choice)
+                snapshots[sourceID] = .init(events: events, fetchedAt: snapshot.fetchedAt)
+                try? credentialStore.saveAgendas(snapshots, for: credential.account)
+            }
+            if var events = firstDayEvents[sourceID] {
+                updateReply(in: &events, for: event, choice: choice)
+                firstDayEvents[sourceID] = events
+            }
+            updateDisplayedAgenda()
+        }
+    }
+
+    private func updateReply(in events: inout [WorkspaceCalendarEvent], for event: WorkspaceCalendarEvent,
+                             choice: WorkspaceCalendarEvent.ParticipationStatus) {
+        if let index = events.firstIndex(where: { $0.calDAVInvitation == event.calDAVInvitation && $0.start == event.start }) {
+            events[index].participationStatus = choice
         }
     }
 
@@ -184,26 +272,33 @@ final class WeComCalendarModel: ObservableObject {
         return error is WeComCalendarCredentialStoreError
     }
 
-    private func restoreAgenda(sourceID: String) {
+    private func restoreAgenda() {
         restoreConnection()
         guard hasSavedConnection, let credential,
-              let snapshot = try? credentialStore.loadAgenda(for: credential.account, sourceID: sourceID) else { return }
+              let saved = try? credentialStore.loadAgendas(for: credential.account) else { return }
         let now = Date.now
-        guard snapshot.isUsable(at: now) else { return }
-        events = WorkspaceCalendarEvent.upcoming(in: snapshot.events, now: now)
-        lastSyncedAt = snapshot.fetchedAt
+        for (sourceID, snapshot) in saved where currentSourceIDs.contains(sourceID) && snapshot.isUsable(at: now) {
+            if snapshots[sourceID] == nil { snapshots[sourceID] = snapshot }
+        }
     }
 
     private func clearDisplayedAgenda() {
-        events = []
-        hasLoadedFirstDay = false
-        lastSyncedAt = nil
+        snapshots.removeAll()
+        firstDayEvents.removeAll()
+        updateDisplayedAgenda()
     }
 
-    private func showFirstDay(_ today: [WorkspaceCalendarEvent], refreshID: UUID) {
+    private func updateDisplayedAgenda() {
+        let bySource = snapshots.mapValues(\.events).merging(firstDayEvents) { snapshot, _ in snapshot }
+        events = WeComCalendarAgendaSnapshot.mergedEvents(from: bySource, selected: currentSourceIDs, sources: sources)
+        hasLoadedFirstDay = !firstDayEvents.isEmpty
+        lastSyncedAt = snapshots.values.map(\.fetchedAt).max()
+    }
+
+    private func showFirstDay(_ today: [WorkspaceCalendarEvent], sourceID: String, refreshID: UUID) {
         guard self.refreshID == refreshID else { return }
-        events = today
-        hasLoadedFirstDay = true
+        firstDayEvents[sourceID] = today
+        updateDisplayedAgenda()
     }
 
     private func requireCredentialsAgain() {

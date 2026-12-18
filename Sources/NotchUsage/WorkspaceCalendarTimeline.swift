@@ -6,6 +6,7 @@ struct WorkspaceCalendarTimeline: View {
     let agenda: WorkspaceCalendarAgenda
     let now: Date
     let fontSize: WorkspaceFontSize
+    let showsProvider: Bool
     let onOpenEvent: (WorkspaceCalendarEvent) -> Void
 
     private var rowHeight: CGFloat { NotchCardLayout.calendarRowHeight(fontSize: fontSize) }
@@ -83,6 +84,12 @@ struct WorkspaceCalendarTimeline: View {
 
     private func eventRow(_ event: WorkspaceCalendarEvent, day: WorkspaceCalendarAgenda.Day) -> some View {
         let time = eventTime(event)
+        var subtitleParts = [time]
+        if let name = event.calendarName { subtitleParts.append(name) }
+        if (showsProvider || event.calendarName == nil), let provider = event.sourceProvider {
+            subtitleParts.append(provider.settingsTitle)
+        }
+        let subtitle = subtitleParts.joined(separator: " · ")
         let date = day.isToday ? "今天" : day.date.formatted(.dateTime.month().day().weekday(.wide))
         return Button { onOpenEvent(event) } label: {
             HStack(spacing: 10) {
@@ -90,7 +97,7 @@ struct WorkspaceCalendarTimeline: View {
                     Text(event.title)
                         .font(.system(size: fontSize.points(13), weight: day.isToday ? .medium : .regular))
                         .lineLimit(1)
-                    Text(time)
+                    Text(subtitle)
                         .font(.system(size: fontSize.points(11)))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -108,7 +115,7 @@ struct WorkspaceCalendarTimeline: View {
         }
         .buttonStyle(.plain)
         .help("查看日程详情：\(event.title)")
-        .accessibilityLabel("\(event.title)，\(date) \(time)")
+        .accessibilityLabel("\(event.title)，\(date) \(subtitle)")
     }
 
     private func eventTime(_ event: WorkspaceCalendarEvent) -> String {

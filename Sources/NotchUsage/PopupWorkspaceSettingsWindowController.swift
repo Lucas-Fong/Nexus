@@ -417,19 +417,11 @@ private struct PopupWorkspaceSettingsView: View {
                 localModel: localCalendarModel,
                 weComModel: weComCalendarModel,
                 weComCLIModel: weComCLICalendarModel,
-                provider: preferenceBinding(\.calendarProvider),
+                providers: preferenceBinding(\.calendarProviders),
                 enabled: preferenceBinding(\.calendarEnabled),
-                localSourceIDs: Binding(
-                    get: { model.preferences.localCalendarSourceIDs },
-                    set: { sourceIDs in
-                        updatePreferences {
-                            $0.localCalendarSourceIDs = sourceIDs
-                            if !sourceIDs.isEmpty { $0.calendarEnabled = true }
-                        }
-                    }
-                ),
-                weComSourceID: calendarSourceBinding(\.weComCalendarSourceID),
-                weComCLISourceID: calendarSourceBinding(\.weComCLICalendarSourceID),
+                localSourceIDs: preferenceBinding(\.localCalendarSourceIDs),
+                weComSourceIDs: preferenceBinding(\.weComCalendarSourceIDs),
+                weComCLISourceID: preferenceBinding(\.weComCLICalendarSourceID),
                 openPermissions: { model.selectedSection = .permissions }
             )
         case .paste:
@@ -904,18 +896,6 @@ private struct PopupWorkspaceSettingsView: View {
         Binding(
             get: { model.preferences[keyPath: keyPath] },
             set: { value in updatePreferences { $0[keyPath: keyPath] = value } }
-        )
-    }
-
-    private func calendarSourceBinding(_ keyPath: WritableKeyPath<PopupWorkspacePreferences, String?>) -> Binding<String?> {
-        Binding(
-            get: { model.preferences[keyPath: keyPath] },
-            set: { sourceID in
-                updatePreferences {
-                    $0[keyPath: keyPath] = sourceID
-                    if sourceID != nil { $0.calendarEnabled = true }
-                }
-            }
         )
     }
 
