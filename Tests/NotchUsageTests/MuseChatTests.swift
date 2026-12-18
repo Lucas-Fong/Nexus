@@ -6,7 +6,7 @@ enum MuseChatTests {
     static func run() {
         TestCase.run("仅开启 Muse 时仍显示 AI 对话区") {
             var settings = PopupWorkspacePreferences(
-                codexUsageEnabled: false, chatModelComposerEnabled: false,
+                codexUsageEnabled: false,
                 workBuddyStatusEnabled: false, tickTickTasksEnabled: false
             )
             TestCase.expectEqual(settings.workspaceCardSections, [.quickCapture])

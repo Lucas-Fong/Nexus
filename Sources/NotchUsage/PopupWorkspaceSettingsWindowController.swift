@@ -155,7 +155,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
         onSelectCodexDefaultDirectory: @escaping () -> Void,
         onTestCodexConnection: @escaping () -> Void,
         onTestWorkBuddyConnection: @escaping () -> Void,
-        onChatModelConfigurationChanged: @escaping () -> Void,
+        onSharedModelConfigurationChanged: @escaping () -> Void,
         onConfigureTickTick: @escaping () -> Void,
         onMeetingNotesShortcutChanged: @escaping (NotionMeetingNotesShortcut) -> Bool,
         onNoteShortcutChanged: @escaping (NotionMeetingNotesShortcut) -> Bool,
@@ -193,7 +193,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
             onSelectCodexDefaultDirectory: onSelectCodexDefaultDirectory,
             onTestCodexConnection: onTestCodexConnection,
             onTestWorkBuddyConnection: onTestWorkBuddyConnection,
-            onChatModelConfigurationChanged: onChatModelConfigurationChanged,
+            onSharedModelConfigurationChanged: onSharedModelConfigurationChanged,
             onConfigureTickTick: onConfigureTickTick,
             onMeetingNotesShortcutChanged: onMeetingNotesShortcutChanged,
             onNoteShortcutChanged: onNoteShortcutChanged,
@@ -267,7 +267,7 @@ private struct PopupWorkspaceSettingsView: View {
     let onSelectCodexDefaultDirectory: () -> Void
     let onTestCodexConnection: () -> Void
     let onTestWorkBuddyConnection: () -> Void
-    let onChatModelConfigurationChanged: () -> Void
+    let onSharedModelConfigurationChanged: () -> Void
     let onConfigureTickTick: () -> Void
     let onMeetingNotesShortcutChanged: (NotionMeetingNotesShortcut) -> Bool
     let onNoteShortcutChanged: (NotionMeetingNotesShortcut) -> Bool
@@ -378,6 +378,8 @@ private struct PopupWorkspaceSettingsView: View {
         switch model.selectedSection {
         case .display:
             displaySection
+        case .sharedModel:
+            SharedModelSettingsView(onConfigurationChanged: onSharedModelConfigurationChanged)
         case .permissions:
             WorkspacePermissionSettingsView(localCalendar: localCalendarModel) { section in
                 model.selectedSection = section
@@ -391,11 +393,6 @@ private struct PopupWorkspaceSettingsView: View {
                     get: { model.preferences.dshChatEnabled },
                     set: { enabled in updatePreferences { $0.setDSHChatEnabled(enabled) } }
                 )
-            )
-        case .chatModel:
-            ChatModelSettingsView(
-                showsComposer: preferenceBinding(\.chatModelComposerEnabled),
-                onConfigurationChanged: onChatModelConfigurationChanged
             )
         case .muse:
             MuseSettingsView(model: museChatModel, showsComposer: preferenceBinding(\.museComposerEnabled))

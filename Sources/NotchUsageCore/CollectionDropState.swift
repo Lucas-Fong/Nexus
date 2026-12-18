@@ -97,9 +97,9 @@ public struct CollectionDropPresentation: Equatable, Sendable {
             detail = route == .douyin ? "可在「网页收藏 → 抖音转录」开启" : "可在「功能入口 → 粘贴」开启"
         case .readyTask:
             title = "松开识别为待办"
-            detail = "文字会发送给已配置的模型，图片原图留在本机"
+            detail = "文字会发送给基础模型，图片原图留在本机"
         case .taskInputUnavailable:
-            title = "请先配置对话模型并连接滴答清单"
+            title = "请先配置基础模型并连接滴答清单"
             detail = ""
         case .recognizingTask:
             title = "正在识别并添加待办"

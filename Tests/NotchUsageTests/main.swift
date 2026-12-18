@@ -202,8 +202,8 @@ Task { @MainActor in
         TickTickNotchPresentationTests.run()
         exit(TestCase.failureCount == 0 ? 0 : 1)
     }
-    if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "chat-model" {
-        ChatModelTests.run()
+    if ["shared-model", "chat-model"].contains(ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] ?? "") {
+        SharedModelTests.run()
         WorkspaceAIChatStatusTests.run()
         PopupWorkspacePreferencesTests.run()
         NotchCardLayoutTests.run()
@@ -214,12 +214,12 @@ Task { @MainActor in
     if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "dsh" {
         await DSHTaskRunnerTests.run()
         PopupWorkspacePreferencesTests.run()
-        NotchCardLayoutTests.runChatModel()
+        NotchCardLayoutTests.runSharedModelLayout()
         PopupWorkspaceSettingsNavigationTests.run()
         exit(TestCase.failureCount == 0 ? 0 : 1)
     }
     await NexusUpdateTests.run()
-    ChatModelTests.run()
+    SharedModelTests.run()
     WorkspaceAIChatStatusTests.run()
     NaviDesktopTranscriptTests.run()
     MuseChatTests.run()

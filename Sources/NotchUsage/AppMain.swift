@@ -95,7 +95,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let calendarEventWindow = CalendarEventWindowController()
     private let codexDispatchModel = CodexDispatchModel()
     private let transcriptModel = ConversationTranscriptModel()
-    private let chatModelDispatchModel = ChatModelDispatchModel()
     private let museChatModel = MuseChatModel()
     private let dshChatModel = DSHChatModel()
     private let naviConversation = NaviConversation()
@@ -135,10 +134,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var taskRecognitionTask: Task<Void, Never>?
     private var taskRecognitionID = UUID()
     private let codexDispatcher = CodexTaskDispatcher()
-    private let chatModelClient = ChatModelClient()
-    private var chatModelConfiguration: ChatModelConfiguration?
-    private var chatReplyTask: Task<Void, Never>?
-    private var chatReplyID: UUID?
+    private let sharedModelClient = SharedModelClient()
+    private var sharedModelConfiguration: SharedModelConfiguration?
     private let imageTextRecognizer = ImageTextRecognizer()
     private let didaOpenAPITokenStore = UserDefaultsDidaMCPTokenStore()
     private let collectionDestinationStore = FileCollectionDestinationStore()
@@ -319,7 +316,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         weComCalendarModel.cancelRefresh()
         weComCLICalendarModel.cancelRefresh()
         weComCLICalendarModel.cancelAuthorization()
-        stopChatModelReply()
         museChatModel.shutdown()
         dshChatModel.stop()
         dshChatModel.finishConnectionTest()
@@ -686,8 +682,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onTestWorkBuddyConnection: { [weak self] in
                 self?.refreshWorkBuddyConnection(force: true)
             },
-            onChatModelConfigurationChanged: { [weak self] in
-                self?.refreshChatModelConfiguration()
+            onSharedModelConfigurationChanged: { [weak self] in
+                self?.refreshSharedModelConfiguration()
             },
             onConfigureTickTick: { [weak self] in
                 self?.openTickTickSettings()
@@ -895,7 +891,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var isTaskInputAvailable: Bool {
-        chatModelConfiguration != nil && tickTickCardModel.state.canWriteTasks
+        sharedModelConfiguration != nil && tickTickCardModel.state.canWriteTasks
     }
 
     private func processIncomingContent(_ content: IncomingContent) {
@@ -981,14 +977,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func runTaskExtraction(text: String, recognitionID: UUID) async {
         guard taskRecognitionID == recognitionID, !Task.isCancelled else { return }
-        guard let configuration = chatModelConfiguration else {
+        guard let configuration = sharedModelConfiguration else {
             finishTaskRecognition(.taskInputUnavailable, recognitionID: recognitionID)
             return
         }
         do {
-            let response = try await chatModelClient.complete(
+            let response = try await sharedModelClient.complete(
                 configuration: configuration,
-                messages: [.init(role: .user, content: TaskContentRecognition.prompt(for: text))]
+                prompt: TaskContentRecognition.prompt(for: text)
             )
             guard taskRecognitionID == recognitionID, !Task.isCancelled else { return }
             switch TaskContentRecognition.result(from: response) {
@@ -1493,7 +1489,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func refresh(force: Bool) {
-        refreshChatModelConfiguration()
+        refreshSharedModelConfiguration()
         refreshCodex(force: force)
         refreshTasksAndCalendar(force: force)
         refreshWorkBuddyConnection(force: force)
@@ -1815,7 +1811,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, let source = transcriptModel.source else { return false }
             let hasMessages = switch source {
             case .codex: !codexDispatchModel.turns.isEmpty
-            case .chatModel: !chatModelDispatchModel.turns.isEmpty
             case .workBuddy: !workBuddyCardModel.conversation.turns.isEmpty
             case .muse: !museChatModel.transcript.messages.isEmpty
             case .dsh: !dshChatModel.conversation.turns.isEmpty
@@ -1831,7 +1826,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 workBuddyModel: workBuddyCardModel,
                 codexDispatchModel: codexDispatchModel,
                 transcriptModel: transcriptModel,
-                chatModelDispatchModel: chatModelDispatchModel,
                 museChatModel: museChatModel,
                 dshChatModel: dshChatModel,
                 naviConversation: naviConversation,
@@ -1877,10 +1871,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return await self.sendCodexTask(prompt, attachments: attachments)
                 },
                 onChooseChatAttachments: { [weak self] source in self?.chooseChatAttachments(for: source) },
-                onSendChatModel: { [weak self] prompt in self?.sendChatModelMessage(prompt) ?? false },
-                onStopChatModel: { [weak self] in self?.stopChatModelReply() },
-                onNewChatModelConversation: { [weak self] in self?.resetChatModelConversation() },
-                onOpenChatModelSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .chatModel) },
                 onOpenMuseSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .muse) },
                 onOpenNaviSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .navi) },
                 onOpenPermissionSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .permissions) },
@@ -1943,7 +1933,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Binding(get: { self.dshChatModel.conversation.attachmentDraft }, set: { self.dshChatModel.conversation.attachmentDraft = $0 })
         case .navi:
             Binding(get: { self.naviConversation.model.attachmentDraft }, set: { self.naviConversation.model.attachmentDraft = $0 })
-        case .chatModel, .workBuddy, .muse: nil
+        case .workBuddy, .muse: nil
         }
     }
 
@@ -2061,75 +2051,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func sendChatModelMessage(_ prompt: String) -> Bool {
-        guard chatReplyTask == nil, let configuration = chatModelConfiguration else { return false }
-
-        let turn = ChatModelTurn(prompt: prompt)
-        let messages = chatModelDispatchModel.history + [.init(role: .user, content: prompt)]
-        if let previous = chatModelDispatchModel.turns.last, !previous.completed, previous.prompt == prompt {
-            chatModelDispatchModel.turns.removeLast()
-        }
-        chatModelDispatchModel.turns.append(turn)
-        setTranscript(.chatModel)
-        chatModelDispatchModel.isSending = true
-        chatModelDispatchModel.errorMessage = nil
-        chatReplyID = turn.id
-
-        let client = chatModelClient
-        chatReplyTask = Task { @MainActor [weak self] in
-            do {
-                let reply = try await client.stream(configuration: configuration, messages: messages) { [weak self] delta in
-                    await self?.appendChatModelDelta(delta, turnID: turn.id)
-                }
-                guard let self, self.chatReplyID == turn.id,
-                      let index = self.chatModelDispatchModel.turns.indices.last else { return }
-                self.chatModelDispatchModel.turns[index].reply = reply
-                self.chatModelDispatchModel.turns[index].completed = true
-                self.finishChatModelReply()
-            } catch {
-                guard let self, self.chatReplyID == turn.id else { return }
-                self.chatModelDispatchModel.errorMessage =
-                    (error as? ChatModelError)?.errorDescription ?? "模型回复中断，可以重试。"
-                self.finishChatModelReply()
-            }
-        }
-        return true
-    }
-
-    private func appendChatModelDelta(_ text: String, turnID: UUID) {
-        guard chatReplyID == turnID, let index = chatModelDispatchModel.turns.indices.last else { return }
-        chatModelDispatchModel.turns[index].reply += text
-    }
-
-    private func finishChatModelReply() {
-        chatReplyID = nil
-        chatReplyTask = nil
-        chatModelDispatchModel.isSending = false
-    }
-
-    private func stopChatModelReply() {
-        guard let chatReplyTask else { return }
-        chatReplyTask.cancel()
-        finishChatModelReply()
-    }
-
-    private func resetChatModelConversation() {
-        stopChatModelReply()
-        chatModelDispatchModel.turns = []
-        chatModelDispatchModel.errorMessage = nil
-        if transcriptModel.source == .chatModel { setTranscript(nil) }
-    }
-
-    private func refreshChatModelConfiguration() {
-        let configuration = ChatModelConfigurationStore().load()
-        guard configuration != chatModelConfiguration else { return }
-        resetChatModelConversation()
+    private func refreshSharedModelConfiguration() {
+        let configuration = SharedModelConfigurationStore().load()
+        guard configuration != sharedModelConfiguration else { return }
         if taskRecognitionTask != nil {
             cancelTaskRecognition()
             overlay.setTaskStatus(.idle)
         }
-        chatModelConfiguration = configuration
-        chatModelDispatchModel.modelName = configuration?.model
+        sharedModelConfiguration = configuration
     }
 
     private func terminateOtherInstances() {

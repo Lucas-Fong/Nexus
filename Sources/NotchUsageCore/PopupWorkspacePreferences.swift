@@ -48,7 +48,6 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
     public var museComposerEnabled: Bool
     public private(set) var dshChatEnabled: Bool
     public var naviComposerEnabled: Bool
-    public var chatModelComposerEnabled: Bool
     public var workBuddyStatusEnabled: Bool
     public var tickTickTasksEnabled: Bool
     public var tickTickTaskRange: TickTickTaskRange
@@ -90,7 +89,6 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         museComposerEnabled: Bool = false,
         dshChatEnabled: Bool = false,
         naviComposerEnabled: Bool = false,
-        chatModelComposerEnabled: Bool = true,
         workBuddyStatusEnabled: Bool = true,
         tickTickTasksEnabled: Bool = true,
         tickTickTaskRange: TickTickTaskRange = .today,
@@ -124,7 +122,6 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         self.museComposerEnabled = museComposerEnabled
         self.dshChatEnabled = dshChatEnabled
         self.naviComposerEnabled = naviComposerEnabled
-        self.chatModelComposerEnabled = chatModelComposerEnabled
         self.workBuddyStatusEnabled = workBuddyStatusEnabled
         self.tickTickTasksEnabled = tickTickTasksEnabled
         self.tickTickTaskRange = tickTickTaskRange
@@ -161,8 +158,6 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         case museComposerEnabled
         case dshChatEnabled
         case naviComposerEnabled
-        case chatModelComposerEnabled
-        case legacyDSHComposerEnabled = "dshComposerEnabled"
         case workBuddyStatusEnabled
         case tickTickTasksEnabled
         case tickTickTaskRange
@@ -207,8 +202,6 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         museComposerEnabled = try container.decodeIfPresent(Bool.self, forKey: .museComposerEnabled) ?? false
         dshChatEnabled = try container.decodeIfPresent(Bool.self, forKey: .dshChatEnabled) ?? false
         naviComposerEnabled = try container.decodeIfPresent(Bool.self, forKey: .naviComposerEnabled) ?? false
-        chatModelComposerEnabled = try container.decodeIfPresent(Bool.self, forKey: .chatModelComposerEnabled)
-            ?? container.decodeIfPresent(Bool.self, forKey: .legacyDSHComposerEnabled) ?? true
         workBuddyStatusEnabled = try container.decodeIfPresent(Bool.self, forKey: .workBuddyStatusEnabled) ?? true
         tickTickTasksEnabled = try container.decode(Bool.self, forKey: .tickTickTasksEnabled)
         let storedTaskRange = try? container.decode(TickTickTaskRange.self, forKey: .tickTickTaskRange)
@@ -229,6 +222,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         palette = (try? container.decode(WorkspacePalette.self, forKey: .palette)) ?? .classic
         let savedFontSizes = (try? container.decode([String: String].self, forKey: .fontSizes)) ?? [:]
         fontSizes = savedFontSizes.compactMapValues(WorkspaceFontSize.init(rawValue:))
+        fontSizes.removeValue(forKey: "chatModel")
         codexDefaultDirectoryPath = try container.decodeIfPresent(String.self, forKey: .codexDefaultDirectoryPath)
         codexDefaultModel = (try? container.decode(String.self, forKey: .codexDefaultModel))?.trimmingCharacters(in: .whitespacesAndNewlines)
         if codexDefaultModel == "" { codexDefaultModel = nil }
@@ -245,9 +239,10 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
             : try container.decodeIfPresent(String.self, forKey: .weComCalendarSourceID)
         weComCLICalendarSourceID = try container.decodeIfPresent(String.self, forKey: .weComCLICalendarSourceID)
         let storedLegacyOrder = (try? container.decode([String].self, forKey: .applicationOrder)) ?? []
+        // In applicationOrder only, "dsh" referred to the retired model tab, not DeepSeek Harness.
         let legacyOrder = storedLegacyOrder
-            .map { $0 == "dsh" ? "chatModel" : $0 }
-            .completingOrder(with: ["codex", "chatModel", "workBuddy", "tickTick", "notion", "muse"])
+            .filter { $0 != "dsh" && $0 != "chatModel" }
+            .completingOrder(with: ["codex", "workBuddy", "tickTick", "notion", "muse"])
         let storedConversations = try? container.decode([String].self, forKey: .conversationOrder)
         conversationOrder = (storedConversations ?? legacyOrder)
             .compactMap(WorkspaceTranscriptSource.init(rawValue:))
@@ -278,7 +273,6 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         try container.encode(museComposerEnabled, forKey: .museComposerEnabled)
         try container.encode(dshChatEnabled, forKey: .dshChatEnabled)
         try container.encode(naviComposerEnabled, forKey: .naviComposerEnabled)
-        try container.encode(chatModelComposerEnabled, forKey: .chatModelComposerEnabled)
         try container.encode(workBuddyStatusEnabled, forKey: .workBuddyStatusEnabled)
         try container.encode(tickTickTasksEnabled, forKey: .tickTickTasksEnabled)
         try container.encode(tickTickTaskRange, forKey: .tickTickTaskRange)

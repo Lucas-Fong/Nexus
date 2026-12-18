@@ -1,3 +1,4 @@
+import Foundation
 import CoreGraphics
 import NotchUsageCore
 
@@ -45,7 +46,7 @@ enum NotchCardLayoutTests {
         }
         TestCase.run("日历下的速记、笔记和会议纪要只占一行") {
             let preferences = PopupWorkspacePreferences(
-                codexUsageEnabled: false, chatModelComposerEnabled: false, workBuddyStatusEnabled: false,
+                codexUsageEnabled: false, workBuddyStatusEnabled: false,
                 tickTickTasksEnabled: false, notesProvider: .feishu, calendarEnabled: true
             )
             let layout = NotchCardLayout.resolve(
@@ -78,7 +79,7 @@ enum NotchCardLayoutTests {
         TestCase.run("隐藏 Codex 输入区会收紧卡片但保留底部 Notion 操作") {
             hiddenCodexComposerUsesCompactSummaryLayout()
         }
-        runChatModel()
+        runSharedModelLayout()
         TestCase.run("unconfigured TickTick keeps its input without showing connection guidance") {
             unconfiguredTickTickKeepsItsInputWithoutConnectionGuidance()
         }
@@ -104,7 +105,6 @@ enum NotchCardLayoutTests {
                     codexUsageEnabled: source == .codex,
                     dshChatEnabled: source == .dsh,
                     naviComposerEnabled: source == .navi,
-                    chatModelComposerEnabled: false,
                     workBuddyStatusEnabled: false
                 )
                 preferences.museComposerEnabled = false
@@ -135,14 +135,23 @@ enum NotchCardLayoutTests {
         }
     }
 
-    static func runChatModel() {
-        TestCase.run("仅开启对话模型时仍保留一个完整 AI 对话区") {
-            chatModelComposerReservesAnIndependentCardSection()
+    static func runSharedModelLayout() {
+        TestCase.run("仅开启待办识别不会在工作台预留对话区") {
+            let data = Data("""
+            {"codexUsageEnabled":false,"workBuddyStatusEnabled":false,"tickTickTasksEnabled":false,
+             "quickAddEnabled":false,"appearance":"system","chatModelComposerEnabled":true,
+             "conversationOrder":["chatModel","workBuddy","codex"]}
+            """.utf8)
+            let settings = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: data)
+            TestCase.expectEqual(settings.pasteRouting.tasks, true)
+            TestCase.expectEqual(settings.visibleConversationSources, [])
+            let layout = NotchCardLayout.resolve(preferences: settings, taskCount: 0, hasTickTickMessage: false)
+            TestCase.expectEqual(layout.contentSections, [.quickCapture])
         }
     }
 
     private static func hidingQuickAddPreservesBottomSpacing() {
-        var preferences = PopupWorkspacePreferences(chatModelComposerEnabled: false, workBuddyStatusEnabled: false)
+        var preferences = PopupWorkspacePreferences(workBuddyStatusEnabled: false)
         for taskCount in [0, 1, 3] {
             preferences.quickAddEnabled = true
             let expanded = NotchCardLayout.resolve(preferences: preferences, taskCount: taskCount, hasTickTickMessage: false)
@@ -155,7 +164,7 @@ enum NotchCardLayoutTests {
     }
 
     private static func singleCodexCardReservesSpaceForActions() {
-        var preferences = PopupWorkspacePreferences(chatModelComposerEnabled: false, workBuddyStatusEnabled: false, quickAddEnabled: false)
+        var preferences = PopupWorkspacePreferences(workBuddyStatusEnabled: false, quickAddEnabled: false)
         let empty = NotchCardLayout.resolve(preferences: preferences, taskCount: 1, hasTickTickMessage: false)
         preferences.codexComposerEnabled = false
         let hidden = NotchCardLayout.resolve(preferences: preferences, taskCount: 1, hasTickTickMessage: false)
@@ -164,7 +173,7 @@ enum NotchCardLayoutTests {
     }
 
     private static func hiddenQuickAddReservesNativeFooterHeight() {
-        let preferences = PopupWorkspacePreferences(chatModelComposerEnabled: false, workBuddyStatusEnabled: false, quickAddEnabled: false)
+        let preferences = PopupWorkspacePreferences(workBuddyStatusEnabled: false, quickAddEnabled: false)
         let layout = NotchCardLayout.resolve(preferences: preferences, taskCount: 1, hasTickTickMessage: false)
         // Header and padding 52, AI 91, task 36, quick actions 28, and two dividers 34.
         TestCase.expectEqual(layout.cardHeight, 241)
@@ -173,7 +182,7 @@ enum NotchCardLayoutTests {
 
     private static func multipleAIConversationsShareOneSectionHeight() {
         var preferences = PopupWorkspacePreferences(
-            museComposerEnabled: true, chatModelComposerEnabled: false, tickTickTasksEnabled: false
+            museComposerEnabled: true, tickTickTasksEnabled: false
         )
         let threeTabs = NotchCardLayout.resolve(
             preferences: preferences, taskCount: 0, hasTickTickMessage: false
@@ -187,7 +196,7 @@ enum NotchCardLayoutTests {
     }
 
     private static func groupedAIConversationsFollowWorkspaceOrder() {
-        var preferences = PopupWorkspacePreferences(museComposerEnabled: true, chatModelComposerEnabled: false)
+        var preferences = PopupWorkspacePreferences(museComposerEnabled: true)
         preferences.moveSection(.tickTick, by: -1)
         preferences.moveConversation(.muse, by: -3)
 
@@ -238,7 +247,6 @@ enum NotchCardLayoutTests {
     private static func quickCaptureCanBeTheOnlySection() {
         let preferences = PopupWorkspacePreferences(
             codexUsageEnabled: false,
-            chatModelComposerEnabled: false,
             workBuddyStatusEnabled: false,
             tickTickTasksEnabled: false
         )
@@ -339,9 +347,9 @@ enum NotchCardLayoutTests {
     }
 
     private static func compactCodexSummaryReservesBottomActions() {
-        let noTickTick = PopupWorkspacePreferences(chatModelComposerEnabled: false, workBuddyStatusEnabled: false, tickTickTasksEnabled: false, quickAddEnabled: true)
-        let noCodex = PopupWorkspacePreferences(codexUsageEnabled: false, chatModelComposerEnabled: false, workBuddyStatusEnabled: false)
-        let fourTasks = PopupWorkspacePreferences(chatModelComposerEnabled: false, workBuddyStatusEnabled: false)
+        let noTickTick = PopupWorkspacePreferences(workBuddyStatusEnabled: false, tickTickTasksEnabled: false, quickAddEnabled: true)
+        let noCodex = PopupWorkspacePreferences(codexUsageEnabled: false, workBuddyStatusEnabled: false)
+        let fourTasks = PopupWorkspacePreferences(workBuddyStatusEnabled: false)
 
         TestCase.expectEqual(noTickTick.showsQuickAdd, false)
         TestCase.expectEqual(
@@ -361,7 +369,6 @@ enum NotchCardLayoutTests {
     private static func hiddenCodexComposerUsesCompactSummaryLayout() {
         let preferences = PopupWorkspacePreferences(
             codexComposerEnabled: false,
-            chatModelComposerEnabled: false,
             workBuddyStatusEnabled: false,
             tickTickTasksEnabled: false
         )
@@ -373,7 +380,7 @@ enum NotchCardLayoutTests {
     }
 
     private static func unconfiguredTickTickKeepsItsInputWithoutConnectionGuidance() {
-        let preferences = PopupWorkspacePreferences(chatModelComposerEnabled: false, workBuddyStatusEnabled: false, quickAddEnabled: true)
+        let preferences = PopupWorkspacePreferences(workBuddyStatusEnabled: false, quickAddEnabled: true)
         let layout = NotchCardLayout.resolve(
             preferences: preferences,
             taskCount: 0,
@@ -388,13 +395,11 @@ enum NotchCardLayoutTests {
     private static func workBuddyChatCanBeShownOrHiddenIndependently() {
         let visible = PopupWorkspacePreferences(
             codexUsageEnabled: false,
-            chatModelComposerEnabled: false,
             workBuddyStatusEnabled: true,
             tickTickTasksEnabled: false
         )
         let hidden = PopupWorkspacePreferences(
             codexUsageEnabled: false,
-            chatModelComposerEnabled: false,
             workBuddyStatusEnabled: false,
             tickTickTasksEnabled: false
         )
@@ -440,30 +445,5 @@ enum NotchCardLayoutTests {
             preferences: preferences, taskCount: 1, hasTickTickMessage: false, collectionStatusRowCount: 1
         )
         TestCase.expectEqual(withoutNotesWithStatus.cardHeight, withoutNotes.cardHeight + 26)
-    }
-
-    private static func chatModelComposerReservesAnIndependentCardSection() {
-        let hidden = PopupWorkspacePreferences(
-            codexUsageEnabled: false,
-            chatModelComposerEnabled: false,
-            workBuddyStatusEnabled: false,
-            tickTickTasksEnabled: false
-        )
-        let visible = PopupWorkspacePreferences(
-            codexUsageEnabled: false,
-            chatModelComposerEnabled: true,
-            workBuddyStatusEnabled: false,
-            tickTickTasksEnabled: false
-        )
-
-        let hiddenLayout = NotchCardLayout.resolve(preferences: hidden, taskCount: 0, hasTickTickMessage: false)
-        let visibleLayout = NotchCardLayout.resolve(preferences: visible, taskCount: 0, hasTickTickMessage: false)
-
-        TestCase.expectEqual(hiddenLayout.contentSections, [.quickCapture])
-        TestCase.expectEqual(visibleLayout.showsCard, true)
-        TestCase.expectEqual(
-            visibleLayout.cardHeight,
-            188
-        )
     }
 }

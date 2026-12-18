@@ -23,14 +23,13 @@ public enum WorkspaceFontSize: String, CaseIterable, Codable, Sendable {
 }
 
 public enum WorkspaceFontApplication: String, CaseIterable, Identifiable, Sendable {
-    case codex, chatModel, workBuddy, muse, dsh, navi, tickTick, calendar, notion, cubox
+    case codex, workBuddy, muse, dsh, navi, tickTick, calendar, notion, cubox
 
     public var id: Self { self }
 
     public var settingsSection: PopupWorkspaceSettingsSection {
         switch self {
         case .codex: .codex
-        case .chatModel: .chatModel
         case .workBuddy: .workBuddy
         case .muse: .muse
         case .dsh: .dsh
