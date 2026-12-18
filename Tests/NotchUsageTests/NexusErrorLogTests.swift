@@ -4,6 +4,49 @@ import NotchUsageCore
 @MainActor
 enum NexusErrorLogTests {
     static func run() {
+        TestCase.run("错误预览：只保留最近五条错误，按记录顺序倒排，过程事件不挤占名额") {
+            let log = NexusErrorLog(now: { Date(timeIntervalSince1970: 0) })
+            log.record(.webCaptureStarted)
+            TestCase.expectEqual(log.recentErrors, [])
+
+            log.record(.webCaptureFailed)
+            log.record(.picGoImageUploadFailed)
+            log.record(.notionCollectionWriteFailed)
+            log.record(.webCaptureSucceeded)
+            log.record(.codexDispatchFailed)
+            log.record(.codexDispatchFailed)
+            log.record(.errorLogExportFailed)
+            for _ in 0..<100 { log.record(.webCaptureSucceeded) }
+
+            let recent = log.recentErrors
+            TestCase.expectEqual(recent.map(\.message), [
+                "错误日志文件导出失败", "Codex 任务派发失败", "Codex 任务派发失败",
+                "Notion 收藏正文写入失败", "PicGo 原图转存失败"
+            ])
+            TestCase.expectEqual(Set(recent.map(\.id)).count, 5)
+            TestCase.expectEqual(log.exportText().contains("Codex 任务派发失败"), false)
+        }
+
+        TestCase.run("错误预览：使用任务编号和分类原因，排除标题、链接和动态权限文本") {
+            let date = Date(timeIntervalSince1970: 1234)
+            let log = NexusErrorLog(now: { date })
+            let task = log.beginCollectionTask(sourceURL: URL(string: "https://example.com/private?token=secret")!)
+            log.record(.notionSchemaCheckFailed, task: task, title: "private title",
+                       detail: .notionSchemaCheckFailure(.unauthorized))
+            log.record(.feishuCollectionWriteFailed, task: task, detail: .feishuWriteFailure(
+                .missingScopes(operation: "private operation", scopes: ["private scope"], suggested: "private suggestion")
+            ))
+            log.finish(task, outcome: .savedLinkOnly)
+
+            let recent = log.recentErrors
+            TestCase.expectEqual(recent.count, 2)
+            TestCase.expectEqual(recent.last?.occurredAt, date)
+            TestCase.expectEqual(recent.last?.taskIdentifier, task.identifier)
+            TestCase.expectEqual(recent.last?.failureReason, "Notion 授权失效（401）")
+            TestCase.expectEqual(recent.first?.failureReason, "飞书应用缺少 API 权限（99991672）")
+            TestCase.expectEqual(String(describing: recent).contains("private"), false)
+        }
+
         TestCase.run("错误日志：空运行导出可读说明") {
             let log = NexusErrorLog()
             let text = log.exportText(now: Date(timeIntervalSince1970: 0))

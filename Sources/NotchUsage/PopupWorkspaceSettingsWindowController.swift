@@ -172,6 +172,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
         notionMeetingNotesConfigurationStore: any NotionMeetingNotesConfigurationStoring,
         notionQuickCaptureConfigurationStore: any NotionMeetingNotesConfigurationStoring,
         onDisconnect: @escaping () -> Void,
+        errorLog: NexusErrorLog,
         onDownloadErrorLog: @escaping () -> Void,
         onQuit: @escaping () -> Void
     ) {
@@ -210,6 +211,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
             notionMeetingNotesConfigurationStore: notionMeetingNotesConfigurationStore,
             notionQuickCaptureConfigurationStore: notionQuickCaptureConfigurationStore,
             onDisconnect: onDisconnect,
+            errorLog: errorLog,
             onDownloadErrorLog: onDownloadErrorLog,
             onQuit: onQuit
         )
@@ -284,6 +286,7 @@ private struct PopupWorkspaceSettingsView: View {
     let notionMeetingNotesConfigurationStore: any NotionMeetingNotesConfigurationStoring
     let notionQuickCaptureConfigurationStore: any NotionMeetingNotesConfigurationStoring
     let onDisconnect: () -> Void
+    let errorLog: NexusErrorLog
     let onDownloadErrorLog: () -> Void
     let onQuit: () -> Void
 
@@ -797,19 +800,7 @@ private struct PopupWorkspaceSettingsView: View {
     private var supportSection: some View {
         VStack(alignment: .leading, spacing: 18) {
             NexusUpdateSettingsView()
-            GroupBox("错误日志") {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("导出当前运行期间最近 100 条已分类错误，便于排查收藏、图床、Notion 与 Codex 派发问题。")
-                        .font(.body)
-                    Text("日志不包含 Token、Cookie、网页正文、完整链接或系统原始日志；不会自动上传。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Button("下载错误日志…", action: onDownloadErrorLog)
-                        .buttonStyle(.borderedProminent)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 4)
-            }
+            NexusErrorLogSettingsView(log: errorLog, onDownload: onDownloadErrorLog)
         }
     }
 

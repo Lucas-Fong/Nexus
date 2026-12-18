@@ -716,6 +716,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onDisconnect: { [weak self] in
                 self?.disconnectTickTick()
             },
+            errorLog: errorLog,
             onDownloadErrorLog: { [weak self] in
                 self?.downloadErrorLog()
             },
