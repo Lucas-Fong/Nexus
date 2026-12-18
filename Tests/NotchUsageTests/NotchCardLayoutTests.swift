@@ -70,6 +70,9 @@ enum NotchCardLayoutTests {
         TestCase.run("滴答清单居首时用标题行填满刘海两侧并保护任务控件") {
             tickTickHeaderUsesSafeSpaceBesideNotch()
         }
+        TestCase.run("添加日程入口跟随工作台标题，收起空任务区后仍可用") {
+            calendarAddButtonFollowsHeader()
+        }
         TestCase.run("日历同步时间和标题同一行并避开刘海") {
             calendarSyncTimeFitsBesideNotch()
         }
@@ -310,6 +313,44 @@ enum NotchCardLayoutTests {
         )
     }
 
+    private static func calendarAddButtonFollowsHeader() {
+        var tasksFirst = PopupWorkspacePreferences(
+            codexUsageEnabled: false, workBuddyStatusEnabled: false, quickAddEnabled: false,
+            calendarEnabled: true, calendarProviders: [.weComCLI]
+        )
+        tasksFirst.setFontSize(.large, for: .calendar)
+        var calendarFirst = tasksFirst
+        calendarFirst.moveSection(.calendar, relativeTo: .tickTick, after: false)
+
+        for eventCount in [0, 4] {
+            let leading = NotchCardLayout.resolve(
+                preferences: calendarFirst, taskCount: 0, hasTickTickMessage: false, calendarEventCount: eventCount
+            )
+            TestCase.expectEqual(leading.headerSection, .calendar)
+            TestCase.expectEqual(leading.showsCalendarAddInList, false)
+
+            // 滴答清单仍占用标题，即使日历已是正文第一个区块。
+            let collapsed = NotchCardLayout.resolve(
+                preferences: tasksFirst, taskCount: 0, hasTickTickMessage: false, calendarEventCount: eventCount
+            )
+            TestCase.expectEqual(collapsed.headerSection, .tickTick)
+            TestCase.expectEqual(collapsed.contentSections.first, .calendar)
+            TestCase.expectEqual(collapsed.showsCalendarAddInList, true)
+            TestCase.expectEqual(collapsed.cardHeight, leading.cardHeight)
+
+            let populated = NotchCardLayout.resolve(
+                preferences: tasksFirst, taskCount: 1, hasTickTickMessage: false, calendarEventCount: eventCount
+            )
+            TestCase.expectEqual(populated.contentSections.first, .tickTick)
+            TestCase.expectEqual(populated.showsCalendarAddInList, true)
+        }
+
+        calendarFirst.calendarEnabled = false
+        let hidden = NotchCardLayout.resolve(preferences: calendarFirst, taskCount: 0, hasTickTickMessage: false)
+        TestCase.expectEqual(hidden.headerSection, .tickTick)
+        TestCase.expectEqual(hidden.showsCalendarAddInList, false)
+    }
+
     private static func calendarSyncTimeFitsBesideNotch() {
         let screen = CGRect(x: 0, y: 0, width: 1470, height: 956)
         let right = CGRect(x: 825, y: 924, width: 645, height: 32)
@@ -323,7 +364,15 @@ enum NotchCardLayoutTests {
             )
         }
 
+        let titleAndButton = 2 * WorkspaceFontSize.large.points(13)
+            + NotchCardLayout.headerTitleSpacing + NotchCardLayout.headerActionWidth
+        let withSyncTime = titleAndButton + NotchCardLayout.headerTitleSpacing + 30
+        TestCase.expectEqual(NotchCardLayout.titleWidth(for: .calendar) >= titleAndButton, true)
+        TestCase.expectEqual(NotchCardLayout.titleWidth(for: .calendar, reservesCalendarSyncTime: true) >= withSyncTime, true)
+        TestCase.expectEqual(inset(leftEdge: 620, reservesSyncTime: false), 32)
+        TestCase.expectEqual(inset(leftEdge: 621, reservesSyncTime: false), 0)
         TestCase.expectEqual(inset(leftEdge: 646, reservesSyncTime: true), 0)
+        TestCase.expectEqual(inset(leftEdge: 645, reservesSyncTime: true), 0)
         TestCase.expectEqual(inset(leftEdge: 644, reservesSyncTime: true), 32)
         TestCase.expectEqual(inset(leftEdge: 644, reservesSyncTime: false), 0)
     }

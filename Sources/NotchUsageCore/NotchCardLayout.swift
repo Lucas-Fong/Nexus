@@ -12,8 +12,10 @@ public struct NotchCardLayout: Equatable, Sendable {
     public static let composerInputWidth = cardWidth - (contentPadding * 2) - composerSpacing - composerActionWidth
     public static let cardSectionSpacing: CGFloat = 8
     public static let headerHeight: CGFloat = 20
+    public static let headerTitleSpacing: CGFloat = 4
     public static let headerWideTitleWidth: CGFloat = 84
     public static let headerTitleWidth: CGFloat = 64
+    // 大字号下为「日历」、添加按钮、两处间距和紧凑的同步时间分别预留 30、20、8、30 pt。
     public static let headerCalendarTitleWidth: CGFloat = 88
     public static let headerActionWidth: CGFloat = 20
     public static let headerStatusSize: CGFloat = 8
@@ -41,7 +43,12 @@ public struct NotchCardLayout: Equatable, Sendable {
     public let taskViewportHeight: CGFloat
     public let cardHeight: CGFloat
     public let showsCard: Bool
+    public let headerSection: WorkspaceCardSection?
     public let contentSections: [WorkspaceCardSection]
+
+    public var showsCalendarAddInList: Bool {
+        headerSection != .calendar && contentSections.contains(.calendar)
+    }
 
     public static func titleWidth(for section: WorkspaceCardSection, reservesCalendarSyncTime: Bool = false) -> CGFloat {
         switch section {
@@ -82,7 +89,7 @@ public struct NotchCardLayout: Equatable, Sendable {
         let preferences = preferences.normalized
         let sections = preferences.workspaceCardSections
         guard preferences.workspaceEntryMode != .disabled, !sections.isEmpty else {
-            return NotchCardLayout(taskViewportHeight: 0, cardHeight: 0, showsCard: false, contentSections: [])
+            return NotchCardLayout(taskViewportHeight: 0, cardHeight: 0, showsCard: false, headerSection: nil, contentSections: [])
         }
 
         let rendersTickTickContent = preferences.tickTickTasksEnabled && showsTickTickContent
@@ -125,6 +132,7 @@ public struct NotchCardLayout: Equatable, Sendable {
             taskViewportHeight: taskViewportHeight,
             cardHeight: cardHeight,
             showsCard: true,
+            headerSection: sections.first,
             contentSections: contentSections
         )
     }

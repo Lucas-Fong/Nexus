@@ -385,9 +385,10 @@ struct UsageCardView: View {
     }
 
     private var mainCard: some View {
-        let sections = cardLayout.contentSections
+        let layout = cardLayout
+        let sections = layout.contentSections
         return VStack(alignment: .leading, spacing: NotchCardLayout.cardSectionSpacing) {
-            if let first = preferences.workspaceCardSections.first {
+            if let first = layout.headerSection {
                 workspaceHeader(first)
             }
             ForEach(sections, id: \.self) { section in
@@ -397,7 +398,7 @@ struct UsageCardView: View {
                 switch section {
                 case .aiChat: aiChatSection
                 case .tickTick: tickTickSection
-                case .calendar: calendarSection
+                case .calendar: calendarSection(showsAddButton: layout.showsCalendarAddInList)
                 case .quickCapture: quickCaptureSection
                 }
             }
@@ -406,7 +407,7 @@ struct UsageCardView: View {
         .foregroundStyle(cardForeground)
         .padding(NotchCardLayout.contentPadding)
         .padding(.top, model.topInset)
-        .frame(width: NotchCardLayout.cardWidth, height: cardLayout.cardHeight + model.topInset, alignment: .topLeading)
+        .frame(width: NotchCardLayout.cardWidth, height: layout.cardHeight + model.topInset, alignment: .topLeading)
         .background(cardBackground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -432,11 +433,14 @@ struct UsageCardView: View {
         }
         let reservesCalendarSyncTime = preferences.activeCalendarProviders.contains(.weComCLI)
         return HStack {
-            HStack(spacing: 4) {
+            HStack(spacing: NotchCardLayout.headerTitleSpacing) {
                 Text(title)
                     .font(fontSize == .standard ? .headline : .system(size: fontSize.points(13), weight: .semibold))
                     .fixedSize(horizontal: true, vertical: false)
                     .accessibilityAddTraits(.isHeader)
+                if section == .calendar {
+                    calendarAddButton(inHeader: true)
+                }
                 if section == .tickTick, showsTickTickContent, tickTickSnapshot != nil {
                     Text("\(visibleTickTickTasks.count) 项")
                         .font(.system(size: fontSize.points(11)))
@@ -446,18 +450,7 @@ struct UsageCardView: View {
                 }
                 if section == .calendar, reservesCalendarSyncTime,
                    let updated = weComCLICalendarModel.lastSyncedAt {
-                    let time = updated.formatted(date: .omitted, time: .shortened)
-                    ViewThatFits(in: .horizontal) {
-                        Text("同步 \(time)")
-                            .fixedSize(horizontal: true, vertical: false)
-                        Text(time)
-                            .minimumScaleFactor(0.75)
-                    }
-                    .font(.system(size: fontSize.points(9)))
-                    .foregroundStyle(weComCLICalendarModel.message == nil ? Color.secondary : Color.orange)
-                    .lineLimit(1)
-                    .accessibilityLabel("上次同步 \(time)")
-                    .help(cliCalendarStatus.detail)
+                    calendarSyncTime(updated)
                 }
             }
             .frame(
@@ -488,6 +481,23 @@ struct UsageCardView: View {
             }
         }
         .frame(height: NotchCardLayout.headerHeight)
+    }
+
+    private func calendarSyncTime(_ updated: Date) -> some View {
+        let time = updated.formatted(date: .omitted, time: .shortened)
+        let calendar = Calendar.current
+        let compactTime = String(format: "%02d:%02d", calendar.component(.hour, from: updated),
+                                 calendar.component(.minute, from: updated))
+        return ViewThatFits(in: .horizontal) {
+            Text("同步 \(time)").fixedSize(horizontal: true, vertical: false)
+            Text(time).fixedSize(horizontal: true, vertical: false)
+            Text(compactTime).minimumScaleFactor(0.75)
+        }
+        .font(.system(size: calendarFontSize.points(9)))
+        .foregroundStyle(weComCLICalendarModel.message == nil ? Color.secondary : Color.orange)
+        .lineLimit(1)
+        .accessibilityLabel("上次同步 \(time)")
+        .help(cliCalendarStatus.detail)
     }
 
     private var workspaceStatusIndicator: some View {
@@ -537,7 +547,7 @@ struct UsageCardView: View {
         .accessibilityLabel("打开 Nexus 配置")
     }
 
-    private var calendarSection: some View {
+    private func calendarSection(showsAddButton: Bool) -> some View {
         let agenda = calendarAgenda
         let rowHeight = NotchCardLayout.calendarRowHeight(fontSize: calendarFontSize)
         return HStack(alignment: .top, spacing: 6) {
@@ -551,32 +561,39 @@ struct UsageCardView: View {
             } else {
                 calendarEmptyRow.frame(height: rowHeight)
             }
-            Button {
-                onActionTriggered()
-                CalendarEventCreationWindow.shared.show(
-                    model: localCalendarModel, appearance: preferences.appearance, palette: preferences.palette,
-                    openCalendarSettings: onOpenCalendarSettings, openPermissions: onOpenPermissionSettings
-                )
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "calendar.badge.plus")
-                        .font(.system(size: calendarFontSize.points(14), weight: .medium))
-                    if agenda.days.isEmpty {
-                        Text("添加日程").font(.system(size: calendarFontSize.points(11), weight: .medium))
-                    }
-                }
-                .padding(.horizontal, 6)
-                .frame(height: 26)
-                .foregroundStyle(workspaceAccent)
-                .background(workspaceAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
-                .contentShape(Rectangle())
+            if showsAddButton {
+                calendarAddButton(inHeader: false, showsTitle: agenda.days.isEmpty)
+                    .frame(height: rowHeight)
             }
-            .buttonStyle(.plain)
-            .fixedSize()
-            .frame(height: rowHeight)
-            .help("添加日程")
-            .accessibilityLabel("添加日程")
         }
+    }
+
+    private func calendarAddButton(inHeader: Bool, showsTitle: Bool = false) -> some View {
+        Button {
+            onActionTriggered()
+            CalendarEventCreationWindow.shared.show(
+                model: localCalendarModel, appearance: preferences.appearance, palette: preferences.palette,
+                openCalendarSettings: onOpenCalendarSettings, openPermissions: onOpenPermissionSettings
+            )
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "calendar.badge.plus")
+                    .font(.system(size: calendarFontSize.points(inHeader ? 12 : 14), weight: .medium))
+                if showsTitle {
+                    Text("添加日程").font(.system(size: calendarFontSize.points(11), weight: .medium))
+                }
+            }
+            .padding(.horizontal, inHeader ? 0 : 6)
+            .frame(width: inHeader ? NotchCardLayout.headerActionWidth : nil,
+                   height: inHeader ? NotchCardLayout.headerHeight : 26)
+            .foregroundStyle(workspaceAccent)
+            .background(workspaceAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: inHeader ? 5 : 7))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help("添加日程")
+        .accessibilityLabel("添加日程")
     }
 
     @ViewBuilder
