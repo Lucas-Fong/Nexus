@@ -160,6 +160,25 @@ final class WeComCalendarModel: ObservableObject {
         }
     }
 
+    func reply(to event: WorkspaceCalendarEvent, with choice: WorkspaceCalendarEvent.ParticipationStatus,
+               sourceID: String) async throws {
+        guard currentSourceID == sourceID, hasSavedConnection, let credential else {
+            throw WeComCalendarReplyError.unavailable
+        }
+        defer {
+            if currentSourceID == sourceID, self.credential?.account == credential.account {
+                cancelRefresh()
+                refresh(sourceID: sourceID, force: true)
+            }
+        }
+        try await client.reply(to: event, with: choice, credential: credential, sourceID: sourceID)
+        if currentSourceID == sourceID, self.credential?.account == credential.account,
+           let index = events.firstIndex(where: { $0.calDAVInvitation == event.calDAVInvitation && $0.start == event.start }) {
+            events[index].participationStatus = choice
+            try? credentialStore.saveAgenda(events, for: credential.account, sourceID: sourceID, fetchedAt: lastSyncedAt ?? .now)
+        }
+    }
+
     func disconnect() -> Bool {
         do {
             try credentialStore.clear()

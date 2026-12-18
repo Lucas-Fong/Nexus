@@ -1852,10 +1852,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let localCalendarItemID = provider != .local ? self.localCalendarModel.matchingCalendarItemID(
                         for: event, sourceIDs: self.workspacePreferences.localCalendarSourceIDs
                     ) : nil
+                    let invitationReply: CalendarInvitationReply?
+                    if provider == .weCom, event.calDAVInvitation != nil,
+                       let sourceID = self.workspacePreferences.weComCalendarSourceID {
+                        invitationReply = { [weak self] response in
+                            guard let self, self.workspacePreferences.calendarProvider == .weCom,
+                                  self.workspacePreferences.weComCalendarSourceID == sourceID else {
+                                throw WeComCalendarReplyError.unavailable
+                            }
+                            try await self.weComCalendarModel.reply(to: event, with: response, sourceID: sourceID)
+                        }
+                    } else {
+                        invitationReply = nil
+                    }
                     self.calendarEventWindow.show(
                         event, provider: provider, appearance: self.workspacePreferences.appearance,
                         localCalendarItemID: localCalendarItemID,
                         notesProvider: self.workspacePreferences.notesProvider,
+                        onReply: invitationReply,
                         onCreateNotionMeetingRecord: { [weak self] in
                             self?.launchNotionMeetingRecord(calendarContext: .init(event: event, provider: provider))
                         },

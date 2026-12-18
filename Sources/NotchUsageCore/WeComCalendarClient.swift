@@ -23,6 +23,18 @@ public enum WeComCalendarError: LocalizedError {
     }
 }
 
+package enum WeComCalendarReplyError: LocalizedError {
+    case unavailable, invitationChanged, unconfirmed
+
+    package var errorDescription: String? {
+        switch self {
+        case .unavailable: "这条邀请暂时无法在 Nexus 回复，请在企业微信里处理。"
+        case .invitationChanged: "邀请状态已变化，请刷新日历后再查看。"
+        case .unconfirmed: "暂时无法确认企微是否收到回复，请刷新日历核对。"
+        }
+    }
+}
+
 public struct WeComCalendarSource: Identifiable, Codable, Sendable {
     public let id: String
     public let title: String
@@ -46,8 +58,6 @@ public actor WeComCalendarClient {
     private struct CalendarDocuments {
         let inline: [String]
         let resources: [CalendarResource: String]
-
-        var texts: [String] { inline + Array(resources.values) }
     }
     private var resourceCache: [CalendarResource: String] = [:]
 
@@ -117,10 +127,62 @@ public actor WeComCalendarClient {
         return Self.decodeEvents(documents, in: now..<end, timeZone: calendar.timeZone, attendeeAccount: credential.account)
     }
 
+    package func reply(
+        to event: WorkspaceCalendarEvent, with choice: WorkspaceCalendarEvent.ParticipationStatus,
+        credential: WeComCalendarCredential, sourceID: String, timeZone: TimeZone = .current
+    ) async throws {
+        guard event.participationStatus == .needsAction, choice != .needsAction,
+              let invitation = event.calDAVInvitation, let source = URL(string: sourceID),
+              Self.isServiceURL(source), Self.isServiceURL(invitation.resourceURL),
+              invitation.resourceURL.pathExtension.lowercased() == "ics",
+              let sourcePath = Self.collectionPath(of: source),
+              Self.collectionPath(of: invitation.resourceURL.deletingLastPathComponent()) == sourcePath
+        else { throw WeComCalendarReplyError.unavailable }
+        let url = invitation.resourceURL
+        let session = makeSession()
+        defer { session.invalidateAndCancel() }
+        let (_, options) = try await response(session, credential, url: url, verb: "OPTIONS")
+        let features = options.value(forHTTPHeaderField: "DAV")?.split(separator: ",").map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        } ?? []
+        guard options.url == url, features.contains("calendar-auto-schedule") else { throw WeComCalendarReplyError.unavailable }
+        let (data, current) = try await response(session, credential, url: url, verb: "GET")
+        guard current.statusCode == 200, current.url == url, let text = String(data: data, encoding: .utf8),
+              let etag = current.value(forHTTPHeaderField: "ETag"), etag.hasPrefix("\""), etag.hasSuffix("\"")
+        else { throw WeComCalendarReplyError.unavailable }
+        let payload = try WorkspaceCalendarEvent.calDAVReplyPayload(
+            in: text, for: event, response: choice, attendeeAccount: credential.account, timeZone: timeZone
+        )
+        let update = try? await response(session, credential, url: url, verb: "PUT", body: payload,
+                                         contentType: "text/calendar; charset=utf-8", ifMatch: etag)
+        if update?.1.statusCode == 412 { throw WeComCalendarReplyError.invitationChanged }
+        if [401, 403, 405].contains(update?.1.statusCode ?? 0) { throw WeComCalendarReplyError.unavailable }
+        // A lost write response may still have been applied. Read back without resending the reply.
+        for attempt in 0..<2 {
+            if attempt != 0 { try await Task.sleep(for: .milliseconds(500)) }
+            if let (latest, check) = try? await response(session, credential, url: url, verb: "GET"),
+               check.statusCode == 200, check.url == url, let text = String(data: latest, encoding: .utf8),
+               WorkspaceCalendarEvent.calDAVReplyStatus(in: text, for: event, attendeeAccount: credential.account,
+                                                        timeZone: timeZone) == choice {
+                resourceCache = resourceCache.filter { $0.key.url != url }
+                return
+            }
+        }
+        throw WeComCalendarReplyError.unconfirmed
+    }
+
+    private static func collectionPath(of url: URL) -> String? {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
+
     private static func decodeEvents(
         _ documents: CalendarDocuments, in interval: Range<Date>, timeZone: TimeZone, attendeeAccount: String
     ) -> [WorkspaceCalendarEvent] {
-        let events = WorkspaceCalendarEvent.parse(documents.texts, in: interval, timeZone: timeZone, attendeeAccount: attendeeAccount)
+        let resources = documents.resources.map { (text: $0.value, resourceURL: Optional($0.key.url)) }
+        let inline = documents.inline.map { (text: $0, resourceURL: Optional<URL>.none) }
+        let events = WorkspaceCalendarEvent.parseCalDAV(resources + inline, in: interval, timeZone: timeZone,
+                                                       attendeeAccount: attendeeAccount)
         return WorkspaceCalendarEvent.upcoming(in: events.filter { $0.start < interval.upperBound }, now: interval.lowerBound)
     }
 
@@ -145,15 +207,20 @@ public actor WeComCalendarClient {
         let entries = try document.nodes(forXPath: "/*[local-name()='multistatus']/*[local-name()='response']")
         var eventData: [String] = []
         var resources: [CalendarResource] = []
+        var inlineResources: [CalendarResource: String] = [:]
         for entry in entries {
+            let href = try entry.nodes(forXPath: "./*[local-name()='href']").first?.stringValue
+            let resource = href.flatMap { URL(string: $0, relativeTo: url)?.absoluteURL }
+                .flatMap { resource -> CalendarResource? in
+                    guard resource.pathExtension.lowercased() == "ics", Self.isServiceURL(resource) else { return nil }
+                    let etag = (try? entry.nodes(forXPath: ".//*[local-name()='getetag']"))?.first?.stringValue
+                    return .init(url: resource, etag: etag.flatMap { $0.isEmpty ? nil : $0 })
+                }
             if let data = try entry.nodes(forXPath: ".//*[local-name()='calendar-data']").first?.stringValue,
                !data.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                eventData.append(data)
-            } else if let href = try entry.nodes(forXPath: "./*[local-name()='href']").first?.stringValue,
-                      let resource = URL(string: href, relativeTo: url)?.absoluteURL,
-                      resource.pathExtension.lowercased() == "ics", Self.isServiceURL(resource) {
-                let etag = try entry.nodes(forXPath: ".//*[local-name()='getetag']").first?.stringValue
-                resources.append(.init(url: resource, etag: etag.flatMap { $0.isEmpty ? nil : $0 }))
+                if let resource { inlineResources[resource] = data } else { eventData.append(data) }
+            } else if let resource {
+                resources.append(resource)
             }
         }
         // WeCom's calendar-query can return resource URLs without any calendar-data.
@@ -201,7 +268,7 @@ public actor WeComCalendarClient {
             }
         }
         try Task.checkCancellation()
-        var requestedReadings: [CalendarResource: String] = [:]
+        var requestedReadings = inlineResources
         for resource in resources {
             requestedReadings[resource] = readings[resource]
         }
@@ -267,13 +334,24 @@ public actor WeComCalendarClient {
         _ session: URLSession, _ credential: WeComCalendarCredential, url: URL, verb: String,
         depth: String? = nil, body: String? = nil
     ) async throws -> Data {
+        let (data, response) = try await response(session, credential, url: url, verb: verb, depth: depth, body: body)
+        if response.statusCode == 401 || response.statusCode == 403 { throw WeComCalendarError.credentialsRejected }
+        guard (200..<300).contains(response.statusCode) else { throw WeComCalendarError.invalidResponse }
+        return data
+    }
+
+    private nonisolated func response(
+        _ session: URLSession, _ credential: WeComCalendarCredential, url: URL, verb: String,
+        depth: String? = nil, body: String? = nil, contentType: String = "application/xml; charset=utf-8", ifMatch: String? = nil
+    ) async throws -> (Data, HTTPURLResponse) {
         guard Self.isServiceURL(url) else { throw WeComCalendarError.invalidResponse }
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = verb
         request.setValue(depth, forHTTPHeaderField: "Depth")
+        request.setValue(ifMatch, forHTTPHeaderField: "If-Match")
         if let body {
             request.httpBody = Data(body.utf8)
-            request.setValue("application/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
+            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         } else {
             request.setValue("text/calendar", forHTTPHeaderField: "Accept")
         }
@@ -281,9 +359,7 @@ public actor WeComCalendarClient {
         request.setValue("Basic \(basic)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw WeComCalendarError.invalidResponse }
-        if response.statusCode == 401 || response.statusCode == 403 { throw WeComCalendarError.credentialsRejected }
-        guard (200..<300).contains(response.statusCode) else { throw WeComCalendarError.invalidResponse }
-        return data
+        return (data, response)
     }
 
     fileprivate static func isServiceURL(_ url: URL) -> Bool {
@@ -297,7 +373,7 @@ private final class WeComCalendarRedirectPolicy: NSObject, URLSessionTaskDelegat
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
-        guard let url = request.url, WeComCalendarClient.isServiceURL(url) else {
+        guard task.originalRequest?.httpMethod != "PUT", let url = request.url, WeComCalendarClient.isServiceURL(url) else {
             completionHandler(nil)
             return
         }

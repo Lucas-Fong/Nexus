@@ -137,6 +137,41 @@ enum WeComCalendarTests {
             TestCase.expectEqual(agenda.days.flatMap(\.events).map(\.title), samples.map(\.0).filter { $0 != "拒绝" })
         }
 
+        TestCase.run("CalDAV 回复只改本人待回复的邀请，保留同一资源里的其他场次和参与人") {
+            let account = "owner@example.test"
+            let zone = TimeZone(secondsFromGMT: 0)!
+            let start = ISO8601DateFormatter().date(from: "2032-01-15T00:00:00Z")!
+            let range = start..<start.addingTimeInterval(24 * 3_600)
+            let resource = URL(string: "https://caldav.wecom.work/calendar/fixture/occurrences.ics")!
+            let document = [
+                "BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:series",
+                "DTSTART:20320114T020000Z", "DTEND:20320114T030000Z", "RRULE:FREQ=DAILY;COUNT=3",
+                "ORGANIZER:mailto:host@example.test", "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:owner@example.test",
+                "SUMMARY:例会", "END:VEVENT", "BEGIN:VEVENT", "UID:series", "RECURRENCE-ID:20320115T020000Z",
+                "DTSTART:20320115T030000Z", "DTEND:20320115T040000Z", "ORGANIZER:mailto:host@example.test",
+                "ATTENDEE;CN=\"测试;同事\";PARTSTAT=\"NEEDS-ACTION\":mailto:owner@exam", " ple.test",
+                "ATTENDEE;PARTSTAT=ACCEPTED:mailto:other@example.test", "SUMMARY:改期一场", "END:VEVENT",
+                "END:VCALENDAR", ""
+            ].joined(separator: "\r\n")
+            let events = WorkspaceCalendarEvent.parseCalDAV(
+                [(text: document, resourceURL: resource)], in: range, timeZone: zone, attendeeAccount: account
+            )
+            TestCase.expectEqual(events.count, 1)
+            guard let event = events.first else { return }
+            TestCase.expectEqual(event.title, "改期一场")
+            let reply = try WorkspaceCalendarEvent.calDAVReplyPayload(
+                in: document, for: event, response: .tentative, attendeeAccount: account, timeZone: zone
+            )
+            TestCase.expectEqual(reply.replacingOccurrences(of: "\r\n ", with: "")
+                .contains("ATTENDEE;CN=\"测试;同事\";PARTSTAT=TENTATIVE:mailto:owner@example.test"), true)
+            TestCase.expectEqual(reply.contains("ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:owner@example.test\r\nSUMMARY:例会"), true)
+            TestCase.expectEqual(reply.contains("ATTENDEE;PARTSTAT=ACCEPTED:mailto:other@example.test\r\n"), true)
+            TestCase.expectEqual(WorkspaceCalendarEvent.calDAVReplyStatus(in: reply, for: event, attendeeAccount: account, timeZone: zone), .tentative)
+            TestCase.expectEqual((try? WorkspaceCalendarEvent.calDAVReplyPayload(
+                in: reply, for: event, response: .declined, attendeeAccount: account, timeZone: zone
+            )) == nil, true)
+        }
+
         TestCase.run("迁移到本机日历时保留卡片，清除旧企微远程地址") {
             let data = Data("""
             {
