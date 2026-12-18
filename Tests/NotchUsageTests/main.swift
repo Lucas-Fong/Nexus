@@ -96,7 +96,7 @@ Task { @MainActor in
         exit(TestCase.failureCount == 0 ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "web-content-root" {
-        WebContentRootSelectorTests.run()
+        await WebContentRootSelectorTests.run()
         exit(TestCase.failureCount == 0 ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "wechat-picture-page" {
@@ -273,7 +273,7 @@ Task { @MainActor in
     PicGoGitHubConfigurationTests.run()
     await NotionCLIAuthorizerTests.run()
     await NotionDataSourceDiscovererTests.run()
-    WebContentRootSelectorTests.run()
+    await WebContentRootSelectorTests.run()
     WeChatPicturePageCapturePolicyTests.run()
     WebCaptureNavigationRecoveryPolicyTests.run()
     WebCaptureUserAgentPolicyTests.run()

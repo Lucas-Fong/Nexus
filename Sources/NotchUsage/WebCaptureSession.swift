@@ -1056,6 +1056,7 @@ final class WebCaptureSession: NSObject, WKNavigationDelegate, NSWindowDelegate 
     };
     const isNestedStructuredBlock = element => element.parentElement?.closest('p,li,blockquote,pre') !== null;
     const clone = root.cloneNode(true);
+    const report = (\(QuestMobileReportCapturePolicy.prepareBodyJavaScript))(root, clone);
     let droppedNoiseBlockCount = 0;
     const semanticNoiseSelector = 'nav,header,footer,aside,form,[role="navigation"],[role="complementary"]';
     const classDescriptor = element => {
@@ -1229,11 +1230,11 @@ final class WebCaptureSession: NSObject, WKNavigationDelegate, NSWindowDelegate 
       sourceIsStandaloneVideo;
     return {
       sourceURL: location.href,
-      title: text(meta(['og:title', 'twitter:title']) || document.title),
+      title: text(report?.title || meta(['og:title', 'twitter:title']) || document.title),
       siteName: meta(['og:site_name']),
-      author: meta(['author', 'article:author']),
+      author: text(report?.author || meta(['author', 'article:author'])),
       publicationCandidates: (() => {
-        const candidates = [meta(['article:published_time'])];
+        const candidates = [report?.publishedAt, meta(['article:published_time'])];
         if (isWeChatPictureHost) {
           const publicationTime = document.querySelector('#publish_time, #js_publish_time');
           candidates.push(
@@ -1244,7 +1245,7 @@ final class WebCaptureSession: NSObject, WKNavigationDelegate, NSWindowDelegate 
         candidates.push(meta(['date']), document.querySelector('time[itemprop="datePublished"]')?.getAttribute('datetime'));
         return candidates.filter(value => value != null).map(String).filter(Boolean);
       })(),
-      summary: meta(['description', 'og:description']),
+      summary: text(report?.summary || meta(['description', 'og:description'])),
       iconURL,
       coverURL,
       nodes,
