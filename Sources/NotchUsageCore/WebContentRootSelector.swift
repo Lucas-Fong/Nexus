@@ -61,7 +61,8 @@ public enum WebContentRootSelector {
     /// bounded candidate scan before their article root can be evaluated.
     public static let focusedArticleSelectors = [
         "#js_content",
-        "#mp-editor"
+        "#mp-editor",
+        QuestMobileReportCapturePolicy.bodySelector
     ]
 
     /// Reusable structural names for publishers that place a short article directly in a detail
