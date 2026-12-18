@@ -31,6 +31,11 @@ enum CodexModelCatalogTests {
             let options = try await CodexModelCatalog(executablePath: script.path).fetch()
             TestCase.expectEqual(options.map(\.id), ["fast", "balanced"])
             TestCase.expectEqual(options.map(\.displayName), ["Fast", "Balanced"])
+            let selected = WorkspaceModelSelection(id: "fast", options: options)
+            TestCase.expectEqual(selected.status(isLoading: false, failed: false), "已指定")
+            TestCase.expectEqual(selected.status(isLoading: false, failed: true), "读取失败")
+            TestCase.expectEqual(selected.option?.id, "fast")
+            TestCase.expectEqual(selected.label, "Fast")
         }
     }
 }

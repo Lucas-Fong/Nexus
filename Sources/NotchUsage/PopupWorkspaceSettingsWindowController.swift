@@ -34,40 +34,6 @@ enum TickTickConnectionState: Equatable {
             "请重新配置滴答清单 Open API Token。"
         }
     }
-
-}
-enum CodexConnectionState: Equatable {
-    case disabled
-    case checking
-    case connected
-    case unavailable(String)
-
-    var title: String {
-        switch self {
-        case .disabled:
-            "未启用"
-        case .checking:
-            "正在测试"
-        case .connected:
-            "已连接"
-        case .unavailable:
-            "暂时无法更新"
-        }
-    }
-
-    var detail: String {
-        switch self {
-        case .disabled:
-            "启用工作台中的 Codex 后可测试本机状态。"
-        case .checking:
-            "正在重新读取本机 Codex 额度状态。"
-        case .connected:
-            "可读取本机 Codex 额度。"
-        case let .unavailable(message):
-            "\(message)。不会重启正在运行的 Codex。"
-        }
-    }
-
 }
 
 enum WorkBuddyConnectionState: Equatable {
@@ -393,7 +359,12 @@ private struct PopupWorkspaceSettingsView: View {
                 model.selectedSection = section
             }
         case .codex:
-            codexSettingsSection
+            CodexSettingsView(
+                preferences: preferenceBinding(\.self),
+                connection: model.codexConnectionState,
+                testConnection: onTestCodexConnection,
+                selectDirectory: onSelectCodexDefaultDirectory
+            )
         case .dsh:
             DSHChatSettingsView(
                 model: dshChatModel,
@@ -494,74 +465,6 @@ private struct PopupWorkspaceSettingsView: View {
             .init(obsidian: try? obsidianStore.load())
         case .feishu:
             .init(feishu: try? feishuConfigurationStore.load())
-        }
-    }
-
-    private var codexConnection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Codex 本地状态")
-                        .font(.headline)
-                    Text(model.codexConnectionState.detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text(model.codexConnectionState.title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(codexConnectionStatusColor)
-            }
-            Button("测试并刷新", action: onTestCodexConnection)
-                .buttonStyle(.borderedProminent)
-                .disabled(!canTestCodexConnection)
-            Text("仅读取 Codex 的本机额度状态；不会重启 Codex 或中断任务。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var codexSettingsSection: some View {
-        GroupBox("Codex") {
-            VStack(alignment: .leading, spacing: 12) {
-                codexConnection
-                Divider()
-                Toggle("在工作台显示 Codex", isOn: preferenceBinding(\.codexUsageEnabled))
-                Toggle("显示 Codex 对话输入框", isOn: preferenceBinding(\.codexComposerEnabled))
-                    .disabled(NexusEdition.current == .beta && !model.preferences.codexUsageEnabled)
-                Text(NexusEdition.current == .beta && !model.preferences.codexUsageEnabled
-                    ? "启用后，Nexus 会通过本机 Codex CLI 读取额度和模型列表。"
-                    : "关闭输入框后，仍可从 Codex 的「对话记录」查看额度。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Divider()
-                WorkspaceDefaultModelPicker(
-                    platform: "Codex",
-                    selection: preferenceBinding(\.codexDefaultModel),
-                    autoLoad: NexusEdition.current.allowsAutomaticDiscovery(isEnabled: model.preferences.codexUsageEnabled)
-                ) {
-                    try await CodexModelCatalog().fetch()
-                }
-                Divider()
-                Text("Codex 工作目录")
-                    .font(.subheadline.weight(.semibold))
-                HStack {
-                    Text(model.preferences.codexDefaultDirectoryURL.path)
-                        .font(.caption)
-                        .textSelection(.enabled)
-                        .lineLimit(2)
-                    Spacer()
-                    Button("更改…", action: onSelectCodexDefaultDirectory)
-                    if model.preferences.codexDefaultDirectoryPath != nil {
-                        Button("恢复默认") { updatePreferences { $0.codexDefaultDirectoryPath = nil } }
-                    }
-                }
-                Text("新任务会自动使用此目录。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
         }
     }
 
@@ -717,26 +620,9 @@ private struct PopupWorkspaceSettingsView: View {
         }
     }
 
-    private var canTestCodexConnection: Bool {
-        guard model.preferences.codexUsageEnabled else { return false }
-        if case .checking = model.codexConnectionState { return false }
-        return true
-    }
-
     private var canTestWorkBuddyConnection: Bool {
         if case .checking = model.workBuddyConnectionState { return false }
         return true
-    }
-
-    private var codexConnectionStatusColor: Color {
-        switch model.codexConnectionState {
-        case .connected:
-            .green
-        case .checking, .disabled:
-            .secondary
-        case .unavailable:
-            .orange
-        }
     }
 
     private var tickTickConnectionStatusColor: Color {

@@ -55,6 +55,54 @@ enum PopupWorkspaceSettingsNavigationTests {
         TestCase.run("设置侧栏分别列出 AI 平台、工具和功能入口") {
             sectionsAreGroupedByResponsibility()
         }
+        TestCase.run("Codex 本地连接标明四种状态，未启用和检测中禁止再次测试，失败后可重试") {
+            let failure = CodexConnectionState.unavailable("未找到 Codex CLI")
+            let states: [CodexConnectionState] = [.disabled, .checking, .connected, failure]
+            TestCase.expectEqual(states.map(\.title), ["未启用", "检测中", "已连接", "检测失败"])
+            TestCase.expectEqual(states.map(\.canTest), [false, false, true, true])
+            TestCase.expectEqual(failure.detail.contains("未找到 Codex CLI"), true)
+            TestCase.expectEqual(CodexConnectionState.connected.detail.contains("额度"), true)
+        }
+        TestCase.run("Codex 输入框摘要区分隐藏、关闭和对话排序，切换显示后保留新任务设置") {
+            var preferences = PopupWorkspacePreferences(
+                museComposerEnabled: true, naviComposerEnabled: true,
+                codexDefaultDirectoryPath: "/fixture/项目目录", codexDefaultModel: "fixture-model"
+            )
+            TestCase.expectEqual(preferences.codexComposerSummary.contains("发起 Codex 对话"), true)
+            preferences.codexUsageEnabled = false
+            TestCase.expectEqual(preferences.codexComposerSummary.contains("显示 Codex 后生效"), true)
+            let restored = try JSONDecoder().decode(
+                PopupWorkspacePreferences.self, from: JSONEncoder().encode(preferences)
+            )
+            TestCase.expectEqual(restored.codexUsageEnabled, false)
+            TestCase.expectEqual(restored.codexComposerEnabled, true)
+            TestCase.expectEqual(restored.codexDefaultModel, "fixture-model")
+            TestCase.expectEqual(restored.codexDefaultDirectoryURL.path, "/fixture/项目目录")
+
+            preferences.codexUsageEnabled = true
+            preferences.moveConversation(.codex, by: Int.max)
+            TestCase.expectEqual(preferences.visibleConversationSources.contains(.codex), false)
+            TestCase.expectEqual(preferences.codexComposerSummary.contains("排入前 3 位"), true)
+            preferences.codexComposerEnabled = false
+            TestCase.expectEqual(preferences.codexComposerSummary.contains("查看额度"), true)
+            TestCase.expectEqual(preferences.showsCodexSummary, true)
+        }
+        TestCase.run("Codex 默认模型摘要区分未加载、读取失败和模型已从列表移除") {
+            let id = "fixture-" + String(repeating: "long-model-name-", count: 10)
+            let pending = WorkspaceModelSelection(id: id, options: nil)
+            TestCase.expectEqual(pending.label, id)
+            TestCase.expectEqual(pending.isUnavailable, false)
+            TestCase.expectEqual(pending.status(isLoading: true, failed: false), "读取中")
+            TestCase.expectEqual(pending.status(isLoading: false, failed: true), "读取失败")
+            let missing = WorkspaceModelSelection(id: id, options: [])
+            TestCase.expectEqual(missing.label, id)
+            TestCase.expectEqual(missing.isUnavailable, true)
+            TestCase.expectEqual(missing.status(isLoading: false, failed: false), "当前不可用")
+            let automatic = WorkspaceModelSelection(id: nil, options: [])
+            TestCase.expectNil(automatic.label)
+            TestCase.expectEqual(automatic.isUnavailable, false)
+            TestCase.expectEqual(automatic.status(isLoading: false, failed: false), "暂无模型")
+        }
         TestCase.run("笔记只显示一个入口，新名称和三个旧名称均可跳转并且只匹配该页") {
             let notes = PopupWorkspaceSettingsSection.notes
             TestCase.expectEqual(notes.rawValue, "笔记")
