@@ -218,6 +218,65 @@ enum PopupWorkspacePreferencesTests {
             let roundTrip = try JSONSerialization.jsonObject(with: JSONEncoder().encode(restored)) as? [String: Any]
             TestCase.expectEqual(roundTrip?["quickCaptureShortcut"] == nil, true)
         }
+        TestCase.run("合并入口后沿用旧去向和三组快捷键，分别修改并重新加载时互不覆盖") {
+            let (defaults, suiteName) = makeDefaults()
+            defer { removeDefaults(defaults, suiteName: suiteName) }
+            let key = "com.lucasfong.codex-notch.popup-workspace-preferences"
+            let legacy = Data("""
+            {
+              "codexUsageEnabled": false, "tickTickTasksEnabled": false, "quickAddEnabled": false,
+              "appearance": "dark", "collectionDragEnabled": false, "notesProvider": "obsidian",
+              "sectionOrder": ["quickCapture", "calendar", "tickTick", "aiChat"],
+              "notionMeetingNotesShortcut": {"keyCode": \(kVK_F2), "modifiers": \(controlKey)},
+              "notionNoteShortcut": {"keyCode": \(kVK_ANSI_B), "modifiers": \(controlKey | optionKey)},
+              "quickCaptureSaveShortcut": {"keyCode": \(kVK_ANSI_S), "modifiers": \(cmdKey | shiftKey)}
+            }
+            """.utf8)
+            defaults.set(legacy, forKey: key)
+            defaults.set("飞书", forKey: "quickCaptureDestination")
+            let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+            let initial = try store.load()
+            TestCase.expectEqual(initial.notesProvider, .obsidian)
+            TestCase.expectEqual(initial.notionMeetingNotesShortcut, .init(keyCode: UInt32(kVK_F2), modifiers: UInt32(controlKey)))
+            TestCase.expectEqual(initial.notionNoteShortcut, .init(keyCode: UInt32(kVK_ANSI_B), modifiers: UInt32(controlKey | optionKey)))
+            TestCase.expectEqual(initial.quickCaptureSaveShortcut, .init(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(cmdKey | shiftKey)))
+            TestCase.expectEqual(initial.sectionOrder.first, .quickCapture)
+            TestCase.expectEqual(initial.webCollectionEnabled, false)
+            TestCase.expectEqual(QuickCaptureDestination.load(from: defaults), .feishu)
+
+            QuickCaptureDestination.notion.save(to: defaults)
+            TestCase.expectEqual(defaults.data(forKey: key), legacy)
+            var captureEdit = initial
+            captureEdit.quickCaptureSaveShortcut = .quickCaptureSaveDefault
+            try store.save(captureEdit)
+            var notesEdit = try UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults).load()
+            TestCase.expectEqual(notesEdit, captureEdit)
+            TestCase.expectEqual(QuickCaptureDestination.load(from: defaults), .notion)
+            notesEdit.notesProvider = .feishu
+            notesEdit.notionNoteShortcut = .noteDefault
+            try store.save(notesEdit)
+            let reloaded = try UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults).load()
+            TestCase.expectEqual(reloaded, notesEdit)
+            TestCase.expectEqual(reloaded.quickCaptureSaveShortcut, .quickCaptureSaveDefault)
+            TestCase.expectEqual(reloaded.notionMeetingNotesShortcut, initial.notionMeetingNotesShortcut)
+            TestCase.expectEqual(defaults.string(forKey: "quickCaptureDestination"), "Notion")
+
+            QuickCaptureDestination.obsidian.save(to: defaults)
+            TestCase.expectEqual(defaults.string(forKey: "quickCaptureDestination"), "Obsidian")
+            TestCase.expectEqual(try store.load(), reloaded)
+            try store.save(initial)
+            TestCase.expectEqual(QuickCaptureDestination.load(from: defaults), .obsidian)
+            TestCase.expectEqual(try store.load(), initial)
+        }
+        TestCase.run("速记去向缺失或无效时沿用 Flomo 默认值，读取不写回") {
+            let (defaults, suiteName) = makeDefaults()
+            defer { removeDefaults(defaults, suiteName: suiteName) }
+            TestCase.expectEqual(QuickCaptureDestination.load(from: defaults), .flomo)
+            TestCase.expectNil(defaults.object(forKey: "quickCaptureDestination"))
+            defaults.set("unknown", forKey: "quickCaptureDestination")
+            TestCase.expectEqual(QuickCaptureDestination.load(from: defaults), .flomo)
+            TestCase.expectEqual(defaults.string(forKey: "quickCaptureDestination"), "unknown")
+        }
         TestCase.run("下线旧对话入口后保留其他平台排序、字号和可见性") {
             let data = Data("""
             {

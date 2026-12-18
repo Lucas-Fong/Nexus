@@ -7,7 +7,6 @@ struct ObsidianConfigurationView: View {
     let onConfigurationChanged: () -> Void
     let openCollection: () -> Void
     let openNotes: () -> Void
-    let openQuickCapture: () -> Void
     @State private var vaults: [String] = []
     @State private var searched = false
     @State private var vault = ""
@@ -96,10 +95,9 @@ struct ObsidianConfigurationView: View {
                 Text("内容均保存为 Markdown 文件。文章和速记的图片保存在同级「附件」目录，文章图片下载失败时保留原图链接。")
                 HStack {
                     Button("网页收藏", action: openCollection)
-                    Button("笔记与会议纪要", action: openNotes)
-                    Button("速记", action: openQuickCapture)
+                    Button(PopupWorkspaceSettingsSection.notes.rawValue, action: openNotes)
                 }
-                Text("在对应入口选择 Obsidian 后生效。断开连接会保留仓库里的文件。")
+                Text("在对应入口选择 Obsidian 后生效。速记可在「笔记和会议纪要」中单独设置。断开连接会保留仓库里的文件。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

@@ -39,8 +39,7 @@ final class QuickCaptureModel: ObservableObject {
         self.defaults = defaults
         self.loadTargets = loadTargets
         self.saveNote = saveNote
-        destination = defaults.string(forKey: QuickCaptureDestination.preferenceKey)
-            .flatMap(QuickCaptureDestination.init(rawValue:)) ?? .flomo
+        destination = QuickCaptureDestination.load(from: defaults)
         hover.onVisibilityChanged = { [weak self] isVisible in
             guard isVisible, let self, !self.isExpanded, activateFromHover() else { return }
             self.expand()
@@ -59,6 +58,9 @@ final class QuickCaptureModel: ObservableObject {
         return wasSaved ? nil : notice
     }
     var hasConfiguredDestination: Bool { targets[destination] != nil }
+    var destinationSummary: String {
+        targets[destination] ?? (destination == .obsidian ? "尚未连接 Obsidian 仓库" : "尚未配置保存去向")
+    }
     var canSave: Bool {
         !isSaving && hasConfiguredDestination && !tooLong && !imageDestinationUnsupported &&
             (!images.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -76,7 +78,7 @@ final class QuickCaptureModel: ObservableObject {
 
     func setDestination(_ destination: QuickCaptureDestination) {
         guard self.destination != destination else { return }
-        defaults.set(destination.rawValue, forKey: QuickCaptureDestination.preferenceKey)
+        destination.save(to: defaults)
         self.destination = destination
         notice = nil
         documentURL = nil

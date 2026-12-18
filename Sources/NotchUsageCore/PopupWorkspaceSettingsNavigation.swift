@@ -1,5 +1,15 @@
 import Foundation
 
+extension WorkspaceNotesProvider {
+    public var settings: PopupWorkspaceSettingsSection {
+        switch self {
+        case .notion: .notion
+        case .obsidian: .obsidian
+        case .feishu: .feishu
+        }
+    }
+}
+
 public enum PopupWorkspaceSettingsSidebarGroup: String, CaseIterable, Identifiable, Sendable {
     case common = "公共设置"
     case aiPlatforms = "AI 平台"
@@ -91,10 +101,20 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
     case cubox = "Cubox"
     case paste = "粘贴"
     case collection = "网页收藏"
-    case notes = "笔记与会议纪要"
-    case quickCapture = "速记"
+    case notes = "笔记和会议纪要"
 
     public var id: Self { self }
+
+    private var previousTitles: [String] {
+        self == .notes ? ["速记", "笔记与会议纪要"] : []
+    }
+
+    public init?(rawValue: String) {
+        guard let section = Self.allCases.first(where: {
+            $0.rawValue == rawValue || $0.previousTitles.contains(rawValue)
+        }) else { return nil }
+        self = section
+    }
 
     public var sidebarGroup: PopupWorkspaceSettingsSidebarGroup {
         switch self {
@@ -104,13 +124,26 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
             .aiPlatforms
         case .tickTick, .calendar, .notion, .obsidian, .feishu, .flomo, .cubox:
             .tools
-        case .paste, .collection, .notes, .quickCapture:
+        case .paste, .collection, .notes:
             .featureEntries
         }
     }
 
-    public static func sections(in group: PopupWorkspaceSettingsSidebarGroup) -> [Self] {
-        allCases.filter { $0.sidebarGroup == group }
+    public var sidebarSummary: String? {
+        self == .notes ? "含速记" : nil
+    }
+
+    public static func sections(in group: PopupWorkspaceSettingsSidebarGroup? = nil, matching search: String = "") -> [Self] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return allCases.filter { section in
+            if let group, section.sidebarGroup != group { return false }
+            if query.isEmpty || section.rawValue.localizedStandardContains(query) { return true }
+            if section.sidebarSummary?.localizedStandardContains(query) == true { return true }
+            let keywords = section == .notes
+                ? ["保存速记", "速记保存去向", "速记快捷键", "新建笔记", "创建会议纪要", "全局快捷键"]
+                : []
+            return (section.previousTitles + keywords).contains { $0.localizedStandardContains(query) }
+        }
     }
 
     public var sidebarIcon: PopupWorkspaceSettingsSidebarIcon {
@@ -130,7 +163,6 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .paste: .system("doc.on.clipboard")
         case .collection: .system("bookmark")
         case .notes: .system("note.text")
-        case .quickCapture: .system("square.and.pencil")
         case .notion: .application(.notion)
         case .obsidian: .application(.obsidian)
         case .feishu: .application(.feishu)
@@ -161,8 +193,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .calendar: "可启用多个来源，日程按时间合并显示。"
         case .paste: "设置工作台粘贴按钮如何处理文本、图片和链接。"
         case .collection: "设置网页收藏去向、抖音转录与图片转存。"
-        case .notes: "设置笔记和会议纪要的保存去向与全局快捷键。"
-        case .quickCapture: "选择速记的保存去向和保存快捷键。"
+        case .notes: "速记可单独选择保存去向，笔记和会议纪要共用同一服务。"
         case .notion: "管理 Notion 账号和各功能的保存去向。"
         case .obsidian: "选择本机仓库，设置网页收藏、笔记、会议纪要和速记的保存目录。"
         case .feishu: "管理飞书连接和各功能的保存去向。"

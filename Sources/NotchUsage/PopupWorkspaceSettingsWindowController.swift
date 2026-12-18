@@ -302,29 +302,19 @@ private struct PopupWorkspaceSettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                sidebar
-                Divider()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(model.selectedSection.rawValue)
-                                .font(.title2.weight(.semibold))
-                            Text(model.selectedSection.subtitle)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                        }
-                        sectionContent
-                        if model.selectedSection.sidebarGroup == .aiPlatforms || model.selectedSection == .sharedModel {
-                            AIPlatformConnectionGuide(platform: model.selectedSection)
+            ScrollViewReader { proxy in
+                HStack(spacing: 0) {
+                    WorkspaceSettingsSidebar(selected: model.selectedSection) { section in
+                        if section == model.selectedSection {
+                            proxy.scrollTo("settings-page-top", anchor: .top)
+                        } else {
+                            model.selectedSection = section
                         }
                     }
-                    .frame(maxWidth: 680, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(24)
+                    .background(paletteColors?.sidebar ?? Color(nsColor: .controlBackgroundColor))
+                    Divider()
+                    settingsPage
                 }
-                .id(model.selectedSection)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             Divider()
             HStack {
@@ -339,50 +329,28 @@ private struct PopupWorkspaceSettingsView: View {
         .workspacePalette(paletteColors)
     }
 
-    private var sidebar: some View {
+    private var settingsPage: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(PopupWorkspaceSettingsSidebarGroup.allCases) { group in
-                    Text(group.rawValue)
-                        .font(.caption.weight(.semibold))
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(model.selectedSection.rawValue)
+                        .font(.title2.weight(.semibold))
+                    Text(model.selectedSection.subtitle)
+                        .font(.callout)
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 10)
-                        .padding(.top, group == .common ? 0 : 12)
-                        .padding(.bottom, 4)
-                        .accessibilityAddTraits(.isHeader)
-                    ForEach(PopupWorkspaceSettingsSection.sections(in: group)) { section in
-                        sectionButton(section)
-                    }
+                }
+                sectionContent
+                if model.selectedSection.sidebarGroup == .aiPlatforms || model.selectedSection == .sharedModel {
+                    AIPlatformConnectionGuide(platform: model.selectedSection)
                 }
             }
-            .padding(12)
+            .frame(maxWidth: 680, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(24)
+            .id("settings-page-top")
         }
-        .frame(width: 190)
-        .frame(maxHeight: .infinity, alignment: .topLeading)
-        .background(paletteColors?.sidebar ?? Color(nsColor: .controlBackgroundColor))
-    }
-
-    private func sectionButton(_ section: PopupWorkspaceSettingsSection) -> some View {
-        Button {
-            model.selectedSection = section
-        } label: {
-            HStack(spacing: 10) {
-                WorkspaceApplicationIconView(icon: section.sidebarIcon)
-                Text(section.rawValue)
-            }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background {
-                    if model.selectedSection == section {
-                        RoundedRectangle(cornerRadius: 7)
-                            .fill((paletteColors?.accent ?? .accentColor).opacity(0.18))
-                    }
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(model.selectedSection == section ? .isSelected : [])
+        .id(model.selectedSection)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
@@ -438,21 +406,15 @@ private struct PopupWorkspaceSettingsView: View {
         case .collection:
             collectionSettingsSection
         case .notes:
-            let feishu = try? feishuConfigurationStore.load()
             WorkspaceNotesSettingsView(
-                notesProvider: preferenceBinding(\.notesProvider),
-                shortcuts: .init(meetingRecord: model.preferences.notionMeetingNotesShortcut, note: model.preferences.notionNoteShortcut),
-                obsidian: try? obsidianStore.load(),
-                openObsidian: { model.selectedSection = .obsidian },
-                hasFeishuNoteFolders: feishu?.noteDocumentsEnabled == true && feishu?.meetingNotesEnabled == true,
-                onMeetingShortcutChanged: onMeetingNotesShortcutChanged,
-                onNoteShortcutChanged: onNoteShortcutChanged
-            )
-        case .quickCapture:
-            QuickCaptureSettingsView(
                 captureModel: quickCaptureModel,
                 saveShortcut: preferenceBinding(\.quickCaptureSaveShortcut),
-                onOpenService: { model.selectedSection = $0 }
+                notesProvider: preferenceBinding(\.notesProvider),
+                shortcuts: .init(meetingRecord: model.preferences.notionMeetingNotesShortcut, note: model.preferences.notionNoteShortcut),
+                loadNoteTargets: noteTargets,
+                onOpenService: { model.selectedSection = $0 },
+                onMeetingShortcutChanged: onMeetingNotesShortcutChanged,
+                onNoteShortcutChanged: onNoteShortcutChanged
             )
         case .notion:
             NotionConfigurationView(
@@ -473,8 +435,7 @@ private struct PopupWorkspaceSettingsView: View {
                     onObsidianConfigurationChanged()
                 },
                 openCollection: { model.selectedSection = .collection },
-                openNotes: { model.selectedSection = .notes },
-                openQuickCapture: { model.selectedSection = .quickCapture }
+                openNotes: { model.selectedSection = .notes }
             )
         case .feishu:
             FeishuConfigurationView(
@@ -492,6 +453,26 @@ private struct PopupWorkspaceSettingsView: View {
             WorkspaceAppearanceSettingsView(preferences: preferenceBinding(\.self))
         case .support:
             supportSection
+        }
+    }
+
+    private func noteTargets(for provider: WorkspaceNotesProvider) -> (note: String?, meeting: String?) {
+        switch provider {
+        case .notion:
+            func title(_ store: any NotionMeetingNotesConfigurationStoring) -> String? {
+                guard let target = try? store.load(), target.isReady else { return nil }
+                return target.dataSourceTitle
+            }
+            return (title(notionNoteConfigurationStore), title(notionMeetingNotesConfigurationStore))
+        case .obsidian:
+            guard let vault = try? obsidianStore.load() else { return (nil, nil) }
+            return (vault.displayName(for: vault.noteFolder), vault.displayName(for: vault.meetingFolder))
+        case .feishu:
+            guard let feishu = try? feishuConfigurationStore.load() else { return (nil, nil) }
+            return (
+                feishu.noteDocumentsEnabled ? feishu.personalFolderName(for: .note) ?? "笔记文件夹" : nil,
+                feishu.meetingNotesEnabled ? feishu.personalFolderName(for: .meetingRecord) ?? "会议纪要文件夹" : nil
+            )
         }
     }
 
@@ -758,5 +739,102 @@ private struct PopupWorkspaceSettingsView: View {
         mutate(&preferences)
         model.preferences = preferences
         onPreferencesChanged(preferences)
+    }
+}
+
+private struct WorkspaceSettingsSidebar: View {
+    @Environment(\.workspaceAccent) private var accent
+    @State private var search = ""
+    let selected: PopupWorkspaceSettingsSection
+    let onSelect: (PopupWorkspaceSettingsSection) -> Void
+
+    var body: some View {
+        let results = PopupWorkspaceSettingsSection.sections(matching: search)
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField("搜索设置", text: $search)
+                    .textFieldStyle(.plain)
+                    .onSubmit {
+                        if !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let first = results.first {
+                            select(first)
+                        }
+                    }
+                if !search.isEmpty {
+                    Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("清空搜索")
+                }
+            }
+            .padding(8)
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+            .padding([.horizontal, .top], 12)
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if results.isEmpty {
+                            Text("未找到匹配的设置").font(.callout).foregroundStyle(.secondary)
+                        }
+                        ForEach(PopupWorkspaceSettingsSidebarGroup.allCases) { group in
+                            let sections = results.filter { $0.sidebarGroup == group }
+                            if !sections.isEmpty {
+                                Text(group.rawValue)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.top, group == results.first?.sidebarGroup ? 0 : 12)
+                                    .padding(.bottom, 4)
+                                    .accessibilityAddTraits(.isHeader)
+                                ForEach(sections) { section in
+                                    sectionButton(section).id(section)
+                                }
+                            }
+                        }
+                    }
+                    .padding(12)
+                }
+                .onChange(of: selected) { section in
+                    search = ""
+                    proxy.scrollTo(section)
+                }
+                .onChange(of: search) { query in
+                    if query.isEmpty { proxy.scrollTo(selected) }
+                }
+            }
+        }
+        .frame(width: 190)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func select(_ section: PopupWorkspaceSettingsSection) {
+        search = ""
+        onSelect(section)
+    }
+
+    private func sectionButton(_ section: PopupWorkspaceSettingsSection) -> some View {
+        Button {
+            select(section)
+        } label: {
+            HStack(spacing: 10) {
+                WorkspaceApplicationIconView(icon: section.sidebarIcon)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(section.rawValue)
+                    if let summary = section.sidebarSummary {
+                        Text(summary).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background {
+                if selected == section {
+                    RoundedRectangle(cornerRadius: 7).fill(accent.opacity(0.18))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected == section ? .isSelected : [])
     }
 }

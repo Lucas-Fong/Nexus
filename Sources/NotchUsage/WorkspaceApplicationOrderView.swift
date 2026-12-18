@@ -18,7 +18,7 @@ private enum WorkspaceOrderRow: Hashable, Sendable {
         case .section(.aiChat): .system("bubble.left.and.bubble.right")
         case .section(.tickTick): PopupWorkspaceSettingsSection.tickTick.sidebarIcon
         case .section(.calendar): PopupWorkspaceSettingsSection.calendar.sidebarIcon
-        case .section(.quickCapture): PopupWorkspaceSettingsSection.quickCapture.sidebarIcon
+        case .section(.quickCapture): .system("square.and.pencil")
         case .conversation(let source): source.settingsSection.sidebarIcon
         }
     }

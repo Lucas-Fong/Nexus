@@ -7,6 +7,39 @@ enum PopupWorkspaceSettingsNavigationTests {
         TestCase.run("设置侧栏分别列出 AI 平台、工具和功能入口") {
             sectionsAreGroupedByResponsibility()
         }
+        TestCase.run("速记和笔记只显示一个入口，两个旧名称均可跳转并且只匹配该页") {
+            let notes = PopupWorkspaceSettingsSection.notes
+            TestCase.expectEqual(notes.sidebarSummary?.contains("速记"), true)
+            TestCase.expectEqual(notes.subtitle.contains("速记"), true)
+            TestCase.expectEqual(notes.sidebarIcon, .system("note.text"))
+            TestCase.expectEqual(PopupWorkspaceSettingsSection.allCases.filter { $0 == notes }.count, 1)
+            for title in ["速记", "笔记与会议纪要", "笔记和会议纪要"] {
+                TestCase.expectEqual(PopupWorkspaceSettingsSection(rawValue: title), notes)
+                TestCase.expectEqual(PopupWorkspaceSettingsSection.sections(matching: title), [.notes])
+            }
+            for query in ["含速记", " 保存速记 ", "速记保存去向", "速记快捷键", "新建笔记", "会议纪要", "全局快捷键"] {
+                TestCase.expectEqual(PopupWorkspaceSettingsSection.sections(matching: query), [.notes])
+            }
+            TestCase.expectEqual(PopupWorkspaceSettingsSection.sections(in: .tools, matching: "速记"), [])
+            TestCase.expectEqual(PopupWorkspaceSettingsSection.sections(matching: "不存在的设置"), [])
+            TestCase.expectEqual(PopupWorkspaceSettingsSection.sections(matching: "  "), PopupWorkspaceSettingsSection.allCases)
+            TestCase.expectEqual(PopupWorkspaceSettingsSection.sections(matching: "flomo"), [.flomo])
+        }
+        TestCase.run("统一入口中速记和笔记的服务选择各自跳转，工作台保留快捷入口") {
+            TestCase.expectEqual(QuickCaptureDestination.allCases.map(\.settings), [.flomo, .notion, .feishu, .obsidian])
+            TestCase.expectEqual(WorkspaceNotesProvider.allCases.map(\.settings), [.notion, .obsidian, .feishu])
+            let imagePrompt = FlomoQuickCaptureError.imagesUnsupported.errorDescription
+            TestCase.expectEqual(imagePrompt?.contains(PopupWorkspaceSettingsSection.notes.rawValue), true)
+            TestCase.expectEqual(imagePrompt?.contains("Notion、飞书或 Obsidian"), true)
+            for provider in QuickCaptureDestination.allCases {
+                TestCase.expectEqual(provider.settings.rawValue, provider.rawValue)
+            }
+            for provider in WorkspaceNotesProvider.allCases {
+                TestCase.expectEqual(provider.settings.rawValue, provider.title)
+            }
+            TestCase.expectEqual(WorkspaceCardSection.quickCapture.title, "快捷入口")
+            TestCase.expectEqual(WorkspaceCardSection.quickCapture.isVisible(in: .default), true)
+        }
         TestCase.run("设置侧栏为连接类应用保留原生图标标识") {
             connectedApplicationsUseNativeIconIdentifiers()
         }
@@ -43,11 +76,11 @@ enum PopupWorkspaceSettingsNavigationTests {
             [.display, .appearance, .sharedModel, .permissions, .support],
             [.codex, .workBuddy, .muse, .dsh, .navi],
             [.tickTick, .calendar, .notion, .obsidian, .feishu, .flomo, .cubox],
-            [.paste, .collection, .notes, .quickCapture]
+            [.paste, .collection, .notes]
         ]
         TestCase.expectEqual(
             PopupWorkspaceSettingsSection.sections(in: .featureEntries).map(\.rawValue),
-            ["粘贴", "网页收藏", "笔记与会议纪要", "速记"]
+            ["粘贴", "网页收藏", "笔记和会议纪要"]
         )
         TestCase.expectEqual(groups.map(\.rawValue), ["公共设置", "AI 平台", "工具", "功能入口"])
         TestCase.expectEqual(groups.map { PopupWorkspaceSettingsSection.sections(in: $0) }, expectedSections)
