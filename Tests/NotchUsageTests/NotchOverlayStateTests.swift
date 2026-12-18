@@ -114,6 +114,24 @@ enum NotchOverlayStateTests {
         await TestCase.run("reset clears stale interaction state") {
             try await resetClearsStaleInteractionState()
         }
+        await TestCase.run("收起等待期间打开菜单并保持编辑，最后一项解除后只收起一次") {
+            var transitions: [Bool] = []
+            let machine = HoverVisibilityMachine(hideDelay: 0.04, onVisibilityChanged: { transitions.append($0) })
+            machine.send(.enteredCard)
+            machine.send(.exitedCard)
+            machine.setCardMenuTracking(true)
+            machine.setCardHeldOpen(true)
+            machine.setCardMenuTracking(false)
+            try await Task.sleep(for: .milliseconds(80))
+            TestCase.expectEqual(transitions, [true])
+            TestCase.expectEqual(machine.isVisible, true)
+
+            machine.setCardHeldOpen(false)
+            machine.send(.exitedCard)
+            try await Task.sleep(for: .milliseconds(80))
+            TestCase.expectEqual(transitions, [true, false])
+            TestCase.expectEqual(machine.isVisible, false)
+        }
         TestCase.run("explicit action dismissal closes the card immediately") {
             explicitActionDismissalClosesCardImmediately()
         }

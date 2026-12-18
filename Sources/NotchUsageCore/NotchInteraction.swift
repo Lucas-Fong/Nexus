@@ -1,4 +1,5 @@
 import CoreGraphics
+import Dispatch
 import Foundation
 
 public enum NotchFirstMousePolicy {
@@ -34,7 +35,7 @@ public final class HoverVisibilityMachine {
     private var isCardMenuTracking = false
     private var isCardHeldOpen = false
     private var showTask: Task<Void, Never>?
-    private var hideTask: Task<Void, Never>?
+    private var pendingHideDeadline: DispatchTime?
 
     public init(
         hideDelay: TimeInterval = 0.4,
@@ -48,7 +49,6 @@ public final class HoverVisibilityMachine {
 
     deinit {
         showTask?.cancel()
-        hideTask?.cancel()
     }
 
     public func send(_ event: HoverEvent) {
@@ -85,8 +85,7 @@ public final class HoverVisibilityMachine {
             isModalInteractionActive = true
             isCardHeldOpen = false
             cancelPendingShow()
-            hideTask?.cancel()
-            hideTask = nil
+            pendingHideDeadline = nil
             setVisible(false)
         case .endedModalInteraction:
             isModalInteractionActive = false
@@ -111,8 +110,7 @@ public final class HoverVisibilityMachine {
 
     public func reset() {
         cancelPendingShow()
-        hideTask?.cancel()
-        hideTask = nil
+        pendingHideDeadline = nil
         isPointerInsideTrigger = false
         suppressTriggerUntilExit = false
         isPointerInsideCard = false
@@ -125,8 +123,7 @@ public final class HoverVisibilityMachine {
     public func setCardMenuTracking(_ isTracking: Bool) {
         isCardMenuTracking = isTracking
         if isTracking {
-            hideTask?.cancel()
-            hideTask = nil
+            pendingHideDeadline = nil
         } else {
             scheduleHideIfNeeded()
         }
@@ -136,8 +133,7 @@ public final class HoverVisibilityMachine {
         guard isCardHeldOpen != heldOpen else { return }
         isCardHeldOpen = heldOpen
         if heldOpen {
-            hideTask?.cancel()
-            hideTask = nil
+            pendingHideDeadline = nil
         } else {
             scheduleHideIfNeeded()
         }
@@ -172,22 +168,25 @@ public final class HoverVisibilityMachine {
     private func show() {
         guard !isModalInteractionActive else { return }
         cancelPendingShow()
-        hideTask?.cancel()
-        hideTask = nil
+        pendingHideDeadline = nil
         setVisible(true)
     }
 
+    private var canAutoHide: Bool {
+        isVisible && !isPointerInsideTrigger && !isPointerInsideCard
+            && !isModalInteractionActive && !isCardMenuTracking && !isCardHeldOpen
+    }
+
     private func scheduleHideIfNeeded() {
-        guard isVisible, hideTask == nil,
-              !isPointerInsideTrigger, !isPointerInsideCard,
-              !isModalInteractionActive, !isCardMenuTracking, !isCardHeldOpen else { return }
-        let nanoseconds = UInt64(max(0, hideDelay) * 1_000_000_000)
-        hideTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: nanoseconds)
-            guard !Task.isCancelled else { return }
-            guard let self else { return }
-            self.hideTask = nil
-            guard !self.isPointerInsideTrigger, !self.isPointerInsideCard, !self.isModalInteractionActive else { return }
+        guard pendingHideDeadline == nil, canAutoHide else { return }
+        // Start the delay at the exit event, even when the main actor is busy.
+        // Re-entry clears this deadline and a later exit owns a new one.
+        let deadline = DispatchTime.now() + max(0, hideDelay)
+        pendingHideDeadline = deadline
+        DispatchQueue.main.asyncAfter(deadline: deadline) { [weak self] in
+            guard let self, self.pendingHideDeadline == deadline else { return }
+            self.pendingHideDeadline = nil
+            guard self.canAutoHide else { return }
             self.setVisible(false)
         }
     }
