@@ -7,32 +7,21 @@ struct NexusErrorLogSettingsView: View {
     @State private var errors: [NexusErrorLog.RecentError] = []
 
     var body: some View {
-        GroupBox("错误日志") {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    if errors.isEmpty {
-                        Text("本次运行暂无错误")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("最近 \(errors.count) 条错误")
-                            .font(.body.weight(.semibold))
-                    }
-                    Spacer()
-                    Button("下载错误日志…", action: onDownload)
-                        .buttonStyle(.borderedProminent)
-                }
-                ForEach(errors) { error in
-                    Divider()
-                    errorRow(error)
-                        .textSelection(.enabled)
-                }
-                Divider()
-                Text("可下载最近 100 条诊断记录，包含处理过程。日志已脱敏，不会自动上传。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+        SettingsListGroup(title: "错误日志") {
+            SettingsControlRow(symbol: "doc.text.magnifyingglass",
+                               title: errors.isEmpty ? "本次运行暂无错误" : "最近 \(errors.count) 条错误",
+                               detail: "可下载最近 100 条脱敏记录，包含处理过程") {
+                Button("下载错误日志…", action: onDownload)
+                    .buttonStyle(.bordered)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
+            ForEach(errors) { error in
+                SettingsRowDivider()
+                errorRow(error)
+                    .textSelection(.enabled)
+                    .padding(.leading, 60)
+                    .padding(.trailing, 16)
+                    .padding(.vertical, 12)
+            }
         }
         .onAppear { errors = log.recentErrors }
         .onReceive(log.errorRecorded.receive(on: DispatchQueue.main)) {

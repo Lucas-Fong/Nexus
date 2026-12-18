@@ -380,7 +380,7 @@ private struct PopupWorkspaceSettingsView: View {
     private var sectionContent: some View {
         switch model.selectedSection {
         case .display:
-            displaySection
+            WorkspaceDisplaySettingsView(preferences: preferenceBinding(\.self))
         case .permissions:
             WorkspacePermissionSettingsView(localCalendar: localCalendarModel) { section in
                 model.selectedSection = section
@@ -470,59 +470,9 @@ private struct PopupWorkspaceSettingsView: View {
         case .cubox:
             CollectionConfigurationView(store: collectionConfigurationStore)
         case .appearance:
-            appearanceSection
+            WorkspaceAppearanceSettingsView(preferences: preferenceBinding(\.self))
         case .support:
             supportSection
-        }
-    }
-
-    private var displaySection: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            GroupBox("工作台入口") {
-                VStack(alignment: .leading, spacing: 10) {
-                    Picker("弹出方式", selection: preferenceBinding(\.workspaceEntryMode)) {
-                        ForEach(WorkspaceEntryMode.allCases, id: \.self) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    if model.preferences.workspaceEntryMode == .automatic {
-                        Text("有刘海时悬停打开工作台，无刘海时显示悬浮球。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    if model.preferences.workspaceEntryMode != .disabled {
-                        Picker("悬浮球位置", selection: floatingBallAnchorBinding) {
-                            if floatingBallAnchorBinding.wrappedValue == nil {
-                                Text("自定义").tag(nil as FloatingBallAnchor?)
-                            }
-                            ForEach(FloatingBallAnchor.allCases, id: \.self) { anchor in
-                                Text(anchor.title).tag(Optional(anchor))
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        Text("悬停打开工作台。拖到屏幕边缘时会保留部分球体。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 4)
-            }
-            GroupBox("菜单栏") {
-                VStack(alignment: .leading, spacing: 12) {
-                    Toggle("在菜单栏显示仪表盘图标", isOn: preferenceBinding(\.menuBarIconEnabled))
-                    Text("若图标未显示，请在 macOS“系统设置 → 菜单栏 → 允许在菜单栏显示”中开启 Codex Notch（Nexus 原名称）；空间不足时系统也可能隐藏图标。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 4)
-            }
-            WorkspaceApplicationOrderView(
-                preferences: model.preferences,
-                onUpdate: { change in updatePreferences(change) }
-            )
         }
     }
 
@@ -705,112 +655,16 @@ private struct PopupWorkspaceSettingsView: View {
         }
     }
 
-    @ViewBuilder
-    private var appearanceSection: some View {
-        GroupBox("明暗模式") {
-            VStack(alignment: .leading, spacing: 10) {
-                Picker("明暗模式", selection: appearanceBinding) {
-                    Text("跟随电脑").tag(WorkspaceAppearance.system)
-                    Text("深色").tag(WorkspaceAppearance.dark)
-                    Text("浅色").tag(WorkspaceAppearance.light)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
-        }
-        GroupBox("配色") {
-            HStack(spacing: 8) {
-                ForEach(WorkspacePalette.allCases, id: \.self) { palette in
-                    paletteButton(palette)
-                }
-            }
-            .padding(.vertical, 4)
-        }
-        GroupBox("工作台字号") {
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(WorkspaceFontApplication.allCases) { application in
-                    let title = application.settingsSection.rawValue
-                    HStack {
-                        Text(application == .cubox ? "\(title) 收藏状态" : title)
-                        Spacer()
-                        Picker("\(title) 字号", selection: fontSizeBinding(for: application)) {
-                            ForEach(WorkspaceFontSize.allCases, id: \.self) { size in
-                                Text(size.title).tag(size)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 192)
-                        .accessibilityIdentifier("nexus-font-size-\(application.rawValue)")
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(4)
-        }
-    }
-
-    private func paletteButton(_ palette: WorkspacePalette) -> some View {
-        let colors = palette.colors(for: colorScheme)
-        let accent = colors?.accent ?? .accentColor
-        let isSelected = palette == model.preferences.palette
-        let shape = RoundedRectangle(cornerRadius: 8)
-        return Button {
-            if !isSelected { updatePreferences { $0.palette = palette } }
-        } label: {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                    Circle()
-                        .fill(accent)
-                        .frame(width: 12, height: 12)
-                    Spacer(minLength: 4)
-                    if isSelected {
-                        Image(systemName: "checkmark")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(accent)
-                    }
-                }
-                Text(palette.title)
-                    .font(.callout.weight(isSelected ? .semibold : .regular))
-                    .foregroundStyle(.primary)
-            }
-            .padding(9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(colors?.sidebar ?? Color(nsColor: .controlBackgroundColor), in: shape)
-            .overlay {
-                shape.strokeBorder(isSelected ? accent : Color.primary.opacity(0.15), lineWidth: isSelected ? 1.5 : 1)
-            }
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(palette.title)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityIdentifier("nexus-palette-\(palette.rawValue)")
-    }
-
-    private func fontSizeBinding(for application: WorkspaceFontApplication) -> Binding<WorkspaceFontSize> {
-        Binding(
-            get: { model.preferences.fontSize(for: application) },
-            set: { size in updatePreferences { $0.setFontSize(size, for: application) } }
-        )
-    }
-
     private var supportSection: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 22) {
             NexusUpdateSettingsView()
-            NexusErrorLogSettingsView(log: errorLog, onDownload: onDownloadErrorLog)
+            VStack(alignment: .leading, spacing: 9) {
+                NexusErrorLogSettingsView(log: errorLog, onDownload: onDownloadErrorLog)
+                Text("日志不会自动上传。")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
         }
     }
-
-    private var appearanceBinding: Binding<WorkspaceAppearance> {
-        Binding(
-            get: { model.preferences.appearance },
-            set: { appearance in updatePreferences { $0.appearance = appearance } }
-        )
-    }
-
 
     private var canTestCodexConnection: Bool {
         guard model.preferences.codexUsageEnabled else { return false }
@@ -854,18 +708,6 @@ private struct PopupWorkspaceSettingsView: View {
         case .unavailable:
             .orange
         }
-    }
-
-    private var floatingBallAnchorBinding: Binding<FloatingBallAnchor?> {
-        Binding(
-            get: {
-                FloatingBallAnchor.allCases.first { $0.position == model.preferences.floatingBallPosition }
-            },
-            set: { anchor in
-                guard let anchor else { return }
-                updatePreferences { $0.floatingBallPosition = anchor.position }
-            }
-        )
     }
 
     private func preferenceBinding<Value>(

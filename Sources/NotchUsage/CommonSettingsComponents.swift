@@ -1,0 +1,123 @@
+import SwiftUI
+
+struct SettingsPrimaryControl<Content: View>: View {
+    @Environment(\.workspaceAccent) private var accent
+    let title: String
+    var detail: String? = nil
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                if let detail {
+                    Text(detail).font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+            content.fixedSize()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+struct SettingsListGroup<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0) { content }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.background, in: RoundedRectangle(cornerRadius: 12))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+        }
+    }
+}
+
+struct SettingsRowDivider: View {
+    var body: some View { Divider().padding(.leading, 60) }
+}
+
+struct SettingsControlRow<Control: View>: View {
+    @Environment(\.workspaceAccent) private var accent
+    let symbol: String
+    let title: String
+    let detail: String
+    var active = true
+    @ViewBuilder let control: Control
+
+    var body: some View {
+        HStack(spacing: 12) {
+            let color = active ? accent : Color.secondary
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(color)
+                .frame(width: 32, height: 32)
+                .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).fontWeight(.medium)
+                Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            control.fixedSize()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+    }
+}
+
+struct SettingsDetailRow: View {
+    @Environment(\.workspaceAccent) private var accent
+    @State private var hovering = false
+    let symbol: String
+    let title: String
+    let detail: String
+    let status: String
+    var active = true
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            SettingsControlRow(symbol: symbol, title: title, detail: detail, active: active) {
+                Text(status).font(.callout.weight(.medium))
+                    .foregroundStyle(active ? accent : .secondary)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+            .background(hovering ? accent.opacity(0.06) : Color.clear)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityLabel(title)
+        .accessibilityValue("\(status)，\(detail)")
+        .help(detail)
+    }
+}
+
+struct SettingsDetailSheet<Content: View>: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+            content
+        }
+        .padding(22)
+        .frame(width: 460)
+    }
+}

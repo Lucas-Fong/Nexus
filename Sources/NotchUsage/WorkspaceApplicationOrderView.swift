@@ -47,10 +47,18 @@ private struct WorkspaceApplicationDragSession: Sendable {
     }
 }
 
+enum WorkspaceOrderGroup: String, Identifiable {
+    case sections = "工作台应用顺序"
+    case conversations = "AI 对话顺序"
+
+    var id: Self { self }
+}
+
 struct WorkspaceApplicationOrderView: View {
     @Environment(\.workspaceAccent) private var workspaceAccent
     typealias PreferenceChange = @MainActor @Sendable (inout PopupWorkspacePreferences) -> Void
 
+    let group: WorkspaceOrderGroup
     let preferences: PopupWorkspacePreferences
     let onUpdate: @MainActor @Sendable (PreferenceChange) -> Void
     @State private var dropTarget: WorkspaceOrderRow?
@@ -58,47 +66,25 @@ struct WorkspaceApplicationOrderView: View {
     private let rowHeight: CGFloat = 44
 
     var body: some View {
-        GroupBox("工作台应用顺序") {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("拖动区块或点击上下箭头调整工作台顺序。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                VStack(spacing: 6) {
-                    let sections = preferences.sectionOrder
-                    ForEach(sections) { section in
-                        VStack(spacing: 6) {
-                            orderRow(.section(section), isFirst: sections.first == section, isLast: sections.last == section)
-                            if section == .aiChat {
-                                conversationRows
-                            }
-                        }
-                    }
+        VStack(alignment: .leading, spacing: 8) {
+            Text("拖动或点击上下箭头调整顺序。")
+                .font(.callout).foregroundStyle(.secondary)
+            switch group {
+            case .sections:
+                let sections = preferences.sectionOrder
+                ForEach(sections) { section in
+                    orderRow(.section(section), isFirst: sections.first == section, isLast: sections.last == section)
+                }
+            case .conversations:
+                Text("按组内顺序显示前 \(PopupWorkspacePreferences.visibleConversationLimit) 个已开启的 AI。")
+                    .font(.callout).foregroundStyle(.secondary)
+                let conversations = preferences.conversationOrder
+                ForEach(conversations) { source in
+                    orderRow(.conversation(source), isFirst: conversations.first == source, isLast: conversations.last == source)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
         }
-        .accessibilityIdentifier("workspace-application-order")
-    }
-
-    private var conversationRows: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("按组内顺序显示前 \(PopupWorkspacePreferences.visibleConversationLimit) 个已开启的 AI。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.leading, 10)
-                .padding(.bottom, 2)
-            let conversations = preferences.conversationOrder
-            ForEach(conversations) { source in
-                orderRow(
-                    .conversation(source),
-                    isFirst: conversations.first == source,
-                    isLast: conversations.last == source
-                )
-            }
-        }
-        .padding(.leading, 24)
-        .accessibilityIdentifier("workspace-conversation-order")
+        .accessibilityIdentifier(group == .sections ? "workspace-application-order" : "workspace-conversation-order")
     }
 
     private func status(for row: WorkspaceOrderRow) -> String? {
