@@ -18,8 +18,9 @@ final class WeComCalendarModel: ObservableObject {
     private let credentialStore = FileWeComCalendarCredentialStore()
     @Published private var credential: WeComCalendarCredential?
     private var sourceSnapshot: WeComCalendarSourceSnapshot?
-    private var sourceTask: Task<Void, Never>?
-    private var currentSourceIDs: Set<String> = []
+    @Published private var sourceTask: Task<Void, Never>?
+    @Published private var currentSourceIDs: Set<String> = []
+    private var creationConnection = UUID()
     private var snapshots: [String: WeComCalendarAgendaSnapshot] = [:]
     private var firstDayEvents: [String: [WorkspaceCalendarEvent]] = [:]
     private var lastRequest: Date?
@@ -56,10 +57,11 @@ final class WeComCalendarModel: ObservableObject {
         settingsMessage = nil
         defer { isConnecting = false }
         do {
-            let found = try await client.calendars(credential: candidate)
+            let found = try await client.calendars(credential: candidate, checkCreationFor: save ? [] : currentSourceIDs)
             try Task.checkCancellation()
             if save {
                 try credentialStore.save(candidate)
+                creationConnection = UUID()
                 cancelRefresh()
                 try? credentialStore.clearAgenda()
                 clearDisplayedAgenda()
@@ -100,6 +102,61 @@ final class WeComCalendarModel: ObservableObject {
             needsCredentials = true
             settingsMessage = message(for: error)
         }
+    }
+
+    var isCheckingCreationAccess: Bool {
+        !currentSourceIDs.isEmpty && (sourceTask != nil || isConnecting)
+    }
+
+    func reloadCreationDestinations() {
+        guard !currentSourceIDs.isEmpty, hasSavedConnection else { return }
+        let known = Set(sources.filter { $0.allowsEventCreation != nil }.map(\.id))
+        loadSources(force: !currentSourceIDs.isSubset(of: known))
+    }
+
+    func creationDestinations(including local: LocalCalendarDestinations) -> CalendarEventDestinations {
+        CalendarEventDestinations(local: local, connection: hasSavedConnection ? creationConnection : nil,
+                                  selectedIDs: currentSourceIDs, sources: sources)
+    }
+
+    private func canCreate(in sourceID: String, connection: UUID) -> Bool {
+        connection == creationConnection && hasSavedConnection && currentSourceIDs.contains(sourceID)
+            && sources.contains { $0.id == sourceID && $0.allowsEventCreation == true }
+    }
+
+    func createEvent(connection: UUID, sourceID: String, event: WorkspaceCalendarEvent, timeZone: TimeZone) async throws {
+        guard let credential, canCreate(in: sourceID, connection: connection) else {
+            throw LocalCalendarCreationError.destinationUnavailable
+        }
+        do {
+            try await client.createEvent(event, credential: credential, sourceID: sourceID, timeZone: timeZone) { [weak self] in
+                self?.canCreate(in: sourceID, connection: connection) == true
+            }
+        } catch {
+            if connection == creationConnection {
+                if requiresCredentialEntry(after: error) {
+                    requireCredentialsAgain()
+                } else if let failure = error as? WeComCalendarCreationError {
+                    if failure == .unavailable {
+                        sourceSnapshot = nil
+                        sources = sources.map {
+                            $0.id == sourceID ? WeComCalendarSource(id: $0.id, title: $0.title, allowsEventCreation: false) : $0
+                        }
+                    } else if failure == .unconfirmed {
+                        refreshAfterCreation(sourceID, connection: connection)
+                    }
+                }
+            }
+            if error is URLError { throw WeComCalendarCreationError.checkFailed }
+            throw error
+        }
+        refreshAfterCreation(sourceID, connection: connection)
+    }
+
+    private func refreshAfterCreation(_ sourceID: String, connection: UUID) {
+        guard connection == creationConnection, currentSourceIDs.contains(sourceID) else { return }
+        cancelRefresh()
+        refresh(sourceIDs: currentSourceIDs, force: true)
     }
 
     func refresh(sourceIDs: Set<String>, force: Bool = false) {
@@ -251,6 +308,7 @@ final class WeComCalendarModel: ObservableObject {
     func disconnect() -> Bool {
         do {
             try credentialStore.clear()
+            creationConnection = UUID()
             sourceTask?.cancel()
             cancelRefresh()
             credential = nil
@@ -302,6 +360,7 @@ final class WeComCalendarModel: ObservableObject {
     }
 
     private func requireCredentialsAgain() {
+        creationConnection = UUID()
         needsCredentials = true
         cancelRefresh()
         clearDisplayedAgenda()

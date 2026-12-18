@@ -363,18 +363,62 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
 
         var physicalLines = text.components(separatedBy: "\n")
         let lineEnding = physicalLines[match.lines.lowerBound].hasSuffix("\r") ? "\r" : ""
+        let folded = foldedCalendarLine("\(header):\(value)").map { $0 + lineEnding }
+        physicalLines.replaceSubrange(match.lines, with: folded)
+        return physicalLines.joined(separator: "\n")
+    }
+
+    private static func foldedCalendarLine(_ value: String) -> [String] {
         var folded: [String] = []
         var line = ""
-        for scalar in "\(header):\(value)".unicodeScalars {
+        for scalar in value.unicodeScalars {
             if line.utf8.count + scalar.utf8.count > 75 {
-                folded.append(line + lineEnding)
+                folded.append(line)
                 line = " "
             }
             line.unicodeScalars.append(scalar)
         }
-        folded.append(line + lineEnding)
-        physicalLines.replaceSubrange(match.lines, with: folded)
-        return physicalLines.joined(separator: "\n")
+        folded.append(line)
+        return folded
+    }
+
+    package func calDAVCreationPayload(uid: UUID, timeZone: TimeZone, now: Date = .now) -> String {
+        func escape(_ value: String) -> String {
+            value.replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+                .replacingOccurrences(of: "\n", with: "\\n")
+                .replacingOccurrences(of: ";", with: "\\;")
+                .replacingOccurrences(of: ",", with: "\\,")
+        }
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.calendar = Calendar(identifier: .gregorian)
+        format.timeZone = .gmt
+        format.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+        var lines = [
+            "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Nexus//Calendar//EN", "BEGIN:VEVENT",
+            "UID:\(uid.uuidString)", "DTSTAMP:\(format.string(from: now))"
+        ]
+        if isAllDay {
+            // DATE values have no UTC offset. The draft has already made the end exclusive.
+            format.timeZone = timeZone
+            format.dateFormat = "yyyyMMdd"
+        }
+        let kind = isAllDay ? ";VALUE=DATE" : ""
+        lines += ["DTSTART\(kind):\(format.string(from: start))", "DTEND\(kind):\(format.string(from: end))",
+                  "SUMMARY:\(escape(title))"]
+        if let location { lines.append("LOCATION:\(escape(location))") }
+        if let notes { lines.append("DESCRIPTION:\(escape(notes))") }
+        lines += ["END:VEVENT", "END:VCALENDAR", ""]
+        return lines.flatMap(Self.foldedCalendarLine).joined(separator: "\r\n")
+    }
+
+    package static func containsCreatedEvent(in text: String, uid: UUID) -> Bool {
+        let records = components(text, resourceURL: nil)
+        guard records.count == 1, let record = records.first,
+              record.fields["UID"]?.1 == uid.uuidString else { return false }
+        return makeEvent(record, timeZone: .current) != nil
     }
 
     private static func decodeParameter(_ value: Substring) -> String {

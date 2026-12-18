@@ -8,10 +8,11 @@ final class CalendarEventCreationWindow: NSObject, NSWindowDelegate {
     static let shared = CalendarEventCreationWindow()
     private var window: NSWindow?
     private weak var model: LocalCalendarModel?
+    private weak var weCom: WeComCalendarModel?
     private var draft: LocalCalendarEventDraft?
 
     func show(
-        model: LocalCalendarModel, appearance: WorkspaceAppearance, palette: WorkspacePalette,
+        model: LocalCalendarModel, weCom: WeComCalendarModel, appearance: WorkspaceAppearance, palette: WorkspacePalette,
         openCalendarSettings: @escaping () -> Void, openPermissions: @escaping () -> Void
     ) {
         NSApp.activate(ignoringOtherApps: true)
@@ -20,8 +21,12 @@ final class CalendarEventCreationWindow: NSObject, NSWindowDelegate {
             return
         }
         model.reloadCreationDestinations()
+        weCom.reloadCreationDestinations()
         self.model = model
-        let draft = LocalCalendarEventDraft(destinations: model.creationDestinations)
+        self.weCom = weCom
+        let destinations = weCom.creationDestinations(including: model.creationDestinations)
+        let draft = LocalCalendarEventDraft(destinations: destinations)
+        if weCom.isCheckingCreationAccess { draft.destination = nil }
         self.draft = draft
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 480, height: 470),
@@ -34,7 +39,7 @@ final class CalendarEventCreationWindow: NSObject, NSWindowDelegate {
         window.delegate = self
         window.collectionBehavior = .moveToActiveSpace
         window.contentView = NSHostingView(rootView: CalendarEventCreationForm(
-            model: model, draft: draft,
+            model: model, weCom: weCom, draft: draft,
             palette: palette, openCalendarSettings: openCalendarSettings, openPermissions: openPermissions,
             close: { [weak window] in window?.close() }
         ))
@@ -45,18 +50,25 @@ final class CalendarEventCreationWindow: NSObject, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         model?.reloadCreationDestinations()
+        weCom?.reloadCreationDestinations()
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        draft?.state != .saving
     }
 
     func windowWillClose(_ notification: Notification) {
         draft?.cancel()
         draft = nil
         model = nil
+        weCom = nil
         window = nil
     }
 }
 
 private struct CalendarEventCreationForm: View {
     @ObservedObject var model: LocalCalendarModel
+    @ObservedObject var weCom: WeComCalendarModel
     @ObservedObject var draft: LocalCalendarEventDraft
     let palette: WorkspacePalette
     let openCalendarSettings: () -> Void
@@ -66,10 +78,13 @@ private struct CalendarEventCreationForm: View {
     @FocusState private var titleFocused: Bool
     @State private var saveError: String?
 
-    private var destinations: LocalCalendarDestinations { model.creationDestinations }
+    private var destinations: CalendarEventDestinations {
+        weCom.creationDestinations(including: model.creationDestinations)
+    }
     private var components: DatePickerComponents { draft.isAllDay ? .date : [.date, .hourAndMinute] }
 
     var body: some View {
+        let destinations = self.destinations
         let issue = draft.validationIssue(in: destinations)
         VStack(spacing: 0) {
             Form {
@@ -77,10 +92,11 @@ private struct CalendarEventCreationForm: View {
                     TextField("标题", text: $draft.title, prompt: Text("日程标题（必填）"))
                         .focused($titleFocused)
                     Picker("所属日历", selection: Binding(
-                        get: { destinations.contains(draft.calendarID) ? draft.calendarID : nil },
-                        set: { draft.calendarID = $0 }
+                        get: { destinations.contains(draft.destination) ? draft.destination : nil },
+                        set: { draft.destination = $0 }
                     )) {
-                        Text(destinations.choices.isEmpty ? "暂无可写日历" : "请选择日历").tag(nil as String?)
+                        Text(destinations.choices.isEmpty && !weCom.isCheckingCreationAccess ? "暂无可写日历" : "请选择日历")
+                            .tag(nil as CalendarEventDestinations.Target?)
                         ForEach(destinations.choices) { source in
                             Text(source.title).tag(Optional(source.id))
                         }
@@ -103,29 +119,37 @@ private struct CalendarEventCreationForm: View {
                 }
             }
             .formStyle(.grouped)
+            .disabled(draft.state != .editing)
             Divider()
             VStack(alignment: .leading, spacing: 12) {
-                if let issue {
-                    Text(issue.localizedDescription)
-                        .foregroundStyle(.secondary)
+                if draft.state == .saving {
+                    ProgressView("正在保存日程…").controlSize(.small)
+                } else if draft.state == .unconfirmed {
+                    Label(WeComCalendarCreationError.unconfirmed.localizedDescription, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
                 } else if let saveError {
                     Label(saveError, systemImage: "exclamationmark.circle")
                         .foregroundStyle(.red)
+                } else if weCom.isCheckingCreationAccess && draft.destination == nil {
+                    ProgressView("正在核对企微日历权限…").controlSize(.small)
+                } else if let issue {
+                    Text(issue.localizedDescription)
+                        .foregroundStyle(.secondary)
                 } else {
                     Text("工作台只显示今天起 7 天内未结束的日程。")
                         .foregroundStyle(.secondary)
                 }
                 HStack {
-                    if let unavailable = destinations.issue {
-                        if unavailable == .accessRequired {
+                    if draft.state == .editing && (destinations.issue != nil || issue == .destinationUnavailable) {
+                        if destinations.issue == .accessRequired {
                             Button("管理日历权限", action: openPermissions)
-                        } else {
-                            Button("打开日历设置", action: openCalendarSettings)
                         }
+                        Button("打开日历设置", action: openCalendarSettings)
                     }
                     Spacer()
-                    Button("取消", action: close)
+                    Button(draft.state == .unconfirmed ? "关闭" : "取消", action: close)
                         .keyboardShortcut(.cancelAction)
+                        .disabled(draft.state == .saving)
                     Button("保存", action: save)
                         .keyboardShortcut(.defaultAction)
                         .buttonStyle(.borderedProminent)
@@ -138,18 +162,40 @@ private struct CalendarEventCreationForm: View {
             .padding(.vertical, 14)
         }
         .workspacePalette(palette.colors(for: colorScheme))
-        .onAppear { titleFocused = true }
-        .onChange(of: draft.calendarID) { _ in saveError = nil }
-        .onChange(of: destinations) { _ in saveError = nil }
+        .onAppear {
+            titleFocused = true
+            selectOnlyDestinationIfAvailable()
+        }
+        .onChange(of: draft.destination) { _ in saveError = nil }
+        .onChange(of: weCom.isCheckingCreationAccess) { checking in
+            if !checking { selectOnlyDestinationIfAvailable() }
+        }
+    }
+
+    private func selectOnlyDestinationIfAvailable() {
+        guard !weCom.isCheckingCreationAccess, draft.state == .editing, draft.destination == nil else { return }
+        let choices = destinations.choices
+        if choices.count == 1 { draft.destination = choices.first?.id }
     }
 
     private func save() {
+        guard draft.state == .editing, let target = draft.destination else { return }
         saveError = nil
-        do {
-            if try model.createEvent(from: draft) { close() }
-        } catch {
-            model.reloadCreationDestinations()
-            saveError = "无法保存日程。\(error.localizedDescription)"
+        Task { @MainActor in
+            guard draft.state == .editing, draft.destination == target else { return }
+            do {
+                let saved: Bool
+                switch target {
+                case .local:
+                    saved = try model.createEvent(from: draft)
+                case .weCom:
+                    saved = try await draft.submitToWeCom(to: destinations, write: weCom.createEvent)
+                }
+                if saved { close() }
+            } catch {
+                if case .local = target { model.reloadCreationDestinations() }
+                saveError = error.localizedDescription
+            }
         }
     }
 }

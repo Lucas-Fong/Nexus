@@ -145,9 +145,11 @@ struct WorkspaceCalendarSettingsView: View {
                     weComCLIModel.startAuthorization()
                 }
                 .buttonStyle(.borderedProminent)
-                Text("用企业微信扫码，在手机上确认日程读取权限。Nexus 使用该连接读取日程。")
+                Text("用企业微信扫码，在手机上确认日程读取权限。")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Text("企微 CLI 仅用于同步日程。如需直接添加，请在「企微 CalDAV」中选择可写日历。")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let message = weComCLIModel.message {
                 Text(message).font(.caption).foregroundStyle(.secondary)
             }

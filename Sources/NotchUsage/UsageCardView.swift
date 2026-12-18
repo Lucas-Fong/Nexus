@@ -572,7 +572,8 @@ struct UsageCardView: View {
         Button {
             onActionTriggered()
             CalendarEventCreationWindow.shared.show(
-                model: localCalendarModel, appearance: preferences.appearance, palette: preferences.palette,
+                model: localCalendarModel, weCom: weComCalendarModel,
+                appearance: preferences.appearance, palette: preferences.palette,
                 openCalendarSettings: onOpenCalendarSettings, openPermissions: onOpenPermissionSettings
             )
         } label: {

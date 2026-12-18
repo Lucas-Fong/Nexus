@@ -3,7 +3,7 @@ import NotchUsageCore
 
 extension WeComCalendarModel {
     var calendarItems: [CalendarSelection.Item] {
-        sources.map { .init(id: $0.id, title: $0.title) }
+        sources.map { .init(id: $0.id, title: $0.title, isReadOnly: $0.allowsEventCreation == false) }
     }
 }
 
@@ -22,6 +22,12 @@ struct WeComCalendarSettingsView: View {
             if model.hasSavedConnection {
                 if !model.sources.isEmpty {
                     CalendarSelectionList(items: model.calendarItems, selectedIDs: $sourceIDs)
+                    Text("勾选后可同步日程。企微确认有创建权限的日历还可直接添加日程，无需授权本地日历。")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if !model.isConnecting, model.sources.contains(where: { sourceIDs.contains($0.id) && $0.allowsEventCreation == nil }) {
+                        Text("部分已选日历的创建权限尚未确认，可刷新日历列表核对。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 } else if !model.isConnecting && model.settingsMessage == nil {
                     Text("没有找到可用的日历。").foregroundStyle(.secondary)
                 }

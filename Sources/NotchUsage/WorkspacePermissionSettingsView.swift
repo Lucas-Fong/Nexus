@@ -144,7 +144,7 @@ struct WorkspacePermissionSettingsView: View {
     private var calendarSettings: some View {
         SettingsDetailSheet(title: "本地日历") {
             status("macOS " + calendarStatus, granted: localCalendar.canRead)
-            Text("在「工具 → 日历」中启用本地来源并选择日历。添加日程时，只有已勾选且可写的日历可供选择。")
+            Text("在「工具 → 日历」中启用本地来源并选择日历。只有已勾选且可写的本地日历可添加日程。企微 CalDAV 使用独立授权。")
                 .font(.callout).foregroundStyle(.secondary)
             if !localCalendar.allowsSourceDiscovery {
                 Button("前往日历设置") {

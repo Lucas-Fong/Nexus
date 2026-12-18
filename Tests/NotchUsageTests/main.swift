@@ -256,6 +256,7 @@ Task { @MainActor in
     NotchCardLayoutTests.run()
     LocalCalendarEventCreationTests.run()
     WeComCalendarTests.run()
+    await WeComCalendarCreationTests.run()
     await WeComCLICalendarTests.run()
     DidaMCPCredentialsTests.run()
         await MCPStreamableHTTPClientTests.run()
