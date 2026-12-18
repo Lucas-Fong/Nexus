@@ -84,6 +84,8 @@ struct NotchUsageApp {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static let permissionSettingsRequested = Notification.Name("NexusPermissionSettingsRequested")
+    // macOS sends this distributed notification when the session locks.
+    private static let screenLockedNotification = Notification.Name("com.apple.screenIsLocked")
 
     private let usageStore = UsageStore(fetcher: CodexUsageClient())
     private let workBuddyConnectionChecker = WorkBuddyConnectionChecker()
@@ -220,7 +222,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.setTaskStatus(state)
         }
     )
+    private let screenAwakeSession = ScreenAwakeSession()
     private var statusItem: NSStatusItem?
+    private weak var screenAwakeMenuItem: NSMenuItem?
     private weak var notionMeetingNotesMenuItem: NSMenuItem?
     private weak var notionNoteMenuItem: NSMenuItem?
     private var refreshTimer: Timer?
@@ -250,6 +254,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(
             self, selector: #selector(openWorkspacePermissionSettings(_:)),
             name: Self.permissionSettingsRequested, object: nil
+        )
+        screenAwakeSession.onChange = { [weak self] in self?.updateScreenAwakeMenuItem() }
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(screenDidLock(_:)),
+            name: Self.screenLockedNotification, object: nil, suspensionBehavior: .deliverImmediately
         )
         let layout = currentCardLayout
         overlay.onCardContentTopInsetChanged = { [weak self] inset in
@@ -313,6 +322,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        DistributedNotificationCenter.default().removeObserver(
+            self, name: Self.screenLockedNotification, object: nil
+        )
+        screenAwakeSession.stop()
         refreshTimer?.invalidate()
         cliCalendarTimer?.invalidate()
         calendarWakeObserver?.cancel()
@@ -382,6 +395,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NSStatusBar.system.removeStatusItem(statusItem)
                 self.statusItem = nil
             }
+            screenAwakeMenuItem = nil
             notionMeetingNotesMenuItem = nil
             notionNoteMenuItem = nil
             return
@@ -396,6 +410,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let menu = NSMenu()
         menu.addItem(withTitle: "立即刷新", action: #selector(refreshNow), keyEquivalent: "r")
+
+        let screenAwake = menu.addItem(withTitle: "", action: #selector(toggleScreenAwake), keyEquivalent: "")
+        screenAwake.target = self
+        screenAwakeMenuItem = screenAwake
+        updateScreenAwakeMenuItem()
 
         let openMeetingNotes = menu.addItem(
             withTitle: "新建 Notion 会议记录",
@@ -428,6 +447,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "退出 Nexus", action: #selector(quit), keyEquivalent: "q")
         item.menu = menu
         statusItem = item
+    }
+
+    private func updateScreenAwakeMenuItem() {
+        guard let item = screenAwakeMenuItem else { return }
+        guard let expiresAt = screenAwakeSession.expiresAt else {
+            item.title = "暂缓锁屏"
+            item.state = .off
+            return
+        }
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .autoupdatingCurrent
+        formatter.dateFormat = "HH:mm"
+        item.title = "暂缓锁屏 · 至 \(formatter.string(from: expiresAt))"
+        item.state = .on
+    }
+
+    @objc private func toggleScreenAwake() {
+        guard !screenAwakeSession.toggle() else { return }
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        let action = screenAwakeSession.expiresAt == nil ? "开启" : "关闭"
+        alert.messageText = "无法\(action)暂缓锁屏"
+        alert.informativeText = "macOS 暂时无法完成操作，请稍后重试。"
+        alert.addButton(withTitle: "好")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
+    @objc private func screenDidLock(_ notification: Notification) {
+        if !screenAwakeSession.stop() {
+            screenAwakeSession.stop()
+        }
     }
 
     private func addQuickCaptureItem(to menu: NSMenu) {
