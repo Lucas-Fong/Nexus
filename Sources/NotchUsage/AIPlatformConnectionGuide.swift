@@ -1,0 +1,106 @@
+import AppKit
+import NotchUsageCore
+import SwiftUI
+
+struct AIPlatformConnectionGuide: View {
+    let platform: PopupWorkspaceSettingsSection
+    @State private var expanded = false
+
+    var body: some View {
+        GroupBox {
+            DisclosureGroup("连接指引", isExpanded: $expanded) {
+                VStack(alignment: .leading, spacing: 8) {
+                    instructions
+                }
+                .font(.callout)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 8)
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    @ViewBuilder
+    private var instructions: some View {
+        switch platform {
+        case .codex:
+            Text("需要本机 Codex CLI。首次安装可先安装 Node.js LTS，再在 macOS「终端」执行：")
+            TerminalCommand(command: "npm install -g @openai/codex")
+            Text("执行以下命令，在浏览器中登录 ChatGPT 账号。")
+            TerminalCommand(command: "codex login")
+            Text("回到 Nexus，开启「在工作台显示 Codex」，点击「测试并刷新」。")
+            HStack(spacing: 16) {
+                Link("下载 Node.js", destination: URL(string: "https://nodejs.org/en/download")!)
+                Link("Codex CLI 安装说明", destination: URL(string: "https://learn.chatgpt.com/docs/codex/cli")!)
+            }
+        case .sharedModel:
+            Text("在服务商后台获取 API Key，选择对应服务并粘贴到「Key / Token」。")
+            Text("使用自定义服务时，填写服务商的 API 基础地址。接口需兼容 OpenAI 的模型列表和 Chat Completions。")
+            Text("点击「获取模型」，从列表选择用于识别待办的模型。测试连接后点击「保存」。")
+            HStack(spacing: 16) {
+                Link("获取 DeepSeek API Key", destination: URL(string: "https://platform.deepseek.com/api_keys")!)
+                Link("获取 OpenAI API Key", destination: URL(string: "https://platform.openai.com/api-keys")!)
+            }
+        case .workBuddy:
+            Text("需要本机 codebuddy 命令。已有 WorkBuddy 桌面版可先点「测试并刷新」，Nexus 也会查找其自带的 CLI。")
+            Text("如需单独安装，先装 Node.js LTS，在 macOS「终端」执行：")
+            TerminalCommand(command: "npm install -g @tencent-ai/codebuddy-code")
+            Text("首次运行下面的命令，按终端提示选择登录方式。")
+            TerminalCommand(command: "codebuddy")
+            Text("登录后回到 Nexus，点击「测试并刷新」检查 CLI，再开启工作台对话。")
+            HStack(spacing: 16) {
+                Link("下载 Node.js", destination: URL(string: "https://nodejs.org/en/download")!)
+                Link("CodeBuddy CLI 安装与登录", destination: URL(string: "https://www.codebuddy.cn/docs/cli/quickstart")!)
+            }
+        case .muse:
+            Text("先安装 uv，再在 macOS「终端」安装社区版 Muse CLI。")
+            TerminalCommand(command: "uv tool install muse-cli==0.3.16")
+            Text("用 Firefox 登录 Muse 网页版，再执行下面的命令，让社区 CLI 使用本机网页登录会话。")
+            TerminalCommand(command: "muse-cli auth export")
+            Text("回到 Nexus，点击「连接 Muse CLI」。网页会话失效时，重新登录并授权。")
+            HStack(spacing: 16) {
+                Link("安装 uv", destination: URL(string: "https://docs.astral.sh/uv/getting-started/installation/")!)
+                Link("打开 Muse", destination: URL(string: "https://muse.ai/")!)
+                Link("Muse CLI 授权说明", destination: URL(string: "https://pypi.org/project/muse-cli/0.3.16/#log-in-once")!)
+            }
+        case .dsh:
+            Text("安装 DeepSeek Harness 桌面版，在 Harness 的模型设置中配置官方 API 通道。")
+            Text("Nexus 会自动查找内置的 dsh。需要把命令添加到终端时，在 Harness 菜单中选择「Manage dsh Command… → Install」。")
+            TerminalCommand(command: "dsh --version")
+            Text("如需手动指定 CLI 路径或在 Nexus 中填写 API Key，先点「保存」，再点「测试连接」。")
+            HStack(spacing: 16) {
+                Link("下载 DeepSeek Harness", destination: URL(string: "https://deepseek.com/en/harness/")!)
+                Link("获取 DeepSeek API Key", destination: URL(string: "https://platform.deepseek.com/api_keys")!)
+            }
+        case .navi:
+            Text("从团队的 Navi 分发渠道安装 macOS 桌面版。打开并登录 Navi，保持聊天主窗口打开。")
+            Text("在 Nexus「公共设置 → 应用权限 → 辅助功能」中为 Nexus 授权。")
+            Text("回到此页点击「检查连接」，再开启「在刘海浮层显示 Navi」。")
+        default:
+            EmptyView()
+        }
+    }
+}
+
+private struct TerminalCommand: View {
+    let command: String
+    @State private var copied = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(command)
+                .font(.system(.callout, design: .monospaced))
+                .textSelection(.enabled)
+            Spacer(minLength: 0)
+            Button(copied ? "已复制" : "复制命令") {
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                copied = pasteboard.setString(command, forType: .string)
+            }
+            .accessibilityLabel(copied ? "已复制 \(command)" : "复制命令 \(command)")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+    }
+}

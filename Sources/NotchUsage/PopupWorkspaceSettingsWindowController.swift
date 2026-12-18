@@ -315,6 +315,9 @@ private struct PopupWorkspaceSettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
                         sectionContent
+                        if model.selectedSection.sidebarGroup == .aiPlatforms || model.selectedSection == .sharedModel {
+                            AIPlatformConnectionGuide(platform: model.selectedSection)
+                        }
                     }
                     .frame(maxWidth: 680, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
