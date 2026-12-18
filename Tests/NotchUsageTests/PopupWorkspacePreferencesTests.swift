@@ -158,8 +158,22 @@ enum PopupWorkspacePreferencesTests {
             let roundTrip = try JSONSerialization.jsonObject(with: JSONEncoder().encode(restored)) as? [String: Any]
             TestCase.expectEqual(roundTrip?["quickCaptureShortcut"] == nil, true)
         }
-        TestCase.run("workspace settings default and persist chat model composer visibility") {
-            chatModelComposerVisibilityDefaultsAndRoundTrips()
+        TestCase.run("下线旧对话入口后保留其他平台排序、字号和可见性") {
+            let data = Data("""
+            {
+              "codexUsageEnabled": true, "tickTickTasksEnabled": false, "quickAddEnabled": false,
+              "appearance": "dark", "chatModelComposerEnabled": true, "dshChatEnabled": true,
+              "conversationOrder": ["chatModel", "dsh", "workBuddy", "codex", "navi", "muse"],
+              "fontSizes": {"chatModel": "large", "dsh": "small"}
+            }
+            """.utf8)
+            let settings = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: data)
+            TestCase.expectEqual(settings.visibleConversationSources, [.dsh, .workBuddy, .codex])
+            TestCase.expectEqual(settings.conversationOrder, [.dsh, .workBuddy, .codex, .navi, .muse])
+            TestCase.expectEqual(settings.fontSizes, ["dsh": .small])
+            let saved = try JSONEncoder().encode(settings)
+            TestCase.expectEqual(String(decoding: saved, as: UTF8.self).contains("chatModel"), false)
+            TestCase.expectEqual(try JSONDecoder().decode(PopupWorkspacePreferences.self, from: saved), settings)
         }
         TestCase.run("workspace refresh policy skips disabled modules") {
             refreshPolicySkipsDisabledModules()
@@ -254,29 +268,6 @@ enum PopupWorkspacePreferencesTests {
         try? store.save(hiddenComposer)
 
         TestCase.expectEqual(try? UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults).load().codexComposerEnabled, false)
-    }
-
-    private static func chatModelComposerVisibilityDefaultsAndRoundTrips() {
-        let (defaults, suiteName) = makeDefaults()
-        defer { removeDefaults(defaults, suiteName: suiteName) }
-        let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
-        let legacyPreferences = """
-        {
-          "notchEnabled": true,
-          "codexUsageEnabled": true,
-          "tickTickTasksEnabled": false,
-          "quickAddEnabled": false,
-          "appearance": "system"
-        }
-        """.data(using: .utf8)!
-        defaults.set(legacyPreferences, forKey: "com.lucasfong.codex-notch.popup-workspace-preferences")
-
-        TestCase.expectEqual(try? store.load().chatModelComposerEnabled, true)
-
-        let hiddenComposer = PopupWorkspacePreferences(chatModelComposerEnabled: false)
-        try? store.save(hiddenComposer)
-
-        TestCase.expectEqual(try? UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults).load().chatModelComposerEnabled, false)
     }
 
     private static func refreshPolicySkipsDisabledModules() {

@@ -11,11 +11,11 @@ struct WorkspacePasteSettingsView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Toggle(WorkspacePasteRoute.tasks.title, isOn: $routing.tasks)
                         .toggleStyle(.switch)
-                    Text("识别文本或图片中的待办，添加到滴答清单。图片先在本机识别文字。")
+                    Text("基础模型从文字中识别待办并添加到滴答清单。图片先在本机转为文字。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     HStack {
-                        Button("设置对话模型") { openSection(.chatModel) }
+                        Button("设置基础模型") { openSection(.sharedModel) }
                         Button("设置滴答清单") { openSection(.tickTick) }
                     }
                 }

@@ -1,6 +1,6 @@
 import Foundation
 
-public enum ChatModelProvider: String, Codable, CaseIterable, Identifiable, Sendable {
+public enum SharedModelProvider: String, Codable, CaseIterable, Identifiable, Sendable {
     case deepSeek
     case openAI
     case custom
@@ -24,8 +24,8 @@ public enum ChatModelProvider: String, Codable, CaseIterable, Identifiable, Send
     }
 }
 
-public struct ChatModelConnection: Equatable, Sendable {
-    public let provider: ChatModelProvider
+public struct SharedModelConnection: Equatable, Sendable {
+    public let provider: SharedModelProvider
     public let baseURL: String
     public let endpoint: URL
     public let apiKey: String?
@@ -35,7 +35,7 @@ public struct ChatModelConnection: Equatable, Sendable {
     }
 
     public init(
-        provider: ChatModelProvider,
+        provider: SharedModelProvider,
         baseURL: String,
         apiKey: String,
         reusing previous: Self? = nil
@@ -46,10 +46,10 @@ public struct ChatModelConnection: Equatable, Sendable {
         let savedKey = previous?.endpoint == endpoint ? previous?.apiKey : nil
         let key = enteredKey.isEmpty ? savedKey : enteredKey
         if let key, key.rangeOfCharacter(from: .controlCharacters) != nil {
-            throw ChatModelError.invalidKey
+            throw SharedModelError.invalidKey
         }
         if provider != .custom, key == nil {
-            throw ChatModelError.missingKey
+            throw SharedModelError.missingKey
         }
         self.provider = provider
         self.baseURL = address
@@ -64,11 +64,11 @@ public struct ChatModelConnection: Equatable, Sendable {
               components.user == nil, components.password == nil,
               components.query == nil, components.fragment == nil,
               (1...65535).contains(components.port ?? 443)
-        else { throw ChatModelError.invalidAddress }
+        else { throw SharedModelError.invalidAddress }
 
         let loopback = ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host)
         guard scheme == "https" || (scheme == "http" && loopback) else {
-            throw ChatModelError.invalidAddress
+            throw SharedModelError.invalidAddress
         }
         components.scheme = scheme
         components.host = host
@@ -76,60 +76,61 @@ public struct ChatModelConnection: Equatable, Sendable {
         while path.hasSuffix("/") { path.removeLast() }
         if !path.hasSuffix("/chat/completions") { path += "/chat/completions" }
         components.percentEncodedPath = path
-        guard let endpoint = components.url else { throw ChatModelError.invalidAddress }
+        guard let endpoint = components.url else { throw SharedModelError.invalidAddress }
         return endpoint
     }
 }
 
-public struct ChatModelConfiguration: Equatable, Sendable {
-    public let connection: ChatModelConnection
+public struct SharedModelConfiguration: Equatable, Sendable {
+    public let connection: SharedModelConnection
     public let model: String
 
-    public var provider: ChatModelProvider { connection.provider }
+    public var provider: SharedModelProvider { connection.provider }
     public var baseURL: String { connection.baseURL }
     public var endpoint: URL { connection.endpoint }
     public var apiKey: String? { connection.apiKey }
 
-    public init(connection: ChatModelConnection, model: String) throws {
+    public init(connection: SharedModelConnection, model: String) throws {
         let model = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !model.isEmpty else { throw ChatModelError.missingModel }
+        guard !model.isEmpty else { throw SharedModelError.missingModel }
         self.connection = connection
         self.model = model
     }
 
     public init(
-        provider: ChatModelProvider,
+        provider: SharedModelProvider,
         baseURL: String,
         model: String,
         apiKey: String,
         reusing previous: Self? = nil
     ) throws {
-        let connection = try ChatModelConnection(
+        let connection = try SharedModelConnection(
             provider: provider, baseURL: baseURL, apiKey: apiKey, reusing: previous?.connection
         )
         try self.init(connection: connection, model: model)
     }
 }
 
-public struct ChatModelConfigurationStore: Sendable {
+public struct SharedModelConfigurationStore: Sendable {
     public let fileURL: URL
 
     public init(directory: URL? = nil) {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        // Reuse the existing file so upgrades keep credentials without copying them.
         let directory = directory ?? support.appendingPathComponent("Nexus/ChatModel", isDirectory: true)
         fileURL = directory.appendingPathComponent("configuration.json")
     }
 
-    public func load() -> ChatModelConfiguration? {
+    public func load() -> SharedModelConfiguration? {
         guard let data = try? Data(contentsOf: fileURL),
               let saved = try? JSONDecoder().decode(StoredConfiguration.self, from: data)
         else { return nil }
-        return try? ChatModelConfiguration(
+        return try? SharedModelConfiguration(
             provider: saved.provider, baseURL: saved.baseURL, model: saved.model, apiKey: saved.apiKey ?? ""
         )
     }
 
-    public func save(_ configuration: ChatModelConfiguration) throws {
+    public func save(_ configuration: SharedModelConfiguration) throws {
         let directory = fileURL.deletingLastPathComponent()
         let manager = FileManager.default
         try manager.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -151,7 +152,7 @@ public struct ChatModelConfigurationStore: Sendable {
     }
 
     private struct StoredConfiguration: Codable {
-        let provider: ChatModelProvider
+        let provider: SharedModelProvider
         let baseURL: String
         let model: String
         let apiKey: String?

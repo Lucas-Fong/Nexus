@@ -1,6 +1,6 @@
 import Foundation
 
-public enum ChatModelError: LocalizedError, Equatable {
+public enum SharedModelError: LocalizedError, Equatable {
     case invalidAddress
     case missingModel
     case missingKey
@@ -10,7 +10,6 @@ public enum ChatModelError: LocalizedError, Equatable {
     case modelListUnavailable
     case invalidModelList
     case emptyResponse
-    case interrupted
     case outputLimit
     case network
     case timeout
@@ -30,7 +29,6 @@ public enum ChatModelError: LocalizedError, Equatable {
         case .modelListUnavailable: "此接口没有提供模型列表，请检查 API 地址或确认服务支持 /models。"
         case .invalidModelList: "无法读取服务返回的模型列表。"
         case .emptyResponse: "模型没有返回文字。"
-        case .interrupted: "模型回复中断，可以重试。"
         case .outputLimit: "回复已达到模型输出上限。"
         case .network: "无法连接模型服务，请检查网络和 API 地址。"
         case .timeout: "模型长时间未响应，可以重试。"
@@ -38,22 +36,7 @@ public enum ChatModelError: LocalizedError, Equatable {
     }
 }
 
-public struct ChatModelMessage: Codable, Equatable, Sendable {
-    public enum Role: String, Codable, Sendable {
-        case user
-        case assistant
-    }
-
-    public let role: Role
-    public let content: String
-
-    public init(role: Role, content: String) {
-        self.role = role
-        self.content = content
-    }
-}
-
-public struct ChatModelCatalogEntry: Decodable, Identifiable, Sendable {
+public struct SharedModelCatalogEntry: Decodable, Identifiable, Sendable {
     public let id: String
     public let name: String?
 
@@ -68,7 +51,7 @@ public struct ChatModelCatalogEntry: Decodable, Identifiable, Sendable {
     }
 }
 
-public struct ChatModelClient: Sendable {
+public struct SharedModelClient: Sendable {
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
@@ -79,25 +62,25 @@ public struct ChatModelClient: Sendable {
 
     public init() {}
 
-    public func listModels(connection: ChatModelConnection) async throws -> [ChatModelCatalogEntry] {
+    public func listModels(connection: SharedModelConnection) async throws -> [SharedModelCatalogEntry] {
         do {
             let (data, response) = try await Self.session.data(for: Self.modelListRequest(connection: connection))
             try Self.check(response)
             guard let catalog = try? JSONDecoder().decode(ModelList.self, from: data) else {
-                throw ChatModelError.invalidModelList
+                throw SharedModelError.invalidModelList
             }
             var seen = Set<String>()
             return catalog.data.filter {
                 !$0.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && seen.insert($0.id).inserted
             }
-        } catch ChatModelError.httpStatus(let status) where [404, 405, 501].contains(status) {
-            throw ChatModelError.modelListUnavailable
+        } catch SharedModelError.httpStatus(let status) where [404, 405, 501].contains(status) {
+            throw SharedModelError.modelListUnavailable
         } catch let error as URLError {
             throw Self.networkError(error)
         }
     }
 
-    public static func modelListRequest(connection: ChatModelConnection) -> URLRequest {
+    public static func modelListRequest(connection: SharedModelConnection) -> URLRequest {
         var request = authorizedRequest(url: connection.modelsEndpoint, apiKey: connection.apiKey)
         request.httpMethod = "GET"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -105,12 +88,12 @@ public struct ChatModelClient: Sendable {
     }
 
     public func complete(
-        configuration: ChatModelConfiguration,
-        messages: [ChatModelMessage],
+        configuration: SharedModelConfiguration,
+        prompt: String,
         maxTokens: Int? = nil
     ) async throws -> String {
         let request = try Self.request(
-            configuration: configuration, messages: messages, streaming: false, maxTokens: maxTokens
+            configuration: configuration, prompt: prompt, maxTokens: maxTokens
         )
         do {
             let (data, response) = try await Self.session.data(for: request)
@@ -121,47 +104,17 @@ public struct ChatModelClient: Sendable {
         }
     }
 
-    public func stream(
-        configuration: ChatModelConfiguration,
-        messages: [ChatModelMessage],
-        onDelta: @Sendable (String) async -> Void
-    ) async throws -> String {
-        let request = try Self.request(configuration: configuration, messages: messages, streaming: true)
-        do {
-            let (bytes, response) = try await Self.session.bytes(for: request)
-            try Self.check(response)
-            if response.mimeType == "application/json" {
-                var data = Data()
-                for try await byte in bytes { data.append(byte) }
-                let reply = try Self.reply(from: data)
-                await onDelta(reply)
-                return reply
-            }
-
-            var stream = ChatModelStream()
-            for try await line in bytes.lines {
-                try Task.checkCancellation()
-                if let delta = try stream.consume(line) { await onDelta(delta) }
-                if stream.isDone { break }
-            }
-            return try stream.result()
-        } catch let error as URLError {
-            throw Self.networkError(error)
-        }
-    }
-
     public static func request(
-        configuration: ChatModelConfiguration,
-        messages: [ChatModelMessage],
-        streaming: Bool,
+        configuration: SharedModelConfiguration,
+        prompt: String,
         maxTokens: Int? = nil
     ) throws -> URLRequest {
         var request = authorizedRequest(url: configuration.endpoint, apiKey: configuration.apiKey)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(streaming ? "text/event-stream, application/json" : "application/json", forHTTPHeaderField: "Accept")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.httpBody = try JSONEncoder().encode(RequestBody(
-            model: configuration.model, messages: messages, stream: streaming,
+            model: configuration.model, messages: [["role": "user", "content": prompt]],
             max_tokens: configuration.provider == .deepSeek ? maxTokens : nil,
             max_completion_tokens: configuration.provider == .openAI ? maxTokens : nil,
             thinking: configuration.provider == .deepSeek ? ["type": "disabled"] : nil
@@ -178,32 +131,32 @@ public struct ChatModelClient: Sendable {
     }
 
     private struct ModelList: Decodable {
-        let data: [ChatModelCatalogEntry]
+        let data: [SharedModelCatalogEntry]
     }
 
     private struct RequestBody: Encodable {
         let model: String
-        let messages: [ChatModelMessage]
-        let stream: Bool
+        let messages: [[String: String]]
+        let stream = false
         let max_tokens: Int?
         let max_completion_tokens: Int?
         let thinking: [String: String]?
     }
 
     private static func check(_ response: URLResponse) throws {
-        guard let response = response as? HTTPURLResponse else { throw ChatModelError.invalidResponse }
-        guard (200..<300).contains(response.statusCode) else { throw ChatModelError.httpStatus(response.statusCode) }
+        guard let response = response as? HTTPURLResponse else { throw SharedModelError.invalidResponse }
+        guard (200..<300).contains(response.statusCode) else { throw SharedModelError.httpStatus(response.statusCode) }
     }
 
     private static func reply(from data: Data) throws -> String {
-        guard let response = try? JSONDecoder().decode(ChatModelResponse.self, from: data) else {
-            throw ChatModelError.invalidResponse
+        guard let response = try? JSONDecoder().decode(SharedModelResponse.self, from: data) else {
+            throw SharedModelError.invalidResponse
         }
         let choice = response.choices.first
         let content = choice?.message?.content ?? ""
-        guard choice?.finish_reason != "length" else { throw ChatModelError.outputLimit }
+        guard choice?.finish_reason != "length" else { throw SharedModelError.outputLimit }
         guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw ChatModelError.emptyResponse
+            throw SharedModelError.emptyResponse
         }
         return content
     }
@@ -211,8 +164,8 @@ public struct ChatModelClient: Sendable {
     private static func networkError(_ error: URLError) -> any Error {
         switch error.code {
         case .cancelled: CancellationError()
-        case .timedOut: ChatModelError.timeout
-        default: ChatModelError.network
+        case .timedOut: SharedModelError.timeout
+        default: SharedModelError.network
         }
     }
 
@@ -229,59 +182,15 @@ public struct ChatModelClient: Sendable {
     }
 }
 
-private struct ChatModelResponse: Decodable {
+private struct SharedModelResponse: Decodable {
     struct Choice: Decodable {
         struct Text: Decodable {
             let content: String?
         }
 
-        let delta: Text?
         let message: Text?
         let finish_reason: String?
     }
 
     let choices: [Choice]
-}
-
-public struct ChatModelStream {
-    public private(set) var isDone = false
-    private var receivedTerminalEvent = false
-    private var finishReason: String?
-    private var reply = ""
-
-    public init() {}
-
-    public mutating func consume(_ line: String) throws -> String? {
-        guard !isDone, line.hasPrefix("data:") else { return nil }
-        let data = line.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
-        if data == "[DONE]" {
-            isDone = true
-            return nil
-        }
-        guard !data.isEmpty else { return nil }
-        guard let event = try? JSONDecoder().decode(ChatModelResponse.self, from: Data(data.utf8)) else {
-            throw ChatModelError.invalidResponse
-        }
-        let choice = event.choices.first
-        if let reason = choice?.finish_reason {
-            receivedTerminalEvent = true
-            finishReason = reason
-        }
-        guard let content = choice?.delta?.content, !content.isEmpty else { return nil }
-        reply += content
-        return content
-    }
-
-    public func result() throws -> String {
-        guard isDone || receivedTerminalEvent else { throw ChatModelError.interrupted }
-        switch finishReason {
-        case "length": throw ChatModelError.outputLimit
-        case "insufficient_system_resource", "aborted": throw ChatModelError.interrupted
-        default: break
-        }
-        guard !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw ChatModelError.emptyResponse
-        }
-        return reply
-    }
 }

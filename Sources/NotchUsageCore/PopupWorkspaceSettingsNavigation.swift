@@ -70,10 +70,10 @@ public enum PopupWorkspaceSettingsSidebarIcon: Equatable, Sendable {
 public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, Sendable {
     case display = "显示"
     case appearance = "外观"
+    case sharedModel = "基础模型"
     case permissions = "应用权限"
     case support = "支持"
     case codex = "Codex"
-    case chatModel = "对话模型"
     case workBuddy = "CodeBuddy"
     case muse = "Muse"
     case dsh = "DeepSeek Harness"
@@ -93,9 +93,9 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
 
     public var sidebarGroup: PopupWorkspaceSettingsSidebarGroup {
         switch self {
-        case .display, .appearance, .permissions, .support:
+        case .display, .appearance, .sharedModel, .permissions, .support:
             .common
-        case .codex, .chatModel, .workBuddy, .muse, .dsh, .navi:
+        case .codex, .workBuddy, .muse, .dsh, .navi:
             .aiPlatforms
         case .tickTick, .calendar, .notion, .feishu, .flomo, .cubox:
             .tools
@@ -112,10 +112,10 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         switch self {
         case .display: .system("rectangle.on.rectangle")
         case .appearance: .system("paintpalette")
+        case .sharedModel: .system("sparkles")
         case .permissions: .system("hand.raised")
         case .support: .system("lifepreserver")
         case .codex: .application(.codex)
-        case .chatModel: .system("sparkles")
         case .dsh: .application(.dsh)
         case .muse: .application(.muse)
         case .navi: .application(.navi)
@@ -141,10 +141,10 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         switch self {
         case .display: "设置工作台入口和菜单栏图标，调整应用显示顺序。"
         case .appearance: "设置明暗模式、配色和工作台字号。"
+        case .sharedModel: "设置 Nexus 识别待办时使用的模型，不影响各 AI 平台的对话。"
         case .permissions: "查看 Nexus 的权限状态，按需逐项申请。"
         case .support: "查看版本、检查更新和导出脱敏错误日志。"
         case .codex: "检查 Codex 本地状态，设置额度显示和新任务工作目录。"
-        case .chatModel: "选择 DeepSeek、OpenAI（GPT）或配置兼容接口。"
         case .dsh: "设置本机 DSH、测试连接并管理工作台对话入口。"
         case .muse: "连接个人版 Muse 的主聊天，设置刘海工作台显示。"
         case .navi: "在刘海工作台使用本机 Navi 对话。"

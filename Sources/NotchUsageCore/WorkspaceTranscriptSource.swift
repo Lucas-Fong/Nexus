@@ -1,6 +1,5 @@
 public enum WorkspaceTranscriptSource: String, CaseIterable, Identifiable, Sendable {
     case codex
-    case chatModel
     case workBuddy
     case muse
     case dsh
@@ -15,7 +14,6 @@ public enum WorkspaceTranscriptSource: String, CaseIterable, Identifiable, Senda
     public var fontApplication: WorkspaceFontApplication {
         switch self {
         case .codex: .codex
-        case .chatModel: .chatModel
         case .workBuddy: .workBuddy
         case .muse: .muse
         case .dsh: .dsh
@@ -26,7 +24,6 @@ public enum WorkspaceTranscriptSource: String, CaseIterable, Identifiable, Senda
     public func isEnabled(in preferences: PopupWorkspacePreferences) -> Bool {
         switch self {
         case .codex: preferences.codexUsageEnabled && preferences.codexComposerEnabled
-        case .chatModel: preferences.chatModelComposerEnabled
         case .workBuddy: preferences.workBuddyStatusEnabled
         case .muse: preferences.museComposerEnabled
         case .dsh: preferences.dshChatEnabled

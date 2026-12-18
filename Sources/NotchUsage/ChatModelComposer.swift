@@ -25,12 +25,6 @@ final class ChatModelDispatchModel: ObservableObject {
     @Published var errorMessage: String?
     @Published var activityMessage: String?
     @Published var turns: [ChatModelTurn] = []
-
-    var history: [ChatModelMessage] {
-        turns.filter(\.completed).flatMap { turn in
-            [.init(role: .user, content: turn.prompt), .init(role: .assistant, content: turn.reply)]
-        }
-    }
 }
 
 struct ChatModelComposer: View {

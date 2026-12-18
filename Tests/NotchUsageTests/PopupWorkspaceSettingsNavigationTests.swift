@@ -27,16 +27,21 @@ enum PopupWorkspaceSettingsNavigationTests {
             }
             TestCase.expectEqual(resourceName, "codebuddy")
         }
-        TestCase.run("对话模型是独立的应用设置入口") {
-            chatModelIsAnIndependentApplicationSetting()
+        TestCase.run("基础模型只在公共设置中出现，不占用对话和字号入口") {
+            TestCase.expectEqual(PopupWorkspaceSettingsSection.sharedModel.rawValue, "基础模型")
+            TestCase.expectEqual(PopupWorkspaceSettingsSection(rawValue: "对话模型"), nil)
+            TestCase.expectEqual(WorkspaceTranscriptSource.allCases.map(\.settingsSection),
+                                 PopupWorkspaceSettingsSection.sections(in: .aiPlatforms))
+            TestCase.expectEqual(WorkspaceFontApplication.allCases.map(\.settingsSection).contains(.sharedModel), false)
+            TestCase.expectEqual(CollectionDropPresentation(.taskInputUnavailable).title, "请先配置基础模型并连接滴答清单")
         }
     }
 
     private static func sectionsAreGroupedByResponsibility() {
         let groups = PopupWorkspaceSettingsSidebarGroup.allCases
         let expectedSections: [[PopupWorkspaceSettingsSection]] = [
-            [.display, .appearance, .permissions, .support],
-            [.codex, .chatModel, .workBuddy, .muse, .dsh, .navi],
+            [.display, .appearance, .sharedModel, .permissions, .support],
+            [.codex, .workBuddy, .muse, .dsh, .navi],
             [.tickTick, .calendar, .notion, .feishu, .flomo, .cubox],
             [.paste, .collection, .notes, .quickCapture]
         ]
@@ -54,7 +59,7 @@ enum PopupWorkspaceSettingsNavigationTests {
     private static func connectedApplicationsUseNativeIconIdentifiers() {
         TestCase.expectEqual(PopupWorkspaceSettingsSection.codex.sidebarIcon, .application(.codex))
         TestCase.expectEqual(PopupWorkspaceSettingsSection.dsh.sidebarIcon, .application(.dsh))
-        TestCase.expectEqual(PopupWorkspaceSettingsSection.chatModel.sidebarIcon, .system("sparkles"))
+        TestCase.expectEqual(PopupWorkspaceSettingsSection.sharedModel.sidebarIcon, .system("sparkles"))
         let museIconResource: String? = if case let .application(application) = PopupWorkspaceSettingsSection.muse.sidebarIcon {
             application.bundledIconResourceName
         } else {
@@ -92,13 +97,5 @@ enum PopupWorkspaceSettingsNavigationTests {
             nil
         }
         TestCase.expectEqual(flomoIconResource, "flomo")
-    }
-
-    private static func chatModelIsAnIndependentApplicationSetting() {
-        TestCase.expectEqual(PopupWorkspaceSettingsSection.chatModel.rawValue, "对话模型")
-        TestCase.expectEqual(
-            PopupWorkspaceSettingsSection.chatModel.subtitle,
-            "选择 DeepSeek、OpenAI（GPT）或配置兼容接口。"
-        )
     }
 }
