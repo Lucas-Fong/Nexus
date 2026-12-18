@@ -9,7 +9,7 @@ public enum ObsidianCollectionError: LocalizedError {
         case .unavailableVault: "无法访问 Obsidian 仓库，请选择包含 .obsidian 的仓库根目录。"
         case .invalidFolder: "请选择仓库内的普通文件夹，不能使用绝对路径、隐藏目录或符号链接。"
         case .cannotWrite: "无法写入 Obsidian，请检查文件夹权限和磁盘空间。"
-        case .configurationChanged: "Obsidian 配置已变更，请重新收藏。"
+        case .configurationChanged: "Obsidian 配置已变更，请重试。"
         }
     }
 }
@@ -18,24 +18,65 @@ public struct ObsidianCollectionConfiguration: Codable, Equatable, Sendable {
     public let vaultPath: String
     public let folder: String
 
-    public init(vaultPath: String, folder: String = "网页收藏") {
+    public let noteFolder: String
+    public let meetingFolder: String
+
+    public init(
+        vaultPath: String, folder: String = "网页收藏",
+        noteFolder: String = "笔记", meetingFolder: String = "会议纪要"
+    ) {
         self.vaultPath = vaultPath
         self.folder = folder.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.noteFolder = noteFolder.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.meetingFolder = meetingFolder.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    public var displayName: String {
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            vaultPath: values.decode(String.self, forKey: .vaultPath),
+            folder: values.decode(String.self, forKey: .folder),
+            noteFolder: values.decodeIfPresent(String.self, forKey: .noteFolder) ?? "笔记",
+            meetingFolder: values.decodeIfPresent(String.self, forKey: .meetingFolder) ?? "会议纪要"
+        )
+    }
+
+    public func folder(for action: NotionQuickActionShortcutTarget) -> String {
+        switch action {
+        case .note: noteFolder
+        case .meetingRecord: meetingFolder
+        }
+    }
+
+    public func hasSameArticleDestination(as other: Self?) -> Bool {
+        vaultPath == other?.vaultPath && folder == other?.folder
+    }
+
+    public var displayName: String { displayName(for: folder) }
+
+    public func displayName(for folder: String) -> String {
         let vault = (vaultPath as NSString).lastPathComponent
         return folder.isEmpty ? vault : "\(vault) / \(folder)"
     }
 
     public func validate() throws {
-        let directory = try openDirectory(create: false)
+        try validate(folder: folder)
+        try validateNoteFolders()
+    }
+
+    public func validateNoteFolders() throws {
+        try validate(folder: noteFolder)
+        try validate(folder: meetingFolder)
+    }
+
+    func validate(folder: String) throws {
+        let directory = try openDirectory(folder: folder, create: false)
         close(directory)
     }
 
     /// Walk each component relative to the selected vault. Never follow links or
     /// recreate a missing vault, even when an external drive or iCloud is offline.
-    func openDirectory(create: Bool) throws -> Int32 {
+    func openDirectory(folder: String, create: Bool) throws -> Int32 {
         let components = folder.isEmpty ? [] : folder.components(separatedBy: "/")
         guard components.allSatisfy({ part in
             !part.isEmpty && !part.hasPrefix(".") && !part.contains("\\") && !part.contains(":")

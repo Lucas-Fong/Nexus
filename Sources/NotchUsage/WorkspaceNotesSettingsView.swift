@@ -4,6 +4,8 @@ import NotchUsageCore
 struct WorkspaceNotesSettingsView: View {
     @Binding var notesProvider: WorkspaceNotesProvider
     let shortcuts: NotionQuickActionShortcuts
+    let obsidian: ObsidianCollectionConfiguration?
+    let openObsidian: () -> Void
     let hasFeishuNoteFolders: Bool
     let onMeetingShortcutChanged: (NotionMeetingNotesShortcut) -> Bool
     let onNoteShortcutChanged: (NotionMeetingNotesShortcut) -> Bool
@@ -22,6 +24,21 @@ struct WorkspaceNotesSettingsView: View {
                     }
                     .pickerStyle(.segmented)
 
+                    if notesProvider == .obsidian {
+                        if let obsidian {
+                            LabeledContent("笔记", value: obsidian.displayName(for: obsidian.noteFolder))
+                            LabeledContent("会议纪要", value: obsidian.displayName(for: obsidian.meetingFolder))
+                        } else {
+                            Text("请先连接 Obsidian 仓库。").foregroundStyle(.orange)
+                        }
+                        HStack {
+                            Text("创建后自动在 Obsidian 中打开。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("设置 Obsidian", action: openObsidian)
+                        }
+                    }
                     if notesProvider == .feishu && !hasFeishuNoteFolders {
                         Text("请在「工具 → 飞书 → 保存去向」设置笔记和会议纪要的文件夹。")
                             .font(.caption)

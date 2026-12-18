@@ -78,6 +78,11 @@ Task { @MainActor in
         CollectionConfigurationPresentationTests.run()
         exit(TestCase.failureCount == 0 ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "obsidian" {
+        await ObsidianCollectionTests.run()
+        await ObsidianNoteTests.run()
+        exit(TestCase.failureCount == 0 ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "collection-destination" {
         CollectionDestinationTests.run()
         await ObsidianCollectionTests.run()
@@ -270,6 +275,7 @@ Task { @MainActor in
     CollectionConfigurationPresentationTests.run()
     CollectionDestinationTests.run()
     await ObsidianCollectionTests.run()
+    await ObsidianNoteTests.run()
     NotionCollectionConfigurationTests.run()
     NotionConnectionStatusTests.run()
     PicGoGitHubConfigurationTests.run()

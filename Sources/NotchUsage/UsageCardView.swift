@@ -79,6 +79,7 @@ final class CollectionStatusModel: ObservableObject {
 
 @MainActor
 final class NotionConnectionCardModel: ObservableObject {
+    @Published var obsidianStatus = WorkspaceStatusDetail(state: .unconfigured, detail: "请先连接 Obsidian 仓库")
     @Published var feishuNotesReady = false
     @Published var feishuActionStatus: String?
     @Published var status: NotionConnectionStatus = .unavailable
@@ -1574,6 +1575,7 @@ struct UsageCardView: View {
     }
 
     private var notionStatus: WorkspaceStatusDetail {
+        if preferences.notesProvider == .obsidian { return notionConnectionModel.obsidianStatus }
         if preferences.notesProvider == .feishu {
             let ready = notionConnectionModel.feishuNotesReady
             let detail = notionConnectionModel.feishuActionStatus ?? (ready ? "已配置" : "请配置飞书文档文件夹")

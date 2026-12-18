@@ -163,6 +163,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
         onNotionConfigurationChanged: @escaping () -> Void,
         collectionDestinationStore: any CollectionDestinationStoring,
         obsidianStore: FileObsidianCollectionStore,
+        onObsidianConfigurationChanged: @escaping () -> Void,
         collectionConfigurationStore: any CollectionConfigurationStoring,
         notionCollectionConfigurationStore: any NotionCollectionConfigurationStoring,
         picGoCollectionConfigurationStore: FilePicGoCollectionConfigurationStore,
@@ -202,6 +203,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
             onNotionConfigurationChanged: onNotionConfigurationChanged,
             collectionDestinationStore: collectionDestinationStore,
             obsidianStore: obsidianStore,
+            onObsidianConfigurationChanged: onObsidianConfigurationChanged,
             collectionConfigurationStore: collectionConfigurationStore,
             notionCollectionConfigurationStore: notionCollectionConfigurationStore,
             picGoCollectionConfigurationStore: picGoCollectionConfigurationStore,
@@ -277,6 +279,7 @@ private struct PopupWorkspaceSettingsView: View {
     let onNotionConfigurationChanged: () -> Void
     let collectionDestinationStore: any CollectionDestinationStoring
     let obsidianStore: FileObsidianCollectionStore
+    let onObsidianConfigurationChanged: () -> Void
     let collectionConfigurationStore: any CollectionConfigurationStoring
     let notionCollectionConfigurationStore: any NotionCollectionConfigurationStoring
     let picGoCollectionConfigurationStore: FilePicGoCollectionConfigurationStore
@@ -444,6 +447,8 @@ private struct PopupWorkspaceSettingsView: View {
             WorkspaceNotesSettingsView(
                 notesProvider: preferenceBinding(\.notesProvider),
                 shortcuts: .init(meetingRecord: model.preferences.notionMeetingNotesShortcut, note: model.preferences.notionNoteShortcut),
+                obsidian: try? obsidianStore.load(),
+                openObsidian: { model.selectedSection = .obsidian },
                 hasFeishuNoteFolders: feishu?.noteDocumentsEnabled == true && feishu?.meetingNotesEnabled == true,
                 onMeetingShortcutChanged: onMeetingNotesShortcutChanged,
                 onNoteShortcutChanged: onNoteShortcutChanged
@@ -466,7 +471,11 @@ private struct PopupWorkspaceSettingsView: View {
                 }
             )
         case .obsidian:
-            ObsidianConfigurationView(store: obsidianStore) { model.selectedSection = .collection }
+            ObsidianConfigurationView(
+                store: obsidianStore, onConfigurationChanged: onObsidianConfigurationChanged,
+                openCollection: { model.selectedSection = .collection },
+                openNotes: { model.selectedSection = .notes }
+            )
         case .feishu:
             FeishuConfigurationView(
                 store: feishuConfigurationStore,

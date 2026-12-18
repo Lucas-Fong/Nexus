@@ -161,6 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     )
     private var isCreatingFeishuEntry = false
+    private var isCreatingObsidianEntry = false
     private let notionMeetingNotesConfigurationStore = FileNotionMeetingNotesConfigurationStore()
     private let notionNoteConfigurationStore = FileNotionMeetingNotesConfigurationStore(destination: .note)
     private let notionQuickCaptureConfigurationStore = FileNotionMeetingNotesConfigurationStore(destination: .quickCapture)
@@ -243,6 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         codexDispatchModel.directory = workspacePreferences.codexDefaultDirectoryURL
         refreshNotionConnectionStatus()
         refreshFeishuConnectionStatus()
+        refreshObsidianConnectionStatus()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -490,14 +492,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func createNotionMeetingRecord() {
-        launchNotionMeetingRecord(calendarContext: nil)
+        launchNotesAction(.meetingRecord, calendarContext: nil)
     }
 
     private func launchNotionMeetingRecord(calendarContext: NotionCalendarPageContext?) {
-        if workspacePreferences.notesProvider == .feishu {
-            launchFeishuNotesAction(.meetingRecord, calendarContext: calendarContext)
-            return
-        }
         guard !isCreatingNotionMeetingRecord else { return }
         // Menu-bar and global-shortcut paths do not flow through UsageCardView's action
         // callback. Hide the nonactivating panel before launching Notion in every path.
@@ -516,14 +514,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func createNotionNote() {
-        launchNotionNote(calendarContext: nil)
+        launchNotesAction(.note, calendarContext: nil)
     }
 
     private func launchNotionNote(calendarContext: NotionCalendarPageContext?) {
-        if workspacePreferences.notesProvider == .feishu {
-            launchFeishuNotesAction(.note, calendarContext: calendarContext)
-            return
-        }
         guard !isCreatingNotionNote else { return }
         // Keep the Nexus panel from remaining above the Notion window while the page opens.
         overlay.dismissCardAfterAction()
@@ -544,6 +538,74 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .templateFailed:
                 notionConnectionCardModel.noteActionStatus = "已保存日程信息，Notion 模板未能套用"
                 showNotionTemplateWarning()
+            }
+        }
+    }
+
+    private func launchNotesAction(
+        _ action: NotionQuickActionShortcutTarget, calendarContext: NotionCalendarPageContext?
+    ) {
+        switch workspacePreferences.notesProvider {
+        case .notion:
+            switch action {
+            case .meetingRecord: launchNotionMeetingRecord(calendarContext: calendarContext)
+            case .note: launchNotionNote(calendarContext: calendarContext)
+            }
+        case .feishu: launchFeishuNotesAction(action, calendarContext: calendarContext)
+        case .obsidian: launchObsidianNotesAction(action, calendarContext: calendarContext)
+        }
+    }
+
+    private func refreshObsidianConnectionStatus() {
+        guard let configuration = try? obsidianStore.load() else {
+            notionConnectionCardModel.obsidianStatus = .init(state: .unconfigured, detail: "请先连接 Obsidian 仓库")
+            return
+        }
+        do {
+            try configuration.validateNoteFolders()
+            notionConnectionCardModel.obsidianStatus = .init(state: .ready, detail: "已连接本地仓库")
+        } catch {
+            notionConnectionCardModel.obsidianStatus = .init(state: .error, detail: error.localizedDescription)
+        }
+    }
+
+    private func launchObsidianNotesAction(
+        _ action: NotionQuickActionShortcutTarget, calendarContext: NotionCalendarPageContext?
+    ) {
+        guard !isCreatingObsidianEntry else { return }
+        overlay.dismissCardAfterAction()
+        guard let configuration = try? obsidianStore.load() else {
+            refreshObsidianConnectionStatus()
+            openPopupWorkspaceSettings(section: .obsidian)
+            return
+        }
+        isCreatingObsidianEntry = true
+        let label = action == .note ? "笔记" : "会议纪要"
+        notionConnectionCardModel.obsidianStatus = .init(state: .busy, detail: "正在创建\(label)…")
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { isCreatingObsidianEntry = false }
+            let document: ObsidianNoteWriter.Document
+            do {
+                document = try await ObsidianNoteWriter(store: obsidianStore).create(
+                    action, configuration: configuration, calendarContext: calendarContext
+                )
+            } catch {
+                let reason = (error as? ObsidianCollectionError ?? .cannotWrite).localizedDescription
+                notionConnectionCardModel.obsidianStatus = .init(state: .error, detail: reason)
+                openPopupWorkspaceSettings(section: .obsidian)
+                showNotesAlert("无法创建 Obsidian \(label)", detail: reason)
+                return
+            }
+            // Once published, never create a second file to recover from a launch failure.
+            if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "md.obsidian"),
+               let url = document.openURL,
+               (try? await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: .init())) != nil {
+                notionConnectionCardModel.obsidianStatus = .init(state: .ready, detail: "已新建\(label)")
+            } else {
+                notionConnectionCardModel.obsidianStatus = .init(state: .warning, detail: "\(label)已保存，自动打开失败")
+                NSWorkspace.shared.activateFileViewerSelecting([document.fileURL])
+                showNotesAlert("\(label)已保存", detail: "未能打开 Obsidian，已在访达中定位文件。")
             }
         }
     }
@@ -576,21 +638,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let message = document.contentAdded ? "已创建飞书文档" : "飞书文档已创建，部分正文未写入"
                 notionConnectionCardModel.feishuActionStatus = opened ? message : message + "，自动打开失败"
                 if !opened {
-                    showFeishuNotesAlert(message, detail: document.url.absoluteString)
+                    showNotesAlert(message, detail: document.url.absoluteString)
                 } else if !document.contentAdded {
-                    showFeishuNotesAlert(message, detail: "已打开文档，可在飞书中补写。")
+                    showNotesAlert(message, detail: "已打开文档，可在飞书中补写。")
                 }
             } catch {
                 let message = error is URLError || error as? FeishuError == .invalidResponse
                     ? "创建状态未确认，请先检查飞书\(destination.title)文件夹。"
                     : error.localizedDescription
                 notionConnectionCardModel.feishuActionStatus = message
-                showFeishuNotesAlert(isNote ? "无法完成飞书笔记创建" : "无法完成飞书会议纪要创建", detail: message)
+                showNotesAlert(isNote ? "无法完成飞书笔记创建" : "无法完成飞书会议纪要创建", detail: message)
             }
         }
     }
 
-    private func showFeishuNotesAlert(_ title: String, detail: String) {
+    private func showNotesAlert(_ title: String, detail: String) {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = title
@@ -706,6 +768,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             collectionDestinationStore: collectionDestinationStore,
             obsidianStore: obsidianStore,
+            onObsidianConfigurationChanged: { [weak self] in self?.refreshObsidianConnectionStatus() },
             collectionConfigurationStore: collectionConfigurationStore,
             notionCollectionConfigurationStore: notionCollectionConfigurationStore,
             picGoCollectionConfigurationStore: picGoCollectionConfigurationStore,
@@ -1210,7 +1273,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return await submitNotionCollection(sourceText, configuration: configuration, task: task, onArticleCaptured: onArticleCaptured)
         case let .obsidian(configuration):
-            guard (try? obsidianStore.load()) == configuration else { return .notConfigured }
+            guard configuration.hasSameArticleDestination(as: try? obsidianStore.load()) else { return .notConfigured }
             return await submitObsidianCollection(sourceText, configuration: configuration, task: task, onArticleCaptured: onArticleCaptured)
         case let .feishu(configuration):
             guard let current = try? feishuConfigurationStore.load(),
@@ -1821,6 +1884,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             || workspacePreferences.localCalendarSourceIDs != preferences.localCalendarSourceIDs
             || workspacePreferences.weComCalendarSourceID != preferences.weComCalendarSourceID
             || workspacePreferences.weComCLICalendarSourceID != preferences.weComCLICalendarSourceID
+        if preferences.notesProvider == .obsidian && workspacePreferences.notesProvider != .obsidian {
+            refreshObsidianConnectionStatus()
+        }
         workspacePreferences = preferences
         if calendarSourceChanged { refreshWorkspaceCalendar() }
         if let selected = transcriptModel.selectedChat {
@@ -1897,10 +1963,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         localCalendarItemID: localCalendarItemID,
                         notesProvider: self.workspacePreferences.notesProvider,
                         onCreateNotionMeetingRecord: { [weak self] in
-                            self?.launchNotionMeetingRecord(calendarContext: .init(event: event, provider: provider))
+                            self?.launchNotesAction(.meetingRecord, calendarContext: .init(event: event, provider: provider))
                         },
                         onCreateNotionNote: { [weak self] in
-                            self?.launchNotionNote(calendarContext: .init(event: event, provider: provider))
+                            self?.launchNotesAction(.note, calendarContext: .init(event: event, provider: provider))
                         }
                     )
                 },

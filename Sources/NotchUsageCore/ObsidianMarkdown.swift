@@ -42,12 +42,7 @@ enum ObsidianMarkdown {
             case let .listItem(text): blocks.append(block(.listItem, escape(text)))
             case let .quote(text): blocks.append(block(.quote, escape(text)))
             case let .richText(kind, runs):
-                let content = runs.map { run in
-                    let text = escape(run.text)
-                    guard let url = run.linkURL else { return text }
-                    return "[\(text)](<\(url.absoluteString)>)"
-                }.joined()
-                blocks.append(block(kind, content))
+                blocks.append(richText(kind, runs))
             case let .code(language, text):
                 let run = text.split(whereSeparator: { $0 != "~" }).map(\.count).max() ?? 0
                 let fence = String(repeating: "~", count: max(3, run + 1))
@@ -73,6 +68,15 @@ enum ObsidianMarkdown {
         "shell", "sql", "swift", "text", "toml", "ts", "tsx", "typescript", "xml", "yaml", "zsh"
     ]
 
+    static func richText(_ kind: WebArticleRichTextBlockKind, _ runs: [WebArticleTextRun]) -> String {
+        let content = runs.map { run in
+            let text = escape(run.text)
+            guard let url = run.linkURL, url.scheme?.lowercased() == "https" else { return text }
+            return "[\(text)](<\(url.absoluteString)>)"
+        }.joined()
+        return block(kind, content)
+    }
+
     private static func block(_ kind: WebArticleRichTextBlockKind, _ text: String) -> String {
         switch kind {
         case let .heading(level): String(repeating: "#", count: level + 1) + " " + text
@@ -84,7 +88,7 @@ enum ObsidianMarkdown {
 
     /// Captured text is plain text, not markup supplied by the page. In particular
     /// it must not create Obsidian embeds, HTML elements or fenced plugin blocks.
-    private static func escape(_ text: String) -> String {
+    static func escape(_ text: String) -> String {
         var output = ""
         var lineStart = true
         for character in text {

@@ -1,5 +1,19 @@
 import Foundation
 
+public enum WorkspaceNotesProvider: String, Codable, CaseIterable, Sendable {
+    case notion
+    case obsidian
+    case feishu
+
+    public var title: String {
+        switch self {
+        case .notion: "Notion"
+        case .obsidian: "Obsidian"
+        case .feishu: "飞书"
+        }
+    }
+}
+
 public enum WorkspaceModule: String, Codable, CaseIterable, Sendable {
     case codexUsage
     case workBuddyStatus
@@ -352,7 +366,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
     }
 
     public var showsWorkspaceNoteActions: Bool {
-        codexUsageEnabled || notesProvider == .feishu
+        codexUsageEnabled || notesProvider != .notion
     }
 
     public mutating func useWorkspaceOrder(from preferences: Self) {

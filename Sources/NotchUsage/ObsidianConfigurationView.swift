@@ -4,15 +4,19 @@ import SwiftUI
 
 struct ObsidianConfigurationView: View {
     let store: FileObsidianCollectionStore
+    let onConfigurationChanged: () -> Void
     let openCollection: () -> Void
+    let openNotes: () -> Void
     @State private var vaults: [String] = []
     @State private var vault = ""
     @State private var folder = "网页收藏"
+    @State private var noteFolder = "笔记"
+    @State private var meetingFolder = "会议纪要"
     @State private var saved: ObsidianCollectionConfiguration?
     @State private var error: String?
 
     private var draft: ObsidianCollectionConfiguration {
-        .init(vaultPath: vault, folder: folder)
+        .init(vaultPath: vault, folder: folder, noteFolder: noteFolder, meetingFolder: meetingFolder)
     }
 
     var body: some View {
@@ -30,7 +34,7 @@ struct ObsidianConfigurationView: View {
                         .pickerStyle(.menu)
                     }
                     Spacer()
-                    Button("选择仓库…") { chooseDirectory(root: true) }
+                    Button("选择仓库…") { chooseDirectory() }
                 }
                 if !vault.isEmpty {
                     Text(shortPath(vault))
@@ -38,14 +42,13 @@ struct ObsidianConfigurationView: View {
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
                 }
-                HStack {
-                    Text("收藏目录")
-                    TextField("留空保存到仓库根目录", text: $folder)
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityLabel("收藏目录")
-                    Button("浏览…") { chooseDirectory(root: false) }.disabled(vault.isEmpty)
+                Divider()
+                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
+                    folderRow("网页收藏", folder: $folder)
+                    folderRow("笔记", folder: $noteFolder)
+                    folderRow("会议纪要", folder: $meetingFolder)
                 }
-                Text("可填写多级目录，如「阅读/网页收藏」。首次收藏时会自动创建。")
+                Text("可填写多级目录，首次写入时自动创建。留空将保存到仓库根目录。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Divider()
@@ -74,16 +77,31 @@ struct ObsidianConfigurationView: View {
         }
         .onAppear(perform: load)
 
-        GroupBox("收藏文章") {
+        GroupBox("功能入口") {
             VStack(alignment: .leading, spacing: 10) {
-                Text("文章保存为 Markdown 笔记，包含正文、原文链接和收藏时间。图片下载到同级「附件」目录，无法下载时保留原图链接。")
-                Text("无需 API 密钥或插件。断开连接会保留已收藏的文件。")
+                Text("三类内容均保存为 Markdown 文件。文章图片保存到同级「附件」目录，无法下载时保留原图链接。")
+                HStack {
+                    Button("网页收藏", action: openCollection)
+                    Button("笔记与会议纪要", action: openNotes)
+                }
+                Text("在对应入口选择 Obsidian 后生效。断开连接会保留仓库里的文件。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Button("前往网页收藏选择去向", action: openCollection)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 4)
+        }
+    }
+
+    private func folderRow(_ title: String, folder: Binding<String>) -> some View {
+        GridRow {
+            Text(title)
+            TextField("仓库根目录", text: folder)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityLabel(title + "目录")
+            Button("浏览…") { chooseDirectory(folder: folder) }
+                .disabled(vault.isEmpty)
+                .accessibilityLabel("选择" + title + "目录")
         }
     }
 
@@ -95,6 +113,8 @@ struct ObsidianConfigurationView: View {
             saved = try store.load()
             selectVault(saved?.vaultPath ?? vaults.first ?? "")
             folder = saved?.folder ?? "网页收藏"
+            noteFolder = saved?.noteFolder ?? "笔记"
+            meetingFolder = saved?.meetingFolder ?? "会议纪要"
             try saved?.validate()
         } catch {
             self.error = (error as? ObsidianCollectionError)?.localizedDescription ?? "无法读取 Obsidian 设置。"
@@ -106,25 +126,25 @@ struct ObsidianConfigurationView: View {
         vault = path
     }
 
-    private func chooseDirectory(root: Bool) {
+    private func chooseDirectory(folder: Binding<String>? = nil) {
         let panel = NSOpenPanel()
-        panel.title = root ? "选择 Obsidian 仓库根目录" : "选择仓库内的收藏目录"
+        panel.title = folder == nil ? "选择 Obsidian 仓库根目录" : "选择仓库内的保存目录"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
-        panel.canCreateDirectories = !root
+        panel.canCreateDirectories = folder != nil
         panel.allowsMultipleSelection = false
         if !vault.isEmpty { panel.directoryURL = URL(fileURLWithPath: vault) }
         guard panel.runModal() == .OK, let selected = panel.url else { return }
         let path = selected.resolvingSymlinksInPath().path
-        if root {
-            selectVault(path)
-        } else {
+        if let folder {
             let base = URL(fileURLWithPath: vault).resolvingSymlinksInPath().path
             guard path == base || path.hasPrefix(base + "/") else {
                 error = "所选文件夹不在当前仓库内。"
                 return
             }
-            folder = String(path.dropFirst(base.count + 1))
+            folder.wrappedValue = String(path.dropFirst(base.count + 1))
+        } else {
+            selectVault(path)
         }
         error = nil
     }
@@ -133,6 +153,7 @@ struct ObsidianConfigurationView: View {
         do {
             try store.save(draft)
             saved = draft
+            onConfigurationChanged()
             error = nil
         } catch {
             self.error = (error as? ObsidianCollectionError)?.localizedDescription ?? "无法保存 Obsidian 设置。"
@@ -143,6 +164,7 @@ struct ObsidianConfigurationView: View {
         do {
             try store.clear()
             saved = nil
+            onConfigurationChanged()
             error = nil
         } catch {
             self.error = "无法移除 Obsidian 设置。"

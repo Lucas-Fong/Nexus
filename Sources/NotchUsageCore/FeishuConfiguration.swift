@@ -1,12 +1,5 @@
 import Foundation
 
-public enum WorkspaceNotesProvider: String, Codable, CaseIterable, Sendable {
-    case notion
-    case feishu
-
-    public var title: String { self == .notion ? "Notion" : "飞书" }
-}
-
 public struct FeishuBaseLink: Sendable {
     private let location: FeishuResourceLink
     let token: String
