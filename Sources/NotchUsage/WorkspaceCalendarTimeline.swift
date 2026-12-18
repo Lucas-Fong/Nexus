@@ -6,6 +6,7 @@ struct WorkspaceCalendarTimeline: View {
     let agenda: WorkspaceCalendarAgenda
     let now: Date
     let fontSize: WorkspaceFontSize
+    let showsProvider: Bool
     let onOpenEvent: (WorkspaceCalendarEvent) -> Void
 
     private var rowHeight: CGFloat { NotchCardLayout.calendarRowHeight(fontSize: fontSize) }
@@ -83,7 +84,12 @@ struct WorkspaceCalendarTimeline: View {
 
     private func eventRow(_ event: WorkspaceCalendarEvent, day: WorkspaceCalendarAgenda.Day) -> some View {
         let time = eventTime(event)
-        let subtitle = if event.calDAVSourceID != nil, let name = event.calendarName { "\(time) · \(name)" } else { time }
+        var subtitleParts = [time]
+        if let name = event.calendarName { subtitleParts.append(name) }
+        if (showsProvider || event.calendarName == nil), let provider = event.sourceProvider {
+            subtitleParts.append(provider.settingsTitle)
+        }
+        let subtitle = subtitleParts.joined(separator: " · ")
         let date = day.isToday ? "今天" : day.date.formatted(.dateTime.month().day().weekday(.wide))
         return Button { onOpenEvent(event) } label: {
             HStack(spacing: 10) {

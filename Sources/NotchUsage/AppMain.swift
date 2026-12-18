@@ -307,8 +307,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        if workspacePreferences.calendarProvider == .local {
-            refreshWorkspaceCalendar()
+        if workspacePreferences.activeCalendarProviders.contains(.local) {
+            localCalendarModel.refresh(sourceIDs: workspacePreferences.localCalendarSourceIDs)
         }
     }
 
@@ -1506,8 +1506,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func refreshWorkspaceCalendar(force: Bool = false) {
         let preferences = workspacePreferences
-        let readsLocal = preferences.calendarEnabled && preferences.calendarProvider == .local
-        let readsWeCom = preferences.calendarEnabled && preferences.calendarProvider == .weCom
+        let readsLocal = preferences.activeCalendarProviders.contains(.local)
+        let readsWeCom = preferences.activeCalendarProviders.contains(.weCom)
         localCalendarModel.refresh(sourceIDs: readsLocal ? preferences.localCalendarSourceIDs : [])
         weComCalendarModel.refresh(sourceIDs: readsWeCom ? preferences.weComCalendarSourceIDs : [], force: force)
         refreshCLICalendar(force: force)
@@ -1515,7 +1515,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func refreshCLICalendar(force: Bool = false) {
         let preferences = workspacePreferences
-        let readsCLI = preferences.calendarEnabled && preferences.calendarProvider == .weComCLI
+        let readsCLI = preferences.activeCalendarProviders.contains(.weComCLI)
         weComCLICalendarModel.refresh(sourceID: readsCLI ? preferences.weComCLICalendarSourceID : nil, force: force)
     }
 
@@ -1620,11 +1620,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             range: workspacePreferences.tickTickTaskRange,
             includesOverdue: workspacePreferences.tickTickIncludesOverdue
         )
-        let events = switch workspacePreferences.calendarProvider {
-        case .local: localCalendarModel.events
-        case .weCom: weComCalendarModel.events
-        case .weComCLI: weComCLICalendarModel.events
-        }
+        let agenda = WorkspaceCalendarAgenda(eventsByProvider: [
+            .local: localCalendarModel.events,
+            .weCom: weComCalendarModel.events,
+            .weComCLI: weComCLICalendarModel.events
+        ], activeProviders: workspacePreferences.activeCalendarProviders)
         let activeChat = workspacePreferences.activeConversation(preferred: transcriptModel.selectedChat)
         return NotchCardLayout.resolve(
             preferences: workspacePreferences,
@@ -1632,7 +1632,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hasTickTickMessage: tickTickMessage != nil,
             showsTickTickContent: showsTickTickContent,
             collectionStatusRowCount: collectionStatusModel.rowCount,
-            calendarEventCount: WorkspaceCalendarEvent.upcoming(in: events).count,
+            calendarEventCount: agenda.count,
             showsChatAttachmentRow: activeChat.flatMap { chatAttachmentDraft(for: $0) }?.wrappedValue.isVisible == true,
             quickCaptureExpanded: quickCaptureModel.isExpanded,
             quickCaptureHasWarning: quickCaptureModel.warning != nil
@@ -1776,7 +1776,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             || workspacePreferences.floatingBallPosition != preferences.floatingBallPosition
             || workspacePreferences.floatingBallDisplayID != preferences.floatingBallDisplayID
         let defaultDirectoryChanged = workspacePreferences.codexDefaultDirectoryPath != preferences.codexDefaultDirectoryPath
-        let calendarSourceChanged = workspacePreferences.calendarProvider != preferences.calendarProvider
+        let calendarSourceChanged = workspacePreferences.calendarProviders != preferences.calendarProviders
             || workspacePreferences.calendarEnabled != preferences.calendarEnabled
             || workspacePreferences.localCalendarSourceIDs != preferences.localCalendarSourceIDs
             || workspacePreferences.weComCalendarSourceIDs != preferences.weComCalendarSourceIDs
@@ -1855,8 +1855,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let invitationReply: CalendarInvitationReply?
                     if provider == .weCom, event.calDAVInvitation != nil, let sourceID = event.calDAVSourceID {
                         invitationReply = { [weak self] response in
-                            guard let self, self.workspacePreferences.calendarProvider == .weCom,
-                                  self.workspacePreferences.calendarEnabled,
+                            guard let self, self.workspacePreferences.activeCalendarProviders.contains(.weCom),
                                   self.workspacePreferences.weComCalendarSourceIDs.contains(sourceID) else {
                                 throw WeComCalendarReplyError.unavailable
                             }

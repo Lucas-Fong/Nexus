@@ -6,7 +6,7 @@ struct WorkspaceCalendarSettingsView: View {
     @ObservedObject var localModel: LocalCalendarModel
     @ObservedObject var weComModel: WeComCalendarModel
     @ObservedObject var weComCLIModel: WeComCLICalendarModel
-    @Binding var provider: WorkspaceCalendarProvider
+    @Binding var providers: Set<WorkspaceCalendarProvider>
     @Binding var enabled: Bool
     @Binding var localSourceIDs: Set<String>
     @Binding var weComSourceIDs: Set<String>
@@ -17,23 +17,32 @@ struct WorkspaceCalendarSettingsView: View {
     var body: some View {
         GroupBox("日历来源") {
             VStack(alignment: .leading, spacing: 12) {
-                Picker("日历来源", selection: $provider) {
+                HStack(spacing: 16) {
                     ForEach(WorkspaceCalendarProvider.allCases) { source in
-                        Text(source == .weCom ? "企微 CalDAV" : source.title).tag(source)
+                        Toggle(source.settingsTitle, isOn: Binding(
+                            get: { providers.contains(source) },
+                            set: { checked in
+                                if checked {
+                                    providers.insert(source)
+                                } else {
+                                    providers.remove(source)
+                                }
+                            }
+                        ))
+                        .toggleStyle(.checkbox)
                     }
                 }
-                .pickerStyle(.segmented)
                 Toggle("在工作台显示日历", isOn: $enabled)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 4)
         }
 
-        switch provider {
-        case .local: localSettings
-        case .weCom: WeComCalendarSettingsView(model: weComModel, sourceIDs: $weComSourceIDs)
-        case .weComCLI: cliSettings
+        if providers.contains(.local) { localSettings }
+        if providers.contains(.weCom) {
+            WeComCalendarSettingsView(model: weComModel, sourceIDs: $weComSourceIDs)
         }
+        if providers.contains(.weComCLI) { cliSettings }
     }
 
     private var cliSettings: some View {

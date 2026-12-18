@@ -271,21 +271,21 @@ struct UsageCardView: View {
         return tickTickMessage != nil
     }
 
-    private var usesLocalCalendar: Bool { preferences.calendarProvider == .local }
     private var tickTickFontSize: WorkspaceFontSize { preferences.fontSize(for: .tickTick) }
     private var notionFontSize: WorkspaceFontSize { preferences.fontSize(for: .notion) }
     private var calendarFontSize: WorkspaceFontSize { preferences.fontSize(for: .calendar) }
 
-    private var calendarEvents: [WorkspaceCalendarEvent] {
-        switch preferences.calendarProvider {
-        case .local: localCalendarModel.events
-        case .weCom: weComCalendarModel.events
-        case .weComCLI: weComCLICalendarModel.events
-        }
+    private var calendarEventsByProvider: [WorkspaceCalendarProvider: [WorkspaceCalendarEvent]] {
+        [
+            .local: localCalendarModel.events,
+            .weCom: weComCalendarModel.events,
+            .weComCLI: weComCLICalendarModel.events
+        ]
     }
 
     private var calendarAgenda: WorkspaceCalendarAgenda {
-        WorkspaceCalendarAgenda(events: calendarEvents, now: calendarNow)
+        WorkspaceCalendarAgenda(eventsByProvider: calendarEventsByProvider,
+                                activeProviders: preferences.activeCalendarProviders, now: calendarNow)
     }
 
     private var weComCalendarEmptyMessage: String {
@@ -370,7 +370,7 @@ struct UsageCardView: View {
         .onChange(of: dshConversation.isSending) { noteReplyCompletion($0, from: .dsh) }
         .onChange(of: museChatModel.isResponding) { noteReplyCompletion($0, from: .muse) }
         .onChange(of: naviModel.isSending) { noteReplyCompletion($0, from: .navi) }
-        .onChange(of: calendarEvents) { _ in calendarNow = .now }
+        .onChange(of: calendarEventsByProvider) { _ in calendarNow = .now }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { time in
             if preferences.calendarEnabled { calendarNow = time }
         }
@@ -446,7 +446,7 @@ struct UsageCardView: View {
         case .quickCapture: "工作台"
         default: section.title
         }
-        let reservesCalendarSyncTime = preferences.calendarProvider == .weComCLI
+        let reservesCalendarSyncTime = preferences.activeCalendarProviders.contains(.weComCLI)
         return HStack {
             HStack(spacing: 4) {
                 Text(title)
@@ -519,8 +519,8 @@ struct UsageCardView: View {
             case .tickTick:
                 return [(section.title, tickTickStatus)]
             case .calendar:
-                let title = usesLocalCalendar ? "本地日历" : "企业微信日历"
-                return [(title, calendarStatus)]
+                let sources = calendarStatuses.map { ($0.provider.settingsTitle, $0.status) }
+                return sources.isEmpty ? [(section.title, .init(state: .unconfigured, detail: "尚未选择来源"))] : sources
             case .quickCapture:
                 return preferences.showsWorkspaceNoteActions ? [(preferences.notesProvider.title, notionStatus)] : []
             }
@@ -557,9 +557,11 @@ struct UsageCardView: View {
     private var calendarSection: some View {
         let agenda = calendarAgenda
         if !agenda.days.isEmpty {
-            WorkspaceCalendarTimeline(agenda: agenda, now: calendarNow, fontSize: calendarFontSize) { event in
+            WorkspaceCalendarTimeline(agenda: agenda, now: calendarNow, fontSize: calendarFontSize,
+                                      showsProvider: preferences.activeCalendarProviders.count > 1) { event in
+                guard let provider = event.sourceProvider else { return }
                 onActionTriggered()
-                onOpenCalendarEvent(event, preferences.calendarProvider)
+                onOpenCalendarEvent(event, provider)
             }
         } else {
             calendarEmptyRow
@@ -569,44 +571,26 @@ struct UsageCardView: View {
 
     @ViewBuilder
     private var calendarEmptyRow: some View {
-        if let title = calendarSetupTitle {
+        let statuses = calendarStatuses
+        if statuses.allSatisfy({ $0.status.state == .unconfigured }) {
+            let title = statuses.count == 1 ? statuses[0].status.detail : "选择日历来源"
             Button(title, action: onOpenCalendarSettings)
                 .buttonStyle(.link)
                 .font(.system(size: calendarFontSize.points(11)))
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            let weComLoadingMessage = if weComCalendarModel.hasLoadedFirstDay {
-                "暂未读取到今天的日程，正在补齐…"
-            } else if weComCalendarModel.lastSyncedAt != nil {
-                "上次同步暂无后续日程，正在更新…"
-            } else {
-                "正在读取企业微信日历…"
-            }
-            let status = usesLocalCalendar ? localCalendarModel.calendarMessage
-                : weComCalendarModel.calendarMessage ?? (weComCalendarModel.isRefreshing ? weComLoadingMessage : nil)
-            let emptyMessage = usesLocalCalendar ? "所选日历未来 7 天暂无日程" : weComCalendarEmptyMessage
-            let display = if preferences.calendarProvider == .weComCLI {
-                weComCLICalendarModel.message ?? (weComCLICalendarModel.isRefreshing ? "正在同步企微日程…" : "所选日历暂无后续日程")
-            } else {
-                status ?? emptyMessage
-            }
-            Text(display).font(.system(size: calendarFontSize.points(11))).foregroundStyle(.secondary)
+            Text(calendarEmptyMessage(statuses)).font(.system(size: calendarFontSize.points(11))).foregroundStyle(.secondary)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private var calendarSetupTitle: String? {
-        if usesLocalCalendar {
-            if !localCalendarModel.canRead { return "授权读取本地日历" }
-            return preferences.localCalendarSourceIDs.isEmpty ? "选择本地日历" : nil
+    private func calendarEmptyMessage(_ statuses: [(provider: WorkspaceCalendarProvider, status: WorkspaceStatusDetail)]) -> String {
+        if let issue = statuses.first(where: { [.busy, .error, .warning].contains($0.status.state) }) {
+            return statuses.count == 1 ? issue.status.detail : "\(issue.provider.settingsTitle) · \(issue.status.detail)"
         }
-        if preferences.calendarProvider == .weComCLI {
-            if !weComCLICalendarModel.isConnected { return "授权企微日历" }
-            return preferences.weComCLICalendarSourceID == nil ? "选择企微 CLI 日历" : nil
-        }
-        if weComCalendarModel.needsCredentials { return "填写企微日历同步凭证" }
-        return preferences.weComCalendarSourceIDs.isEmpty ? "选择企微日历" : nil
+        if statuses.count == 1, statuses[0].provider == .weCom { return weComCalendarEmptyMessage }
+        return "所选日历未来 7 天暂无日程"
     }
 
     private var aiChatSection: some View {
@@ -1589,27 +1573,36 @@ struct UsageCardView: View {
         return .init(state: isReady ? .ready : .unconfigured, detail: detail)
     }
 
-    private var calendarStatus: WorkspaceStatusDetail {
-        if preferences.calendarProvider == .weComCLI {
-            return cliCalendarStatus
+    private var calendarStatuses: [(provider: WorkspaceCalendarProvider, status: WorkspaceStatusDetail)] {
+        WorkspaceCalendarProvider.allCases.filter { preferences.activeCalendarProviders.contains($0) }.map {
+            ($0, calendarStatus(for: $0))
         }
-        if usesLocalCalendar {
+    }
+
+    private func calendarStatus(for provider: WorkspaceCalendarProvider) -> WorkspaceStatusDetail {
+        switch provider {
+        case .weComCLI:
+            return cliCalendarStatus
+        case .local:
             if localCalendarModel.isRequestingAccess { return .init(state: .busy, detail: "正在请求日历授权…") }
             guard localCalendarModel.canRead else {
                 if let message = localCalendarModel.errorMessage { return .init(state: .error, detail: message) }
-                return .init(state: .unconfigured, detail: "尚未授权读取")
+                return .init(state: .unconfigured, detail: "授权读取本地日历")
             }
             guard !preferences.localCalendarSourceIDs.isEmpty else {
-                return .init(state: .unconfigured, detail: "尚未选择日历")
+                return .init(state: .unconfigured, detail: "选择本地日历")
             }
             if let message = localCalendarModel.calendarMessage { return .init(state: .error, detail: message) }
-        } else {
+        case .weCom:
             if weComCalendarModel.isConnecting || weComCalendarModel.isRefreshing {
                 let detail = weComCalendarModel.hasLoadedFirstDay ? "今天已读取，正在补齐其他日程…" : "正在同步日程…"
                 return .init(state: .busy, detail: detail)
             }
+            if weComCalendarModel.needsCredentials {
+                return .init(state: .unconfigured, detail: "填写企微日历同步凭证")
+            }
             guard !preferences.weComCalendarSourceIDs.isEmpty else {
-                return .init(state: .unconfigured, detail: "尚未选择企业微信日历")
+                return .init(state: .unconfigured, detail: "选择企微日历")
             }
             if let message = weComCalendarModel.calendarMessage {
                 if weComCalendarModel.lastSyncedAt != nil {
@@ -1620,7 +1613,8 @@ struct UsageCardView: View {
                 }
                 return .init(state: .error, detail: message)
             }
-            if weComCalendarModel.lastSyncedAt != nil && calendarAgenda.days.isEmpty {
+            if weComCalendarModel.lastSyncedAt != nil,
+               weComCalendarModel.events.allSatisfy({ $0.participationStatus == .declined }) {
                 return .init(state: .ready, detail: weComCalendarEmptyMessage)
             }
         }
@@ -1629,10 +1623,10 @@ struct UsageCardView: View {
 
     private var cliCalendarStatus: WorkspaceStatusDetail {
         guard weComCLICalendarModel.isConnected else {
-            return .init(state: .unconfigured, detail: "尚未授权企微日历")
+            return .init(state: .unconfigured, detail: "授权企微 CLI 日历")
         }
         guard preferences.weComCLICalendarSourceID != nil else {
-            return .init(state: .unconfigured, detail: "尚未选择企微 CLI 日历")
+            return .init(state: .unconfigured, detail: "选择企微 CLI 日历")
         }
         let savedTime = weComCLICalendarModel.lastSyncedAt.map {
             "上次同步 \($0.formatted(date: .omitted, time: .shortened))"

@@ -68,12 +68,16 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
     public var codexDefaultModel: String?
     public var workBuddyDefaultModel: String?
     public var calendarEnabled: Bool
-    public var calendarProvider: WorkspaceCalendarProvider
+    public var calendarProviders: Set<WorkspaceCalendarProvider>
     public var localCalendarSourceIDs: Set<String>
     public var weComCalendarSourceIDs: Set<String>
     public var weComCLICalendarSourceID: String?
     public private(set) var sectionOrder: [WorkspaceCardSection]
     public private(set) var conversationOrder: [WorkspaceTranscriptSource]
+
+    public var activeCalendarProviders: Set<WorkspaceCalendarProvider> {
+        calendarEnabled ? calendarProviders : []
+    }
 
     public var codexDefaultDirectoryURL: URL {
         if let path = codexDefaultDirectoryPath, path.hasPrefix("/") {
@@ -107,7 +111,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         codexDefaultModel: String? = nil,
         workBuddyDefaultModel: String? = nil,
         calendarEnabled: Bool = false,
-        calendarProvider: WorkspaceCalendarProvider = .local,
+        calendarProviders: Set<WorkspaceCalendarProvider> = [.local],
         localCalendarSourceIDs: Set<String> = [],
         weComCalendarSourceIDs: Set<String> = [],
         weComCLICalendarSourceID: String? = nil,
@@ -141,7 +145,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         self.codexDefaultModel = codexDefaultModel
         self.workBuddyDefaultModel = workBuddyDefaultModel
         self.calendarEnabled = calendarEnabled
-        self.calendarProvider = calendarProvider
+        self.calendarProviders = calendarProviders
         self.localCalendarSourceIDs = localCalendarSourceIDs
         self.weComCalendarSourceIDs = weComCalendarSourceIDs
         self.weComCLICalendarSourceID = weComCLICalendarSourceID
@@ -183,7 +187,8 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         case workBuddyDefaultModel
         case calendarEnabled
         case legacyWeComCalendarEnabled = "weComCalendarEnabled"
-        case calendarProvider
+        case calendarProviders
+        case legacyCalendarProvider = "calendarProvider"
         case localCalendarSourceIDs
         case legacyLocalCalendarSourceID = "localCalendarSourceID"
         case weComCalendarSourceIDs
@@ -237,16 +242,24 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         if workBuddyDefaultModel == "" { workBuddyDefaultModel = nil }
         calendarEnabled = try container.decodeIfPresent(Bool.self, forKey: .calendarEnabled)
             ?? container.decodeIfPresent(Bool.self, forKey: .legacyWeComCalendarEnabled) ?? false
-        let savedCalendarProvider = try? container.decode(WorkspaceCalendarProvider.self, forKey: .calendarProvider)
-        calendarProvider = savedCalendarProvider ?? .local
+        let savedProviders = try container.decodeIfPresent([WorkspaceCalendarProvider].self, forKey: .calendarProviders)
+        let legacyProvider = try? container.decode(WorkspaceCalendarProvider.self, forKey: .legacyCalendarProvider)
         let savedLocalSources = try container.decodeIfPresent([String].self, forKey: .localCalendarSourceIDs)
         let previousLocalSource = try container.decodeIfPresent(String.self, forKey: .legacyLocalCalendarSourceID)
         localCalendarSourceIDs = Set(savedLocalSources ?? [previousLocalSource].compactMap { $0 })
         let savedWeComSources = try container.decodeIfPresent([String].self, forKey: .weComCalendarSourceIDs)
-        let previousWeComSource = savedCalendarProvider == nil ? nil
+        let previousWeComSource = legacyProvider == nil ? nil
             : try container.decodeIfPresent(String.self, forKey: .legacyWeComCalendarSourceID)
         weComCalendarSourceIDs = Set(savedWeComSources ?? [previousWeComSource].compactMap { $0 })
         weComCLICalendarSourceID = try container.decodeIfPresent(String.self, forKey: .weComCLICalendarSourceID)
+        if let savedProviders {
+            calendarProviders = Set(savedProviders)
+        } else {
+            // Keep CLI enabled only when it was the active source in the old settings.
+            calendarProviders = [legacyProvider ?? .local]
+            if !localCalendarSourceIDs.isEmpty { calendarProviders.insert(.local) }
+            if !weComCalendarSourceIDs.isEmpty { calendarProviders.insert(.weCom) }
+        }
         let storedLegacyOrder = (try? container.decode([String].self, forKey: .applicationOrder)) ?? []
         let legacyOrder = storedLegacyOrder
             .map { $0 == "dsh" ? "chatModel" : $0 }
@@ -301,7 +314,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         try container.encodeIfPresent(codexDefaultModel, forKey: .codexDefaultModel)
         try container.encodeIfPresent(workBuddyDefaultModel, forKey: .workBuddyDefaultModel)
         try container.encode(calendarEnabled, forKey: .calendarEnabled)
-        try container.encode(calendarProvider, forKey: .calendarProvider)
+        try container.encode(WorkspaceCalendarProvider.allCases.filter { calendarProviders.contains($0) }, forKey: .calendarProviders)
         try container.encode(localCalendarSourceIDs.sorted(), forKey: .localCalendarSourceIDs)
         try container.encode(weComCalendarSourceIDs.sorted(), forKey: .weComCalendarSourceIDs)
         try container.encodeIfPresent(weComCLICalendarSourceID, forKey: .weComCLICalendarSourceID)

@@ -83,7 +83,10 @@ final class LocalCalendarModel: ObservableObject {
     func refresh(sourceIDs: Set<String>) {
         currentSourceIDs = sourceIDs
         refreshAuthorization()
-        guard canRead else { return }
+        guard canRead else {
+            updateEvents([], message: nil)
+            return
+        }
         guard !sourceIDs.isEmpty else {
             updateEvents([], message: "请选择要在工作台显示的日历")
             return

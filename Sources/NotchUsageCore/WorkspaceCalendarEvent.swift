@@ -14,6 +14,8 @@ public enum WorkspaceCalendarProvider: String, CaseIterable, Identifiable, Codab
         case .weComCLI: "企微 CLI"
         }
     }
+
+    package var settingsTitle: String { self == .weCom ? "企微 CalDAV" : title }
 }
 
 public struct WorkspaceCalendarAgenda: Sendable {
@@ -42,6 +44,20 @@ public struct WorkspaceCalendarAgenda: Sendable {
         days = grouped.sorted { $0.key < $1.key }.map { date, events in
             Day(date: date, isToday: date == today, events: events)
         }
+    }
+
+    package init(
+        eventsByProvider: [WorkspaceCalendarProvider: [WorkspaceCalendarEvent]], activeProviders: Set<WorkspaceCalendarProvider>,
+        now: Date = .now, calendar: Calendar = .current
+    ) {
+        let combined = activeProviders.flatMap { provider in
+            (eventsByProvider[provider] ?? []).map { event in
+                var sourcedEvent = event
+                sourcedEvent.sourceProvider = provider
+                return sourcedEvent
+            }
+        }
+        self.init(events: combined, now: now, calendar: calendar)
     }
 }
 
@@ -72,6 +88,7 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
     public package(set) var participationStatus: ParticipationStatus?
     package private(set) var calDAVInvitation: CalDAVInvitation?
     package var calDAVSourceID: String?
+    package var sourceProvider: WorkspaceCalendarProvider?
 
     public init(
         title: String, start: Date, end: Date, isAllDay: Bool, url: URL?,
@@ -105,7 +122,8 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         if lhs.start != rhs.start { return lhs.start < rhs.start }
         if lhs.end != rhs.end { return lhs.end < rhs.end }
         if lhs.title != rhs.title { return lhs.title < rhs.title }
-        return (lhs.calendarName ?? "", lhs.calDAVSourceID ?? "") < (rhs.calendarName ?? "", rhs.calDAVSourceID ?? "")
+        return (lhs.calendarName ?? "", lhs.sourceProvider?.rawValue ?? "", lhs.calDAVSourceID ?? "")
+            < (rhs.calendarName ?? "", rhs.sourceProvider?.rawValue ?? "", rhs.calDAVSourceID ?? "")
     }
 
     public static func next(in events: [Self], now: Date = .now) -> Self? {

@@ -414,7 +414,7 @@ private struct PopupWorkspaceSettingsView: View {
                 localModel: localCalendarModel,
                 weComModel: weComCalendarModel,
                 weComCLIModel: weComCLICalendarModel,
-                provider: preferenceBinding(\.calendarProvider),
+                providers: preferenceBinding(\.calendarProviders),
                 enabled: preferenceBinding(\.calendarEnabled),
                 localSourceIDs: calendarSourcesBinding(\.localCalendarSourceIDs),
                 weComSourceIDs: calendarSourcesBinding(\.weComCalendarSourceIDs),
