@@ -16,6 +16,15 @@ enum NotchOverlayStateTests {
         }
     }
 
+    // 200 ms is the minimum hover duration. The main actor can start the
+    // pending show task later, so observe completion with a bounded wait.
+    private static func waitForHover(_ machine: HoverVisibilityMachine) async throws {
+        let deadline = ContinuousClock.now + .seconds(1)
+        while !machine.isVisible && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
     static func run() async {
         runScreenSelection()
         await TestCase.run("sweeping across the trigger never opens the card") {
@@ -28,11 +37,13 @@ enum NotchOverlayStateTests {
         }
         await TestCase.run("hover opens the card only after a continuous stay on the trigger") {
             var transitions: [Bool] = []
-            let machine = HoverVisibilityMachine(onVisibilityChanged: { transitions.append($0) })
+            let start = ContinuousClock.now
+            let machine = HoverVisibilityMachine(onVisibilityChanged: { visible in
+                TestCase.expectEqual(start.duration(to: .now) >= .milliseconds(200), true)
+                transitions.append(visible)
+            })
             machine.send(.enteredTrigger)
-            try await Task.sleep(for: .milliseconds(100))
-            TestCase.expectEqual(transitions, [])
-            try await Task.sleep(for: .milliseconds(170))
+            try await waitForHover(machine)
             TestCase.expectEqual(transitions, [true])
         }
         await TestCase.run("hover checks the live pointer when AppKit misses an exit") {
@@ -44,17 +55,20 @@ enum NotchOverlayStateTests {
             TestCase.expectEqual(machine.isVisible, false)
         }
         await TestCase.run("主动收起后，重复进入通知不会触发悬停，真正移出后可以重新展开") {
-            let machine = HoverVisibilityMachine()
+            var transitions: [Bool] = []
+            let machine = HoverVisibilityMachine(onVisibilityChanged: { transitions.append($0) })
             machine.send(.activatedTrigger)
             machine.dismiss(suppressingTriggerUntilExit: true)
             machine.send(.enteredTrigger)
             try await Task.sleep(for: .milliseconds(260))
             TestCase.expectEqual(machine.isVisible, false)
+            TestCase.expectEqual(transitions, [true, false])
 
             machine.send(.exitedTrigger)
             machine.send(.enteredTrigger)
-            try await Task.sleep(for: .milliseconds(260))
+            try await waitForHover(machine)
             TestCase.expectEqual(machine.isVisible, true)
+            TestCase.expectEqual(transitions, [true, false, true])
         }
         await TestCase.run("activating the trigger opens immediately and clears pending hover") {
             let machine = HoverVisibilityMachine()
@@ -244,7 +258,7 @@ enum NotchOverlayStateTests {
         machine.send(.endedModalInteraction)
         TestCase.expectEqual(machine.isVisible, false)
         machine.send(.enteredTrigger)
-        try await Task.sleep(for: .milliseconds(450))
+        try await waitForHover(machine)
         TestCase.expectEqual(machine.isVisible, true)
     }
 
