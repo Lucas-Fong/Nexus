@@ -700,7 +700,7 @@ final class NotchOverlayController: NSObject {
 
     private func scheduleCollectionStatusDismissIfTerminal() {
         switch collectionDropMachine.state {
-        case .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly, .notConfigured, .invalidLink, .unconfirmed, .failed, .failedWithMessage:
+        case .submitted, .savedToNotion, .savedToObsidian, .savedToFeishu, .savedLinkOnly, .notConfigured, .invalidLink, .unconfirmed, .failed, .failedWithMessage:
             break
         case .idle, .ready, .submitting, .transcribing, .transcriptionReady, .transcriptionFailed,
              .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled,
@@ -726,7 +726,7 @@ final class NotchOverlayController: NSObject {
         case .taskInputUnavailable, .taskAdded, .noActionableTask, .imageTextNotFound, .unreadableImage, .taskFailed:
             break
         case .idle, .ready, .notConfigured, .invalidLink, .submitting, .transcribing, .transcriptionReady, .transcriptionFailed,
-             .submitted, .savedToNotion, .savedToFeishu,
+             .submitted, .savedToNotion, .savedToObsidian, .savedToFeishu,
              .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage, .clipboardEmpty, .clipboardInvalidLink,
              .clipboardNotConfigured, .clipboardRouteDisabled, .readyTask, .recognizingTask:
             return
@@ -764,7 +764,7 @@ private extension CollectionDropState {
         case .ready, .readyTask:
             true
         case .idle, .notConfigured, .invalidLink, .submitting, .transcribing, .transcriptionReady, .transcriptionFailed,
-             .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly,
+             .submitted, .savedToNotion, .savedToObsidian, .savedToFeishu, .savedLinkOnly,
              .unconfirmed, .failed, .failedWithMessage, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled,
              .taskInputUnavailable, .recognizingTask, .taskAdded, .noActionableTask, .imageTextNotFound,
              .unreadableImage, .taskFailed:
@@ -1044,7 +1044,7 @@ private final class CollectionDropOverlayView: NSView {
         case .readyTask, .taskInputUnavailable:
             symbolName = "sparkles"
         case .idle, .ready, .notConfigured, .invalidLink, .submitting, .transcribing, .transcriptionReady, .transcriptionFailed,
-             .submitted, .savedToNotion, .savedToFeishu,
+             .submitted, .savedToNotion, .savedToObsidian, .savedToFeishu,
              .savedLinkOnly, .unconfirmed, .failed, .failedWithMessage, .clipboardEmpty, .clipboardInvalidLink,
              .clipboardNotConfigured, .clipboardRouteDisabled, .recognizingTask, .taskAdded, .noActionableTask,
              .imageTextNotFound, .unreadableImage, .taskFailed:

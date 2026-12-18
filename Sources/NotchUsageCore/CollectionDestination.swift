@@ -4,9 +4,10 @@ public enum CollectionDestination: String, Codable, CaseIterable, Equatable, Sen
     case disabled
     case cubox
     case notion
+    case obsidian
     case feishu
 
-    public func acceptsDrop(cuboxConfigured: Bool, notionConfigured: Bool, feishuConfigured: Bool = false) -> Bool {
+    public func acceptsDrop(cuboxConfigured: Bool, notionConfigured: Bool, feishuConfigured: Bool = false, obsidianConfigured: Bool = false) -> Bool {
         switch self {
         case .disabled:
             false
@@ -14,6 +15,8 @@ public enum CollectionDestination: String, Codable, CaseIterable, Equatable, Sen
             cuboxConfigured
         case .notion:
             notionConfigured
+        case .obsidian:
+            obsidianConfigured
         case .feishu:
             feishuConfigured
         }

@@ -79,6 +79,7 @@ final class CollectionStatusModel: ObservableObject {
 
 @MainActor
 final class NotionConnectionCardModel: ObservableObject {
+    @Published var obsidianStatus = WorkspaceStatusDetail(state: .unconfigured, detail: "请先连接 Obsidian 仓库")
     @Published var feishuNotesReady = false
     @Published var feishuActionStatus: String?
     @Published var status: NotionConnectionStatus = .unavailable
@@ -1272,7 +1273,7 @@ struct UsageCardView: View {
 
     private func collectionStatusSymbol(for state: CollectionDropState) -> String {
         switch state {
-        case .submitted, .savedToNotion, .savedToFeishu, .taskAdded, .transcriptionReady:
+        case .submitted, .savedToNotion, .savedToObsidian, .savedToFeishu, .taskAdded, .transcriptionReady:
             "checkmark.circle.fill"
         case .savedLinkOnly, .failed, .failedWithMessage, .unconfirmed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled:
             "exclamationmark.triangle.fill"
@@ -1287,7 +1288,7 @@ struct UsageCardView: View {
 
     private func collectionStatusColor(for state: CollectionDropState) -> Color {
         switch state {
-        case .submitted, .savedToNotion, .savedToFeishu, .taskAdded, .transcriptionReady:
+        case .submitted, .savedToNotion, .savedToObsidian, .savedToFeishu, .taskAdded, .transcriptionReady:
             .green
         case .savedLinkOnly, .failed, .failedWithMessage, .unconfirmed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled:
             .orange
@@ -1526,6 +1527,7 @@ struct UsageCardView: View {
     }
 
     private var notionStatus: WorkspaceStatusDetail {
+        if preferences.notesProvider == .obsidian { return notionConnectionModel.obsidianStatus }
         if preferences.notesProvider == .feishu {
             let ready = notionConnectionModel.feishuNotesReady
             let detail = notionConnectionModel.feishuActionStatus ?? (ready ? "已配置" : "请配置飞书文档文件夹")

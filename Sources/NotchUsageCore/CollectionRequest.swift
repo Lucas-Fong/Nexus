@@ -4,6 +4,7 @@ import Foundation
 public enum CollectionSubmissionResult: Equatable, Sendable {
     case submitted(domain: String)
     case savedToNotion
+    case savedToObsidian(externalImageCount: Int)
     case savedToFeishu(linkOnly: Bool)
     case savedLinkOnly
     case notConfigured
@@ -20,6 +21,7 @@ public struct CollectionSubmission: Sendable {
         case cubox(CollectionConfiguration)
         case notion(NotionCollectionConfiguration)
         case feishu(FeishuConfiguration)
+        case obsidian(ObsidianCollectionConfiguration)
     }
 
     public let sourceText: String

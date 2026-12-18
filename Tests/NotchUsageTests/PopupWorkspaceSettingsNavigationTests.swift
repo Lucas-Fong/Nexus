@@ -42,7 +42,7 @@ enum PopupWorkspaceSettingsNavigationTests {
         let expectedSections: [[PopupWorkspaceSettingsSection]] = [
             [.display, .appearance, .sharedModel, .permissions, .support],
             [.codex, .workBuddy, .muse, .dsh, .navi],
-            [.tickTick, .calendar, .notion, .feishu, .flomo, .cubox],
+            [.tickTick, .calendar, .notion, .obsidian, .feishu, .flomo, .cubox],
             [.paste, .collection, .notes, .quickCapture]
         ]
         TestCase.expectEqual(
@@ -69,6 +69,7 @@ enum PopupWorkspaceSettingsNavigationTests {
         TestCase.expectEqual(PopupWorkspaceSettingsSection.navi.sidebarIcon, .application(.navi))
         TestCase.expectEqual(PopupWorkspaceSettingsConnectedApplication.navi.bundledIconResourceName, "navi")
         TestCase.expectEqual(PopupWorkspaceSettingsSection.tickTick.sidebarIcon, .application(.tickTick))
+        TestCase.expectEqual(PopupWorkspaceSettingsSection.obsidian.sidebarIcon, .application(.obsidian))
         TestCase.expectEqual(PopupWorkspaceSettingsSection.notion.sidebarIcon, .application(.notion))
         TestCase.expectEqual(PopupWorkspaceSettingsSection.collection.sidebarIcon, .system("bookmark"))
     }

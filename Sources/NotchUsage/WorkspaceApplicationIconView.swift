@@ -10,7 +10,7 @@ struct WorkspaceApplicationIconView: View {
         let visibleSize = size * 0.8
         Group {
             if case let .application(application) = icon,
-               let image = Self.bundledApplicationIcon(for: application) {
+               let image = Self.applicationIcon(for: application) {
                 // The Notion and TickTick artwork fills its canvas. The other
                 // app icons already include transparent margins of about 10% per edge.
                 let artworkSize = switch application {
@@ -33,9 +33,13 @@ struct WorkspaceApplicationIconView: View {
         .accessibilityHidden(true)
     }
 
-    private static func bundledApplicationIcon(
+    private static func applicationIcon(
         for application: PopupWorkspaceSettingsConnectedApplication
     ) -> NSImage? {
+        if application == .obsidian,
+           let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "md.obsidian") {
+            return NSWorkspace.shared.icon(forFile: url.path)
+        }
         let name = application.bundledIconResourceName
         let png = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "SidebarIcons")
         let svg = Bundle.main.url(forResource: name, withExtension: "svg", subdirectory: "SidebarIcons")
