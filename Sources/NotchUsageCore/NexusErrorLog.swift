@@ -15,6 +15,7 @@ public struct NexusCollectionLogTask: Equatable, Hashable, Sendable {
 public enum NexusTaskLogOutcome: String, Equatable, Sendable {
     case submitted = "已提交收藏服务"
     case savedToNotion = "已写入 Notion"
+    case savedToObsidian = "已写入 Obsidian"
     case savedToFeishu = "已写入飞书"
     case savedLinkOnly = "已保存原始链接"
     case notConfigured = "未配置收藏目标"
@@ -29,6 +30,8 @@ public enum NexusTaskLogOutcome: String, Equatable, Sendable {
             self = .submitted
         case .savedToNotion:
             self = .savedToNotion
+        case .savedToObsidian:
+            self = .savedToObsidian
         case let .savedToFeishu(linkOnly):
             self = linkOnly ? .savedLinkOnly : .savedToFeishu
         case .savedLinkOnly:
@@ -162,6 +165,9 @@ public enum NexusErrorLogEvent: Equatable, Sendable {
     case notionFallbackWriteStarted
     case notionFallbackWriteSucceeded
     case notionFallbackWriteFailed
+    case obsidianCollectionWriteStarted
+    case obsidianCollectionWriteSucceeded
+    case obsidianCollectionWriteFailed
     case feishuCollectionWriteStarted
     case feishuCollectionWriteSucceeded
     case feishuCollectionWriteFailed
@@ -185,6 +191,8 @@ public enum NexusErrorLogEvent: Equatable, Sendable {
              .notionCollectionWriteStarted, .notionCollectionWriteSucceeded, .notionCollectionWriteFailed,
              .notionFallbackWriteStarted, .notionFallbackWriteSucceeded, .notionFallbackWriteFailed:
             "Notion"
+        case .obsidianCollectionWriteStarted, .obsidianCollectionWriteSucceeded, .obsidianCollectionWriteFailed:
+            "Obsidian"
         case .feishuCollectionWriteStarted, .feishuCollectionWriteSucceeded, .feishuCollectionWriteFailed:
             "飞书"
         case .cuboxSubmissionStarted, .cuboxSubmissionFailed:
@@ -201,7 +209,7 @@ public enum NexusErrorLogEvent: Equatable, Sendable {
         case .webCaptureFailed, .webCaptureStaticDocumentUnavailable, .webCaptureStaticDocumentRejected,
              .picGoCollectionConfigurationFailed, .picGoRuntimeConfigurationFailed, .picGoImageUploadFailed,
              .notionSchemaCheckFailed,
-             .notionCollectionWriteFailed, .feishuCollectionWriteFailed,
+             .notionCollectionWriteFailed, .feishuCollectionWriteFailed, .obsidianCollectionWriteFailed,
              .notionFallbackWriteFailed, .cuboxSubmissionFailed, .codexDispatchFailed,
              .errorLogExportFailed:
             .error
@@ -211,6 +219,7 @@ public enum NexusErrorLogEvent: Equatable, Sendable {
              .picGoRuntimeConfigurationStarted, .picGoImageUploadStarted, .picGoImageUploadSucceeded,
              .notionSchemaCheckStarted, .notionCollectionWriteStarted, .notionCollectionWriteSucceeded,
              .notionFallbackWriteStarted, .notionFallbackWriteSucceeded, .cuboxSubmissionStarted,
+             .obsidianCollectionWriteStarted, .obsidianCollectionWriteSucceeded,
              .feishuCollectionWriteStarted, .feishuCollectionWriteSucceeded:
             .information
         }
@@ -258,6 +267,12 @@ public enum NexusErrorLogEvent: Equatable, Sendable {
             "已回退保存原始链接"
         case .notionFallbackWriteFailed:
             "Notion 回退链接写入失败"
+        case .obsidianCollectionWriteStarted:
+            "开始写入 Obsidian 笔记"
+        case .obsidianCollectionWriteSucceeded:
+            "Obsidian 笔记已写入"
+        case .obsidianCollectionWriteFailed:
+            "Obsidian 笔记写入失败"
         case .feishuCollectionWriteStarted:
             "开始写入飞书收藏文档"
         case .feishuCollectionWriteSucceeded:

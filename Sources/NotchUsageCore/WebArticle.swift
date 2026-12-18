@@ -332,19 +332,17 @@ public struct WebArticle: Equatable, Sendable {
                 normalized.append(.init(text: text, linkURL: linkURL))
             }
         }
-        guard !normalized.isEmpty else { return nil }
-        let first = normalized.removeFirst()
-        normalized.insert(
-            .init(text: first.text.trimmingCharacters(in: .whitespacesAndNewlines), linkURL: first.linkURL),
-            at: 0
+        // Trim only the outside of the block. Spaces next to inline links
+        // belong to the sentence and must survive Markdown conversion.
+        while normalized.first?.text.allSatisfy(\.isWhitespace) == true { normalized.removeFirst() }
+        while normalized.last?.text.allSatisfy(\.isWhitespace) == true { normalized.removeLast() }
+        guard let first = normalized.first else { return nil }
+        normalized[0] = .init(text: String(first.text.drop(while: \.isWhitespace)), linkURL: first.linkURL)
+        let last = normalized[normalized.count - 1]
+        normalized[normalized.count - 1] = .init(
+            text: String(last.text.reversed().drop(while: \.isWhitespace).reversed()), linkURL: last.linkURL
         )
-        let lastIndex = normalized.count - 1
-        let last = normalized[lastIndex]
-        normalized[lastIndex] = .init(
-            text: last.text.trimmingCharacters(in: .whitespacesAndNewlines),
-            linkURL: last.linkURL
-        )
-        return normalized.allSatisfy { !$0.text.isEmpty } ? normalized : nil
+        return normalized
     }
 
     func blocks(for node: WebArticleNode, maximumCharacters: Int) -> [NotionPageBlock] {

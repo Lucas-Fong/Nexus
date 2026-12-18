@@ -142,6 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let imageTextRecognizer = ImageTextRecognizer()
     private let didaOpenAPITokenStore = UserDefaultsDidaMCPTokenStore()
     private let collectionDestinationStore = FileCollectionDestinationStore()
+    private let obsidianStore = FileObsidianCollectionStore()
     private let collectionConfigurationStore = FileCollectionConfigurationStore()
     private let notionCollectionConfigurationStore = FileNotionCollectionConfigurationStore()
     private lazy var douyinVideoWindow = makeDouyinVideoWindow()
@@ -704,6 +705,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.prewarmNotionPageCreationMetadata()
             },
             collectionDestinationStore: collectionDestinationStore,
+            obsidianStore: obsidianStore,
             collectionConfigurationStore: collectionConfigurationStore,
             notionCollectionConfigurationStore: notionCollectionConfigurationStore,
             picGoCollectionConfigurationStore: picGoCollectionConfigurationStore,
@@ -831,6 +833,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .notion:
             guard let configuration = try? notionCollectionConfigurationStore.load(), configuration.isReady else { return .unconfigured }
             return .notion(configuration)
+        case .obsidian:
+            guard let configuration = try? obsidianStore.load() else { return .unconfigured }
+            return .obsidian(configuration)
         case .feishu:
             guard let configuration = try? feishuConfigurationStore.load(), configuration.collectionDocumentsEnabled else { return .unconfigured }
             return .feishu(configuration)
@@ -1172,7 +1177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func isSuccessfulCollectionSubmission(_ result: CollectionSubmissionResult) -> Bool {
         switch result {
-        case .submitted, .savedToNotion, .savedToFeishu, .savedLinkOnly:
+        case .submitted, .savedToNotion, .savedToObsidian, .savedToFeishu, .savedLinkOnly:
             true
         case .notConfigured, .invalidLink, .inProgress, .unconfirmed, .failed, .failedWithMessage:
             false
@@ -1204,10 +1209,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return .notConfigured
             }
             return await submitNotionCollection(sourceText, configuration: configuration, task: task, onArticleCaptured: onArticleCaptured)
+        case let .obsidian(configuration):
+            guard (try? obsidianStore.load()) == configuration else { return .notConfigured }
+            return await submitObsidianCollection(sourceText, configuration: configuration, task: task, onArticleCaptured: onArticleCaptured)
         case let .feishu(configuration):
             guard let current = try? feishuConfigurationStore.load(),
                   current.appID == configuration.appID, current.appSecret == configuration.appSecret else { return .notConfigured }
             return await submitFeishuCollection(sourceText, configuration: configuration, task: task, onArticleCaptured: onArticleCaptured)
+        }
+    }
+
+    private func submitObsidianCollection(
+        _ sourceText: String,
+        configuration: ObsidianCollectionConfiguration,
+        task: NexusCollectionLogTask?,
+        onArticleCaptured: @escaping @MainActor (String) -> Void
+    ) async -> CollectionSubmissionResult {
+        guard CollectionURLValidation.isPublicHTTPSLink(sourceText), let url = URL(string: sourceText) else {
+            return .invalidLink
+        }
+        errorLog.record(.webCaptureStarted, task: task)
+        let article: WebArticle
+        do {
+            article = try await webCaptureSession.capture(url: url)
+        } catch {
+            errorLog.record(.webCaptureFailed, task: task)
+            return .failedWithMessage("未获取网页正文，未保存到 Obsidian")
+        }
+        errorLog.record(.webCaptureSucceeded, task: task, title: article.metadata.title)
+        onArticleCaptured(article.metadata.title)
+        errorLog.record(.obsidianCollectionWriteStarted, task: task)
+        do {
+            let receipt = try await ObsidianArticleWriter(store: obsidianStore).save(article, to: configuration)
+            errorLog.record(.obsidianCollectionWriteSucceeded, task: task)
+            return .savedToObsidian(externalImageCount: receipt.externalImageCount)
+        } catch {
+            errorLog.record(.obsidianCollectionWriteFailed, task: task)
+            let failure = error as? ObsidianCollectionError ?? .cannotWrite
+            return .failedWithMessage(failure.localizedDescription)
         }
     }
 
@@ -1704,6 +1743,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch activeCollectionDestination {
         case .cubox: .cubox
         case .notion, .feishu: .notion
+        case .obsidian: nil
         case .disabled: nil
         }
     }

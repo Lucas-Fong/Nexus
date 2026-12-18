@@ -80,6 +80,7 @@ Task { @MainActor in
     }
     if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "collection-destination" {
         CollectionDestinationTests.run()
+        await ObsidianCollectionTests.run()
         NotionCollectionConfigurationTests.run()
         exit(TestCase.failureCount == 0 ? 0 : 1)
     }
@@ -268,6 +269,7 @@ Task { @MainActor in
     CollectionSubmissionQueueTests.run()
     CollectionConfigurationPresentationTests.run()
     CollectionDestinationTests.run()
+    await ObsidianCollectionTests.run()
     NotionCollectionConfigurationTests.run()
     NotionConnectionStatusTests.run()
     PicGoGitHubConfigurationTests.run()

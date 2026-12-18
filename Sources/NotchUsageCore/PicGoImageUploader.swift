@@ -30,7 +30,7 @@ public struct PicGoUploadResult: Equatable, Sendable {
     }
 }
 
-private struct DownloadedArticleImage: Sendable {
+struct DownloadedArticleImage: Sendable {
     let sourceURL: URL
     let index: Int
     let localImage: URL
@@ -73,12 +73,9 @@ public struct URLSessionPicGoImageDownloader: PicGoImageDownloading, Sendable {
 /// after every image, so source downloads may overlap but hosted-image submissions must not.
 public struct PicGoImageUploader: Sendable {
     private let picGoConfigPath: String
-    private let downloader: any PicGoImageDownloading
+    private let batchDownloader: ArticleImageBatchDownloader
     private let imageHost: any PicGoImageHosting
     private let temporaryRoot: URL
-    private let maximumDownloadAttempts: Int
-    private let maximumConcurrentDownloads: Int
-    private let retryDelay: TimeInterval
 
     public init(
         picGoConfigPath: String,
@@ -90,12 +87,12 @@ public struct PicGoImageUploader: Sendable {
         retryDelay: TimeInterval = 0.75
     ) {
         self.picGoConfigPath = picGoConfigPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.downloader = downloader
         self.imageHost = imageHost
         self.temporaryRoot = temporaryRoot
-        self.maximumDownloadAttempts = max(1, maximumDownloadAttempts)
-        self.maximumConcurrentDownloads = max(1, maximumConcurrentDownloads)
-        self.retryDelay = max(0, retryDelay)
+        batchDownloader = ArticleImageBatchDownloader(
+            downloader: downloader, maximumDownloadAttempts: max(1, maximumDownloadAttempts),
+            maximumConcurrentDownloads: max(1, maximumConcurrentDownloads), retryDelay: max(0, retryDelay)
+        )
     }
 
     public func upload(images: [URL], referrer: URL) async throws -> [URL: URL] {
@@ -119,29 +116,83 @@ public struct PicGoImageUploader: Sendable {
         }
         defer { try? FileManager.default.removeItem(at: directory) }
 
-        let uploadTimestamp = Int64(Date().timeIntervalSince1970 * 1_000)
-        let uploadBatchID = UUID().uuidString.lowercased()
-        let downloadedImages = await downloadArticleImages(
-            uniqueImages,
-            referrer: referrer,
-            directory: directory,
-            uploadTimestamp: uploadTimestamp,
-            uploadBatchID: uploadBatchID
-        )
+        let downloadedImages = await batchDownloader.downloadArticleImages(uniqueImages, referrer: referrer, directory: directory)
         guard !Task.isCancelled else { throw PicGoImageUploaderError.cancelled }
         let results = await uploadDownloadedArticleImages(downloadedImages)
         guard !Task.isCancelled else { throw PicGoImageUploaderError.cancelled }
         return Dictionary(uniqueKeysWithValues: results.map { ($0.sourceURL, $0.hostedURL) })
     }
 
-    private func downloadArticleImages(
+    private func uploadDownloadedArticleImages(
+        _ downloadedImages: [DownloadedArticleImage]
+    ) async -> [PicGoUploadResult] {
+        var results: [PicGoUploadResult] = []
+        results.reserveCapacity(downloadedImages.count)
+        let configurationURL = URL(fileURLWithPath: picGoConfigPath)
+        for downloaded in downloadedImages.sorted(by: { $0.index < $1.index }) {
+            guard !Task.isCancelled else { break }
+            do {
+                let hostedURL = try await imageHost.upload(image: downloaded.localImage, configurationURL: configurationURL)
+                guard CollectionURLValidator.source(from: hostedURL.absoluteString) != nil else { continue }
+                results.append(.init(sourceURL: downloaded.sourceURL, hostedURL: hostedURL))
+            } catch {
+                continue
+            }
+        }
+        return results
+    }
+
+    public func upload(canvasAssets: [CanvasCaptureAsset]) async throws -> [URL: URL] {
+        guard !Task.isCancelled else { throw PicGoImageUploaderError.cancelled }
+        let uniqueAssets = orderedUnique(canvasAssets)
+        guard !uniqueAssets.isEmpty else { return [:] }
+        guard picGoConfigPath.hasPrefix("/") else {
+            throw PicGoImageUploaderError.invalidConfiguration
+        }
+
+        var results: [PicGoUploadResult] = []
+        results.reserveCapacity(uniqueAssets.count)
+        let configurationURL = URL(fileURLWithPath: picGoConfigPath)
+        for asset in uniqueAssets {
+            guard !Task.isCancelled else { throw PicGoImageUploaderError.cancelled }
+            do {
+                let hostedURL = try await imageHost.upload(image: asset.fileURL, configurationURL: configurationURL)
+                guard CollectionURLValidator.source(from: hostedURL.absoluteString) != nil else { continue }
+                results.append(.init(sourceURL: asset.fileURL, hostedURL: hostedURL))
+            } catch {
+                continue
+            }
+        }
+        return Dictionary(uniqueKeysWithValues: results.map { ($0.sourceURL, $0.hostedURL) })
+    }
+
+    private func orderedUnique(_ images: [URL]) -> [URL] {
+        var seen = Set<URL>()
+        return images.filter { seen.insert($0).inserted }
+    }
+
+    private func orderedUnique(_ assets: [CanvasCaptureAsset]) -> [CanvasCaptureAsset] {
+        var seen = Set<URL>()
+        return assets.filter { seen.insert($0.fileURL).inserted }
+    }
+}
+
+/// Temporary image downloads are shared by the local Obsidian writer and PicGo.
+/// This layer never uploads images or reads hosting credentials.
+struct ArticleImageBatchDownloader: Sendable {
+    let downloader: any PicGoImageDownloading
+    let maximumDownloadAttempts: Int
+    let maximumConcurrentDownloads: Int
+    let retryDelay: TimeInterval
+
+    func downloadArticleImages(
         _ sourceURLs: [URL],
         referrer: URL,
-        directory: URL,
-        uploadTimestamp: Int64,
-        uploadBatchID: String
+        directory: URL
     ) async -> [DownloadedArticleImage] {
-        await withTaskGroup(of: DownloadedArticleImage?.self, returning: [DownloadedArticleImage].self) { group in
+        let uploadTimestamp = Int64(Date().timeIntervalSince1970 * 1_000)
+        let uploadBatchID = UUID().uuidString.lowercased()
+        return await withTaskGroup(of: DownloadedArticleImage?.self, returning: [DownloadedArticleImage].self) { group in
             let workerCount = min(maximumConcurrentDownloads, sourceURLs.count)
             var nextIndex = 0
             var results: [DownloadedArticleImage] = []
@@ -200,49 +251,6 @@ public struct PicGoImageUploader: Sendable {
         return .init(sourceURL: sourceURL, index: index, localImage: localImage)
     }
 
-    private func uploadDownloadedArticleImages(
-        _ downloadedImages: [DownloadedArticleImage]
-    ) async -> [PicGoUploadResult] {
-        var results: [PicGoUploadResult] = []
-        results.reserveCapacity(downloadedImages.count)
-        let configurationURL = URL(fileURLWithPath: picGoConfigPath)
-        for downloaded in downloadedImages.sorted(by: { $0.index < $1.index }) {
-            guard !Task.isCancelled else { break }
-            do {
-                let hostedURL = try await imageHost.upload(image: downloaded.localImage, configurationURL: configurationURL)
-                guard CollectionURLValidator.source(from: hostedURL.absoluteString) != nil else { continue }
-                results.append(.init(sourceURL: downloaded.sourceURL, hostedURL: hostedURL))
-            } catch {
-                continue
-            }
-        }
-        return results
-    }
-
-    public func upload(canvasAssets: [CanvasCaptureAsset]) async throws -> [URL: URL] {
-        guard !Task.isCancelled else { throw PicGoImageUploaderError.cancelled }
-        let uniqueAssets = orderedUnique(canvasAssets)
-        guard !uniqueAssets.isEmpty else { return [:] }
-        guard picGoConfigPath.hasPrefix("/") else {
-            throw PicGoImageUploaderError.invalidConfiguration
-        }
-
-        var results: [PicGoUploadResult] = []
-        results.reserveCapacity(uniqueAssets.count)
-        let configurationURL = URL(fileURLWithPath: picGoConfigPath)
-        for asset in uniqueAssets {
-            guard !Task.isCancelled else { throw PicGoImageUploaderError.cancelled }
-            do {
-                let hostedURL = try await imageHost.upload(image: asset.fileURL, configurationURL: configurationURL)
-                guard CollectionURLValidator.source(from: hostedURL.absoluteString) != nil else { continue }
-                results.append(.init(sourceURL: asset.fileURL, hostedURL: hostedURL))
-            } catch {
-                continue
-            }
-        }
-        return Dictionary(uniqueKeysWithValues: results.map { ($0.sourceURL, $0.hostedURL) })
-    }
-
     private func downloadWithRetry(imageURL: URL, referrer: URL, destination: URL) async throws {
         for attempt in 0..<maximumDownloadAttempts {
             guard !Task.isCancelled else { throw PicGoImageUploaderError.cancelled }
@@ -259,16 +267,6 @@ public struct PicGoImageUploader: Sendable {
             }
         }
         throw PicGoImageUploaderError.downloadFailed
-    }
-
-    private func orderedUnique(_ images: [URL]) -> [URL] {
-        var seen = Set<URL>()
-        return images.filter { seen.insert($0).inserted }
-    }
-
-    private func orderedUnique(_ assets: [CanvasCaptureAsset]) -> [CanvasCaptureAsset] {
-        var seen = Set<URL>()
-        return assets.filter { seen.insert($0.fileURL).inserted }
     }
 
     private func imageExtension(for file: URL, originalURL: URL) -> String? {

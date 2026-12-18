@@ -17,6 +17,7 @@ public enum PopupWorkspaceSettingsConnectedApplication: String, Equatable, Senda
     case navi
     case tickTick
     case notion
+    case obsidian
     case feishu
     case flomo
     case cubox
@@ -30,6 +31,7 @@ public enum PopupWorkspaceSettingsConnectedApplication: String, Equatable, Senda
         case .navi: "navi"
         case .tickTick: "ticktick"
         case .notion: "notion"
+        case .obsidian: "obsidian"
         case .feishu: "feishu"
         case .flomo: "flomo"
         case .cubox: "cubox"
@@ -57,6 +59,8 @@ public enum PopupWorkspaceSettingsSidebarIcon: Equatable, Sendable {
             "checklist"
         case .application(.notion):
             "waveform"
+        case .application(.obsidian):
+            "diamond.fill"
         case .application(.feishu):
             "doc.on.doc"
         case .application(.flomo):
@@ -81,6 +85,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
     case tickTick = "滴答清单"
     case calendar = "日历"
     case notion = "Notion"
+    case obsidian = "Obsidian"
     case feishu = "飞书"
     case flomo = "Flomo"
     case cubox = "Cubox"
@@ -97,7 +102,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
             .common
         case .codex, .chatModel, .workBuddy, .muse, .dsh, .navi:
             .aiPlatforms
-        case .tickTick, .calendar, .notion, .feishu, .flomo, .cubox:
+        case .tickTick, .calendar, .notion, .obsidian, .feishu, .flomo, .cubox:
             .tools
         case .paste, .collection, .notes, .quickCapture:
             .featureEntries
@@ -127,6 +132,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .notes: .system("note.text")
         case .quickCapture: .system("square.and.pencil")
         case .notion: .application(.notion)
+        case .obsidian: .application(.obsidian)
         case .feishu: .application(.feishu)
         case .flomo: .application(.flomo)
         case .cubox: .application(.cubox)
@@ -156,6 +162,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .notes: "设置笔记和会议纪要的保存去向与全局快捷键。"
         case .quickCapture: "选择速记的保存去向和保存快捷键。"
         case .notion: "管理 Notion 账号和各功能的保存去向。"
+        case .obsidian: "选择本机仓库和网页文章的保存目录。"
         case .feishu: "管理飞书连接和各功能的保存去向。"
         case .flomo: "连接 Flomo 记录 API。配置后可从工作台的速记直接保存。"
         case .cubox: "设置 Cubox 收藏 API 和默认收藏夹。"

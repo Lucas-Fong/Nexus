@@ -162,6 +162,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
         quickCaptureModel: QuickCaptureModel,
         onNotionConfigurationChanged: @escaping () -> Void,
         collectionDestinationStore: any CollectionDestinationStoring,
+        obsidianStore: FileObsidianCollectionStore,
         collectionConfigurationStore: any CollectionConfigurationStoring,
         notionCollectionConfigurationStore: any NotionCollectionConfigurationStoring,
         picGoCollectionConfigurationStore: FilePicGoCollectionConfigurationStore,
@@ -200,6 +201,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
             quickCaptureModel: quickCaptureModel,
             onNotionConfigurationChanged: onNotionConfigurationChanged,
             collectionDestinationStore: collectionDestinationStore,
+            obsidianStore: obsidianStore,
             collectionConfigurationStore: collectionConfigurationStore,
             notionCollectionConfigurationStore: notionCollectionConfigurationStore,
             picGoCollectionConfigurationStore: picGoCollectionConfigurationStore,
@@ -274,6 +276,7 @@ private struct PopupWorkspaceSettingsView: View {
     let quickCaptureModel: QuickCaptureModel
     let onNotionConfigurationChanged: () -> Void
     let collectionDestinationStore: any CollectionDestinationStoring
+    let obsidianStore: FileObsidianCollectionStore
     let collectionConfigurationStore: any CollectionConfigurationStoring
     let notionCollectionConfigurationStore: any NotionCollectionConfigurationStoring
     let picGoCollectionConfigurationStore: FilePicGoCollectionConfigurationStore
@@ -462,6 +465,8 @@ private struct PopupWorkspaceSettingsView: View {
                     onNotionConfigurationChanged()
                 }
             )
+        case .obsidian:
+            ObsidianConfigurationView(store: obsidianStore) { model.selectedSection = .collection }
         case .feishu:
             FeishuConfigurationView(
                 store: feishuConfigurationStore,
@@ -651,6 +656,8 @@ private struct PopupWorkspaceSettingsView: View {
         WebCollectionSettingsView(
             isEnabled: preferenceBinding(\.webCollectionEnabled),
             destinationStore: collectionDestinationStore,
+            obsidianStore: obsidianStore,
+            openObsidian: { model.selectedSection = .obsidian },
             douyinSettings: DouyinCollectionSettingsView(
                 enabled: preferenceBinding(\.pasteRouting.douyin),
                 defaultMode: preferenceBinding(\.douyinSpeechMode)

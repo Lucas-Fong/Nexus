@@ -1307,7 +1307,7 @@ struct UsageCardView: View {
 
     private func collectionStatusSymbol(for state: CollectionDropState) -> String {
         switch state {
-        case .submitted, .savedToNotion, .savedToFeishu, .taskAdded, .transcriptionReady:
+        case .submitted, .savedToNotion, .savedToObsidian, .savedToFeishu, .taskAdded, .transcriptionReady:
             "checkmark.circle.fill"
         case .savedLinkOnly, .failed, .failedWithMessage, .unconfirmed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled:
             "exclamationmark.triangle.fill"
@@ -1322,7 +1322,7 @@ struct UsageCardView: View {
 
     private func collectionStatusColor(for state: CollectionDropState) -> Color {
         switch state {
-        case .submitted, .savedToNotion, .savedToFeishu, .taskAdded, .transcriptionReady:
+        case .submitted, .savedToNotion, .savedToObsidian, .savedToFeishu, .taskAdded, .transcriptionReady:
             .green
         case .savedLinkOnly, .failed, .failedWithMessage, .unconfirmed, .clipboardEmpty, .clipboardInvalidLink, .clipboardNotConfigured, .clipboardRouteDisabled:
             .orange

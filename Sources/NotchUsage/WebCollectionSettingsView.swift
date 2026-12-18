@@ -4,6 +4,8 @@ import NotchUsageCore
 struct WebCollectionSettingsView: View {
     @Binding var isEnabled: Bool
     let destinationStore: any CollectionDestinationStoring
+    let openObsidian: () -> Void
+    @State private var obsidian: ObsidianCollectionConfiguration?
     let douyinSettings: DouyinCollectionSettingsView
     @State private var destination: CollectionDestination
     @State private var destinationSaveFailed = false
@@ -11,11 +13,15 @@ struct WebCollectionSettingsView: View {
     init(
         isEnabled: Binding<Bool>,
         destinationStore: any CollectionDestinationStoring,
+        obsidianStore: FileObsidianCollectionStore,
+        openObsidian: @escaping () -> Void,
         douyinSettings: DouyinCollectionSettingsView
     ) {
         _isEnabled = isEnabled
         self.destinationStore = destinationStore
         self.douyinSettings = douyinSettings
+        self.openObsidian = openObsidian
+        _obsidian = State(initialValue: try? obsidianStore.load())
         _destination = State(initialValue: (try? destinationStore.load()) ?? .disabled)
     }
 
@@ -32,10 +38,23 @@ struct WebCollectionSettingsView: View {
                         Text("请选择").tag(CollectionDestination.disabled)
                     }
                     Text("Notion").tag(CollectionDestination.notion)
+                    Text("Obsidian").tag(CollectionDestination.obsidian)
                     Text("飞书").tag(CollectionDestination.feishu)
                     Text("Cubox").tag(CollectionDestination.cubox)
                 }
                 .pickerStyle(.menu)
+
+                if destination == .obsidian {
+                    HStack {
+                        if let obsidian {
+                            Text("保存至 \(obsidian.displayName)").lineLimit(2)
+                        } else {
+                            Text("请先连接 Obsidian 仓库。").foregroundStyle(.orange)
+                        }
+                        Spacer()
+                        Button("设置 Obsidian", action: openObsidian)
+                    }
+                }
 
                 Text("拖入公开网页链接，或复制后点击工作台的「粘贴」。关闭网页收藏时，抖音转录入口也暂停，已保存的配置会保留。")
                     .font(.caption)
