@@ -55,17 +55,19 @@ enum PopupWorkspaceSettingsNavigationTests {
         TestCase.run("设置侧栏分别列出 AI 平台、工具和功能入口") {
             sectionsAreGroupedByResponsibility()
         }
-        TestCase.run("速记和笔记只显示一个入口，两个旧名称均可跳转并且只匹配该页") {
+        TestCase.run("笔记只显示一个入口，新名称和三个旧名称均可跳转并且只匹配该页") {
             let notes = PopupWorkspaceSettingsSection.notes
+            TestCase.expectEqual(notes.rawValue, "笔记")
+            TestCase.expectEqual(notes.sidebarSummary, "含速记、纪要")
             TestCase.expectEqual(notes.sidebarSummary?.contains("速记"), true)
             TestCase.expectEqual(notes.subtitle.contains("速记"), true)
             TestCase.expectEqual(notes.sidebarIcon, .system("note.text"))
             TestCase.expectEqual(PopupWorkspaceSettingsSection.allCases.filter { $0 == notes }.count, 1)
-            for title in ["速记", "笔记与会议纪要", "笔记和会议纪要"] {
+            for title in ["笔记", "速记", "笔记与会议纪要", "笔记和会议纪要"] {
                 TestCase.expectEqual(PopupWorkspaceSettingsSection(rawValue: title), notes)
                 TestCase.expectEqual(PopupWorkspaceSettingsSection.sections(matching: title), [.notes])
             }
-            for query in ["含速记", " 保存速记 ", "速记保存去向", "速记快捷键", "新建笔记", "会议纪要", "全局快捷键"] {
+            for query in ["含速记、纪要", "含速记", "纪要", " 保存速记 ", "速记保存去向", "速记快捷键", "新建笔记", "会议纪要", "全局快捷键"] {
                 TestCase.expectEqual(PopupWorkspaceSettingsSection.sections(matching: query), [.notes])
             }
             TestCase.expectEqual(PopupWorkspaceSettingsSection.sections(in: .tools, matching: "速记"), [])
@@ -78,6 +80,7 @@ enum PopupWorkspaceSettingsNavigationTests {
             TestCase.expectEqual(WorkspaceNotesProvider.allCases.map(\.settings), [.notion, .obsidian, .feishu])
             let imagePrompt = FlomoQuickCaptureError.imagesUnsupported.errorDescription
             TestCase.expectEqual(imagePrompt?.contains(PopupWorkspaceSettingsSection.notes.rawValue), true)
+            TestCase.expectEqual(imagePrompt?.contains("「笔记」"), true)
             TestCase.expectEqual(imagePrompt?.contains("Notion、飞书或 Obsidian"), true)
             for provider in QuickCaptureDestination.allCases {
                 TestCase.expectEqual(provider.settings.rawValue, provider.rawValue)
@@ -163,7 +166,7 @@ enum PopupWorkspaceSettingsNavigationTests {
         ]
         TestCase.expectEqual(
             PopupWorkspaceSettingsSection.sections(in: .featureEntries).map(\.rawValue),
-            ["粘贴", "网页收藏", "笔记和会议纪要"]
+            ["粘贴", "网页收藏", "笔记"]
         )
         TestCase.expectEqual(groups.map(\.rawValue), ["公共设置", "AI 平台", "工具", "功能入口"])
         TestCase.expectEqual(groups.map { PopupWorkspaceSettingsSection.sections(in: $0) }, expectedSections)

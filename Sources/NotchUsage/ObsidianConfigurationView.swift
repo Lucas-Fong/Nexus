@@ -97,7 +97,7 @@ struct ObsidianConfigurationView: View {
                     Button("网页收藏", action: openCollection)
                     Button(PopupWorkspaceSettingsSection.notes.rawValue, action: openNotes)
                 }
-                Text("在对应入口选择 Obsidian 后生效。速记可在「笔记和会议纪要」中单独设置。断开连接会保留仓库里的文件。")
+                Text("在对应入口选择 Obsidian 后生效。速记可在「\(PopupWorkspaceSettingsSection.notes.rawValue)」中单独设置。断开连接会保留仓库里的文件。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

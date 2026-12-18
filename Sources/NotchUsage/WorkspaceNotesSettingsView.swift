@@ -32,7 +32,7 @@ struct WorkspaceNotesSettingsView: View {
                 ) { editingDestination = .capture }
                 SettingsRowDivider()
                 SettingsDetailRow(
-                    symbol: "note.text", title: PopupWorkspaceSettingsSection.notes.rawValue,
+                    symbol: "note.text", title: "笔记和会议纪要",
                     detail: notesSummary, status: notesProvider.title, active: hasBothTargets
                 ) { editingDestination = .notes }
             }

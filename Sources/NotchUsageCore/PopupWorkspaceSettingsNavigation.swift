@@ -101,12 +101,12 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
     case cubox = "Cubox"
     case paste = "粘贴"
     case collection = "网页收藏"
-    case notes = "笔记和会议纪要"
+    case notes = "笔记"
 
     public var id: Self { self }
 
     private var previousTitles: [String] {
-        self == .notes ? ["速记", "笔记与会议纪要"] : []
+        self == .notes ? ["速记", "笔记与会议纪要", "笔记和会议纪要"] : []
     }
 
     public init?(rawValue: String) {
@@ -130,7 +130,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
     }
 
     public var sidebarSummary: String? {
-        self == .notes ? "含速记" : nil
+        self == .notes ? "含速记、纪要" : nil
     }
 
     public static func sections(in group: PopupWorkspaceSettingsSidebarGroup? = nil, matching search: String = "") -> [Self] {
