@@ -67,6 +67,37 @@ enum NexusUpdateTests {
     }
 
     private static func editionTests() {
+        TestCase.run("本地开发版只覆盖显示名称和渠道，正式版与内测版名称保持独立") {
+            let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            let baseData = try Data(contentsOf: root.appendingPathComponent("Resources/Info.plist"))
+            guard let base = try PropertyListSerialization.propertyList(from: baseData, format: nil) as? [String: Any] else {
+                throw CocoaError(.propertyListReadCorrupt)
+            }
+            let localData = try Data(contentsOf: root.appendingPathComponent("docs/distribution/local.plist"))
+            let overlay = try PropertyListDecoder().decode([String: String].self, from: localData)
+            let name = "Nexus（本地开发版）"
+            TestCase.expectEqual(overlay, [
+                "CFBundleName": name, "CFBundleDisplayName": name, "NexusEdition": "local"
+            ])
+            TestCase.expectNil(base["NexusEdition"])
+            TestCase.expectEqual(base["CFBundleName"] as? String, "Nexus")
+            TestCase.expectEqual(base["CFBundleDisplayName"] as? String, "Nexus")
+            TestCase.expectEqual(base["CFBundleIdentifier"] as? String, NexusEdition.local.bundleIdentifier)
+            TestCase.expectEqual(base["CFBundleExecutable"] as? String, "NotchUsage")
+
+            let local = base.merging(overlay) { _, replacement in replacement }
+            let edition = NexusEdition(bundleIdentifier: base["CFBundleIdentifier"] as? String)
+            TestCase.expectEqual(edition.resolvedDisplayName(in: base), "Nexus")
+            TestCase.expectEqual(edition.resolvedDisplayName(in: local), name)
+            TestCase.expectEqual(edition.applicationFileName, "Nexus.app")
+            TestCase.expectEqual(NexusEdition.beta.displayName, "Nexus（内测版）")
+            for key in ["CFBundleIdentifier", "CFBundleExecutable", "CFBundleShortVersionString", "CFBundleVersion"] {
+                let original = base[key] as? String
+                TestCase.expectEqual(original?.isEmpty, false)
+                TestCase.expectEqual(local[key] as? String, original)
+            }
+        }
+
         TestCase.run("本地包沿用原标识，内测包必须有独立标识，混用包名或渠道时拒绝启动") {
             let local = NexusEdition.local
             let beta = NexusEdition.beta

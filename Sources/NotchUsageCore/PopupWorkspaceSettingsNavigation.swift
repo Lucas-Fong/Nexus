@@ -151,7 +151,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .permissions: "查看系统权限，管理各服务的连接与授权。"
         case .support: NexusEdition.current == .beta
             ? "检查内测更新，查看本次运行的最近 5 条错误或下载日志。"
-            : "查看本地测试版本、本次运行的最近 5 条错误或下载日志。"
+            : "查看当前版本、本次运行的最近 5 条错误或下载日志。"
         case .codex: "检查 Codex 本地状态，设置额度显示和新任务工作目录。"
         case .dsh: "设置本机 DSH、测试连接并管理工作台对话入口。"
         case .muse: "连接个人版 Muse 的主聊天，设置刘海工作台显示。"

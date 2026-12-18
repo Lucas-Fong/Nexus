@@ -21,7 +21,7 @@ public enum NexusUpdateError: LocalizedError, Equatable, Sendable {
         case .accessRequired: "Nexus 的发布记录需要 GitHub 仓库访问权限。"
         case .unavailable: "暂时无法检查更新，请稍后重试。"
         case .invalidVersion: "无法读取当前版本，请使用 Nexus 安装包中的应用。"
-        case .localOnly: "本地测试版由本地流水线更新。"
+        case .localOnly: "只有内测版支持在线更新。"
         case .invalidPackage: "内测安装包缺失或校验失败，请检查内测发布记录。"
         case .installLocation: "请先将内测版安装至可写的「应用程序」目录，保留原文件名。"
         case .downloadFailed: "内测安装包下载失败，请检查网络和仓库访问权限。"

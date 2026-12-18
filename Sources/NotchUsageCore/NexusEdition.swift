@@ -21,7 +21,16 @@ public enum NexusEdition: String, Sendable {
     }
 
     public var displayName: String {
-        self == .beta ? "Nexus（内测版）" : "Nexus（本地测试版）"
+        resolvedDisplayName(in: Bundle.main.infoDictionary ?? [:])
+    }
+
+    package func resolvedDisplayName(in info: [String: Any]) -> String {
+        if self == .beta { return "Nexus（内测版）" }
+        // 正式版与本地开发版共用 Bundle ID，只有签名前标记为 local 的应用包显示开发版名称。
+        if info["CFBundleIdentifier"] as? String == bundleIdentifier, info["NexusEdition"] as? String != rawValue {
+            return "Nexus"
+        }
+        return "Nexus（本地开发版）"
     }
 
     public var applicationFileName: String {

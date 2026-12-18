@@ -17,6 +17,12 @@ struct NexusUpdateSettingsView: View {
             SettingsPrimaryControl(title: edition.displayName, detail: versionText) {
                 if edition == .local {
                     Text("由本地流水线更新").foregroundStyle(.secondary)
+                    if Bundle.main.infoDictionary?["NexusEdition"] as? String == edition.rawValue {
+                        Button("关于…") {
+                            NSApp.orderFrontStandardAboutPanel(options: [.applicationName: edition.displayName])
+                        }
+                        .buttonStyle(.bordered)
+                    }
                 } else {
                     Button("检查更新") { Task { await model.check() } }
                         .buttonStyle(.bordered)

@@ -2,9 +2,9 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>Nexus（本地测试版）</string>
+    <string>Nexus（本地开发版）</string>
     <key>CFBundleDisplayName</key>
-    <string>Nexus（本地测试版）</string>
+    <string>Nexus（本地开发版）</string>
     <key>NexusEdition</key>
     <string>local</string>
 </dict>
