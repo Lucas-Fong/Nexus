@@ -142,7 +142,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .display: "设置工作台入口和菜单栏图标，调整应用显示顺序。"
         case .appearance: "设置明暗模式、配色和工作台字号。"
         case .permissions: "查看 Nexus 的权限状态，按需逐项申请。"
-        case .support: "查看版本、检查更新和导出脱敏错误日志。"
+        case .support: "检查应用更新，查看本次运行的最近 5 条错误或下载日志。"
         case .codex: "检查 Codex 本地状态，设置额度显示和新任务工作目录。"
         case .chatModel: "选择 DeepSeek、OpenAI（GPT）或配置兼容接口。"
         case .dsh: "设置本机 DSH、测试连接并管理工作台对话入口。"
