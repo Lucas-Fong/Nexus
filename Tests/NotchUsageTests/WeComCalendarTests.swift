@@ -247,6 +247,36 @@ enum WeComCalendarTests {
             TestCase.expectEqual(preferences.activeCalendarProviders, [])
         }
 
+        TestCase.run("日历搜索按名称和账户筛选，不改变已选摘要或可用范围") {
+            let selection = CalendarSelection(items: [
+                .init(id: "1", title: "家庭", account: "iCloud"),
+                .init(id: "2", title: "家庭", account: "Exchange"),
+                .init(id: "3", title: "出差"),
+                .init(id: "4", title: "任务")
+            ], selectedIDs: ["2", "3", "4"])
+            TestCase.expectEqual(selection.matching("  ICLOUD ").map(\.id), ["1"])
+            TestCase.expectEqual(selection.matching("家庭").map(\.id), ["1", "2"])
+            TestCase.expectEqual(selection.matching(" ").count, 4)
+            TestCase.expectEqual(selection.matching("不存在").count, 0)
+            TestCase.expectEqual(selection.summary, "已选 3 个 · 家庭、出差等")
+            TestCase.expectEqual(selection.availableIDs, ["1", "2", "3", "4"])
+        }
+
+        TestCase.run("关闭工作台日历后调整各来源，重新打开时保留选择") {
+            var preferences = PopupWorkspacePreferences(calendarEnabled: false)
+            preferences.calendarProviders = [.local, .weCom, .weComCLI]
+            preferences.localCalendarSourceIDs = ["a"]
+            preferences.weComCalendarSourceIDs = ["b"]
+            preferences.weComCLICalendarSourceID = "c"
+            preferences = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: JSONEncoder().encode(preferences))
+            TestCase.expectEqual(preferences.activeCalendarProviders, [])
+            preferences.calendarEnabled = true
+            TestCase.expectEqual(preferences.activeCalendarProviders, [.local, .weCom, .weComCLI])
+            TestCase.expectEqual(preferences.localCalendarSourceIDs, ["a"])
+            TestCase.expectEqual(preferences.weComCalendarSourceIDs, ["b"])
+            TestCase.expectEqual(preferences.weComCLICalendarSourceID, "c")
+        }
+
         TestCase.run("企微多日历迁移缓存、合并排序并保留邀请所属日历") {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)

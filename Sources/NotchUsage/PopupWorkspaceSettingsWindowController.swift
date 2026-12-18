@@ -416,9 +416,9 @@ private struct PopupWorkspaceSettingsView: View {
                 weComCLIModel: weComCLICalendarModel,
                 providers: preferenceBinding(\.calendarProviders),
                 enabled: preferenceBinding(\.calendarEnabled),
-                localSourceIDs: calendarSourcesBinding(\.localCalendarSourceIDs),
-                weComSourceIDs: calendarSourcesBinding(\.weComCalendarSourceIDs),
-                weComCLISourceID: calendarSourceBinding(\.weComCLICalendarSourceID),
+                localSourceIDs: preferenceBinding(\.localCalendarSourceIDs),
+                weComSourceIDs: preferenceBinding(\.weComCalendarSourceIDs),
+                weComCLISourceID: preferenceBinding(\.weComCLICalendarSourceID),
                 openPermissions: { model.selectedSection = .permissions }
             )
         case .paste:
@@ -883,32 +883,6 @@ private struct PopupWorkspaceSettingsView: View {
         Binding(
             get: { model.preferences[keyPath: keyPath] },
             set: { value in updatePreferences { $0[keyPath: keyPath] = value } }
-        )
-    }
-
-    private func calendarSourcesBinding(
-        _ keyPath: WritableKeyPath<PopupWorkspacePreferences, Set<String>>
-    ) -> Binding<Set<String>> {
-        Binding(
-            get: { model.preferences[keyPath: keyPath] },
-            set: { sourceIDs in
-                updatePreferences {
-                    $0[keyPath: keyPath] = sourceIDs
-                    if !sourceIDs.isEmpty { $0.calendarEnabled = true }
-                }
-            }
-        )
-    }
-
-    private func calendarSourceBinding(_ keyPath: WritableKeyPath<PopupWorkspacePreferences, String?>) -> Binding<String?> {
-        Binding(
-            get: { model.preferences[keyPath: keyPath] },
-            set: { sourceID in
-                updatePreferences {
-                    $0[keyPath: keyPath] = sourceID
-                    if sourceID != nil { $0.calendarEnabled = true }
-                }
-            }
         )
     }
 
