@@ -3,29 +3,6 @@ import SwiftUI
 import NotchUsageCore
 import UniformTypeIdentifiers
 
-enum QuickCaptureDestination: String, CaseIterable, Identifiable {
-    case flomo = "Flomo"
-    case notion = "Notion"
-    case feishu = "飞书"
-
-    static let preferenceKey = "quickCaptureDestination"
-
-    var id: Self { self }
-
-    var settings: PopupWorkspaceSettingsSection {
-        switch self {
-        case .flomo: .flomo
-        case .notion: .notion
-        case .feishu: .feishu
-        }
-    }
-}
-
-enum QuickCaptureResult {
-    case saved(URL?)
-    case incomplete(URL, String)
-}
-
 @MainActor
 final class QuickCaptureModel: ObservableObject {
     private let defaults: UserDefaults
@@ -76,6 +53,9 @@ final class QuickCaptureModel: ObservableObject {
     var warning: String? {
         if tooLong { return "最多 \(QuickCaptureNote.maximumLength) 字符" }
         if imageDestinationUnsupported { return FlomoQuickCaptureError.imagesUnsupported.errorDescription }
+        if destination == .obsidian && !hasConfiguredDestination && !wasSaved {
+            return QuickCaptureService.obsidianSetupMessage
+        }
         return wasSaved ? nil : notice
     }
     var hasConfiguredDestination: Bool { targets[destination] != nil }
@@ -104,7 +84,13 @@ final class QuickCaptureModel: ObservableObject {
     }
 
     func refreshTargets() {
+        let previous = targets[.obsidian]
         targets = loadTargets()
+        if destination == .obsidian, previous != targets[.obsidian], !isSaving {
+            notice = nil
+            documentURL = nil
+            wasSaved = false
+        }
     }
 
     func expand() {

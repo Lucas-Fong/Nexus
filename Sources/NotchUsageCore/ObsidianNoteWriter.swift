@@ -13,9 +13,9 @@ public struct ObsidianNoteWriter: Sendable {
         }
     }
 
-    private let store: FileObsidianCollectionStore
+    private let store: any ObsidianConfigurationReading
 
-    public init(store: FileObsidianCollectionStore) {
+    public init(store: any ObsidianConfigurationReading) {
         self.store = store
     }
 
@@ -23,18 +23,6 @@ public struct ObsidianNoteWriter: Sendable {
         _ action: NotionQuickActionShortcutTarget, configuration: ObsidianCollectionConfiguration,
         calendarContext: NotionCalendarPageContext? = nil, date: Date = Date(), timeZone: TimeZone = .current
     ) async throws -> Document {
-        let folder = configuration.folder(for: action)
-        func checkDestination() throws {
-            try Task.checkCancellation()
-            guard let current = try store.load(), current.vaultPath == configuration.vaultPath,
-                  current.folder(for: action) == folder else {
-                throw ObsidianCollectionError.configurationChanged
-            }
-        }
-        try checkDestination()
-        let directory = try configuration.openDirectory(folder: folder, create: true)
-        defer { close(directory) }
-
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
@@ -44,11 +32,61 @@ public struct ObsidianNoteWriter: Sendable {
         let name = calendarContext?.title ?? timestamp.replacingOccurrences(of: ":", with: ".")
         let title = "\(prefix) · \(name)"
         let body = Self.body(action, context: calendarContext, timestamp: timestamp)
+        return try write(configuration, folderFor: { $0.folder(for: action) }, title: title, fallbackTitle: prefix, text: body)
+    }
+
+    public func createQuickCapture(
+        _ note: QuickCaptureNote, configuration: ObsidianCollectionConfiguration
+    ) async throws -> Document {
+        try write(configuration, folderFor: \.quickCaptureFolder, title: note.title, fallbackTitle: "速记",
+                  text: note.text, images: note.images)
+    }
+
+    private func write(
+        _ configuration: ObsidianCollectionConfiguration, folderFor: (ObsidianCollectionConfiguration) -> String,
+        title: String, fallbackTitle: String, text: String, images: [QuickCaptureImage] = []
+    ) throws -> Document {
+        let folder = folderFor(configuration)
+        func checkDestination() throws {
+            try Task.checkCancellation()
+            guard let current = try store.load(), current.vaultPath == configuration.vaultPath,
+                  folderFor(current) == folder else {
+                throw ObsidianCollectionError.configurationChanged
+            }
+        }
         try checkDestination()
-        let file = try ObsidianFileWriter.publish(Data(body.utf8), title: title, in: directory)
-        let root = URL(fileURLWithPath: configuration.vaultPath, isDirectory: true)
-        let parent = folder.isEmpty ? root : root.appendingPathComponent(folder, isDirectory: true)
-        return Document(fileURL: parent.appendingPathComponent(file))
+        let directory = try configuration.openDirectory(folder: folder, create: true)
+        defer { close(directory) }
+
+        func publish(_ body: String) throws -> Document {
+            try checkDestination()
+            let file = try ObsidianFileWriter.publish(Data(body.utf8), title: title, fallbackTitle: fallbackTitle, in: directory)
+            let root = URL(fileURLWithPath: configuration.vaultPath, isDirectory: true)
+            let parent = folder.isEmpty ? root : root.appendingPathComponent(folder, isDirectory: true)
+            return Document(fileURL: parent.appendingPathComponent(file))
+        }
+        guard !images.isEmpty else { return try publish(text) }
+
+        let attachments = try ObsidianFileWriter.openAttachmentDirectory(in: directory)
+        defer { close(attachments) }
+        let batch = UUID().uuidString.lowercased()
+        var written: [String] = []
+        do {
+            // Keep the user's Markdown and tags intact. Only append local image references.
+            var body = text
+            for (index, image) in images.enumerated() {
+                try Task.checkCancellation()
+                let name = "\(batch)-\(index + 1).\((image.filename as NSString).pathExtension)"
+                try ObsidianFileWriter.writeNew(image.data, in: attachments, name: name)
+                written.append(name)
+                if !body.isEmpty { body += "\n\n" }
+                body += "![图片 \(index + 1)](<附件/\(name)>)"
+            }
+            return try publish(body)
+        } catch {
+            for name in written { unlinkat(attachments, name, 0) }
+            throw error
+        }
     }
 
     private static func body(

@@ -467,9 +467,14 @@ private struct PopupWorkspaceSettingsView: View {
             )
         case .obsidian:
             ObsidianConfigurationView(
-                store: obsidianStore, onConfigurationChanged: onObsidianConfigurationChanged,
+                store: obsidianStore,
+                onConfigurationChanged: {
+                    quickCaptureModel.refreshTargets()
+                    onObsidianConfigurationChanged()
+                },
                 openCollection: { model.selectedSection = .collection },
-                openNotes: { model.selectedSection = .notes }
+                openNotes: { model.selectedSection = .notes },
+                openQuickCapture: { model.selectedSection = .quickCapture }
             )
         case .feishu:
             FeishuConfigurationView(

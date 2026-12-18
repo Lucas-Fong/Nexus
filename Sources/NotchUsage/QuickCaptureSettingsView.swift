@@ -20,7 +20,8 @@ struct QuickCaptureSettingsView: View {
                     }
                     .pickerStyle(.segmented)
                     HStack {
-                        Text(captureModel.targets[captureModel.destination] ?? "尚未配置保存去向")
+                        let target = captureModel.targets[captureModel.destination]
+                        Text(target ?? (captureModel.destination == .obsidian ? "尚未连接 Obsidian 仓库" : "尚未配置保存去向"))
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
@@ -28,6 +29,12 @@ struct QuickCaptureSettingsView: View {
                         Button("配置 \(captureModel.destination.rawValue)") {
                             onOpenService(captureModel.destination.settings)
                         }
+                        .fixedSize()
+                    }
+                    if captureModel.destination == .obsidian && captureModel.hasConfiguredDestination {
+                        Text("每条速记单独保存为 Markdown 文件，图片保存在同级「附件」目录。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

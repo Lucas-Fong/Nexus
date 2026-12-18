@@ -1,7 +1,7 @@
 import Foundation
 
 enum ObsidianMarkdown {
-    static func fileStem(_ title: String) -> String {
+    static func fileStem(_ title: String, fallback: String) -> String {
         let forbidden = CharacterSet(charactersIn: "/\\:*?\"<>|#[]^").union(.controlCharacters)
         let clean = title.components(separatedBy: forbidden).joined(separator: " ")
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -11,7 +11,7 @@ enum ObsidianMarkdown {
             result.append(character)
         }
         result = result.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-        return result.isEmpty ? "网页收藏" : result
+        return result.isEmpty ? fallback : result
     }
 
     static func render(_ article: WebArticle, attachments: [URL: String], date: Date) throws -> Data {

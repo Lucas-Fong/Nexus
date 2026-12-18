@@ -19,7 +19,7 @@ public enum FlomoQuickCaptureError: LocalizedError, Equatable, Sendable {
         case .membershipRequired:
             "这个 Flomo 账号暂无记录 API 权限。此功能需要 PRO 或 MAX 会员。"
         case .imagesUnsupported:
-            "Flomo 记录 API 仅支持文字。要保存图片，请在速记设置中选择 Notion 或飞书。"
+            "Flomo 记录 API 仅支持文字。要保存图片，请在速记设置中选择 Notion、飞书或 Obsidian。"
         case let .http(status) where (400..<500).contains(status):
             "Flomo 拒绝了请求（HTTP \(status)）。请在「工具 → Flomo」检查记录 API。"
         case let .serviceRejected(code):

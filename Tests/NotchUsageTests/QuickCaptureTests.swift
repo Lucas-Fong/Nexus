@@ -26,6 +26,95 @@ enum QuickCaptureTests {
             } catch QuickCaptureNote.ValidationError.tooManyImages {}
         }
 
+        await TestCase.run("速记服务显示 Obsidian 独立目录，图文按顺序引用本地附件，打开链接指向实际文件") {
+            let f = try ObsidianFixture()
+            defer { f.clean() }
+            TestCase.expectEqual(QuickCaptureDestination(rawValue: "Obsidian")?.settings, .obsidian)
+            TestCase.expectEqual(QuickCaptureDestination.allCases.map(\.settings), [.flomo, .notion, .feishu, .obsidian])
+            TestCase.expectNil(f.service.targets()[.obsidian])
+            let config = ObsidianCollectionConfiguration(vaultPath: f.vault.path, quickCaptureFolder: "灵感/素材 & C++")
+            try f.store.save(config)
+            TestCase.expectEqual(f.service.targets()[.obsidian], "本地仓库 / 灵感/素材 & C++")
+            let image = try QuickCaptureImage(data: png)
+            let note = try QuickCaptureNote("配图\n\n#素材", images: [image, image])
+            let file = try savedObsidianFile(try await f.service.save(note, to: .obsidian))
+            let folder = f.vault.appendingPathComponent(config.quickCaptureFolder)
+            TestCase.expectEqual(file.path, folder.appendingPathComponent("配图.md").path)
+            let attachments = folder.appendingPathComponent("附件")
+            let names = try FileManager.default.contentsOfDirectory(atPath: attachments.path).sorted()
+            TestCase.expectEqual(names.count, 2)
+            var expected = note.text
+            for (index, name) in names.enumerated() {
+                TestCase.expectEqual(name.hasSuffix("-\(index + 1).png"), true)
+                TestCase.expectEqual(try Data(contentsOf: attachments.appendingPathComponent(name)), png)
+                expected += "\n\n![图片 \(index + 1)](<附件/\(name)>)"
+            }
+            TestCase.expectEqual(try String(contentsOf: file, encoding: .utf8), expected)
+        }
+
+        await TestCase.run("Obsidian 速记断开或附件目录异常时不生成空笔记，恢复后可用原图片重试") {
+            let f = try ObsidianFixture()
+            defer { f.clean() }
+            let config = ObsidianCollectionConfiguration(vaultPath: f.vault.path, quickCaptureFolder: "")
+            let note = try QuickCaptureNote("", images: [QuickCaptureImage(data: png)])
+            try f.store.save(config)
+            TestCase.expectEqual(f.service.targets()[.obsidian], "本地仓库")
+            try f.store.clear()
+            TestCase.expectNil(f.service.targets()[.obsidian])
+            do {
+                _ = try await f.service.save(note, to: .obsidian)
+                TestCase.expectEqual("拒绝", "断开后仍返回成功")
+            } catch {
+                TestCase.expectEqual(error.localizedDescription, QuickCaptureService.obsidianSetupMessage)
+            }
+            try f.store.save(config)
+            let attachments = f.vault.appendingPathComponent("附件")
+            try FileManager.default.createSymbolicLink(at: attachments, withDestinationURL: f.root)
+            do {
+                _ = try await f.service.save(note, to: .obsidian)
+                TestCase.expectEqual("拒绝", "通过链接写入了附件")
+            } catch ObsidianCollectionError.invalidFolder {}
+            TestCase.expectEqual(try FileManager.default.contentsOfDirectory(atPath: f.vault.path).sorted(), [".obsidian", "附件"])
+            TestCase.expectEqual(try FileManager.default.contentsOfDirectory(atPath: f.root.path).count, 2)
+            try FileManager.default.removeItem(at: attachments)
+            let first = try savedObsidianFile(try await f.service.save(note, to: .obsidian))
+            let next = try savedObsidianFile(try await f.service.save(note, to: .obsidian))
+            TestCase.expectEqual(first.path, f.vault.path + "/图片速记.md")
+            TestCase.expectEqual(next.path, f.vault.path + "/图片速记 (2).md")
+            let bodies = try [first, next].map { try String(contentsOf: $0, encoding: .utf8) }
+            let names = try FileManager.default.contentsOfDirectory(atPath: attachments.path)
+            TestCase.expectEqual(names.count, 2)
+            for name in names {
+                TestCase.expectEqual(bodies.filter { $0 == "![图片 1](<附件/\(name)>)" }.count, 1)
+                TestCase.expectEqual(try Data(contentsOf: attachments.appendingPathComponent(name)), png)
+            }
+        }
+
+        await TestCase.run("Obsidian 写完速记图片后断开连接，只清理本次附件并保留原文件") {
+            let f = try ObsidianFixture()
+            defer { f.clean() }
+            let config = ObsidianCollectionConfiguration(vaultPath: f.vault.path, quickCaptureFolder: "")
+            try f.store.save(config)
+            let attachments = f.vault.appendingPathComponent("附件")
+            try FileManager.default.createDirectory(at: attachments, withIntermediateDirectories: false)
+            let existing = attachments.appendingPathComponent("原图.png")
+            try png.write(to: existing)
+            let store = DisconnectAfterAttachment(store: f.store, attachments: attachments)
+            let note = try QuickCaptureNote("临时速记", images: [QuickCaptureImage(data: png)])
+            do {
+                _ = try await ObsidianNoteWriter(store: store).createQuickCapture(note, configuration: config)
+                TestCase.expectEqual("拒绝", "断开后仍写入笔记")
+            } catch ObsidianCollectionError.configurationChanged {}
+            TestCase.expectNil(try f.store.load())
+            TestCase.expectEqual(try FileManager.default.contentsOfDirectory(atPath: f.vault.path).sorted(), [".obsidian", "附件"])
+            TestCase.expectEqual(try FileManager.default.contentsOfDirectory(atPath: attachments.path), ["原图.png"])
+            TestCase.expectEqual(try Data(contentsOf: existing), png)
+            try f.store.save(config)
+            let file = try savedObsidianFile(try await f.service.save(note, to: .obsidian))
+            TestCase.expectEqual(file.lastPathComponent, "临时速记.md")
+            TestCase.expectEqual(try FileManager.default.contentsOfDirectory(atPath: attachments.path).count, 2)
+        }
+
         await TestCase.run("Flomo 仅向官方记录地址提交正文，并检查业务状态") {
             let note = try QuickCaptureNote("中文\n#灵感")
             let transport = QuickCaptureFixture([(#"{"code":0}"#, 200), (#"{"code":1,"message":"private"}"#, 200)])
@@ -272,6 +361,48 @@ enum QuickCaptureTests {
     private static let png = Data(base64Encoded:
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg=="
     )!
+
+    private struct ObsidianFixture {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var vault: URL { root.appendingPathComponent("本地仓库") }
+        var store: FileObsidianCollectionStore { .init(applicationSupportRoot: root) }
+        let service: QuickCaptureService
+
+        init() throws {
+            service = QuickCaptureService(
+                flomoStore: .init(applicationSupportRoot: root),
+                notionQuickCaptureStore: FileNotionMeetingNotesConfigurationStore(applicationSupportRoot: root, destination: .quickCapture),
+                feishuStore: .init(applicationSupportRoot: root),
+                feishuClient: FeishuClient { _ in throw URLError(.badServerResponse) },
+                obsidianStore: .init(applicationSupportRoot: root)
+            )
+            try FileManager.default.createDirectory(at: vault.appendingPathComponent(".obsidian"), withIntermediateDirectories: true)
+        }
+
+        func clean() { try? FileManager.default.removeItem(at: root) }
+    }
+
+    private struct DisconnectAfterAttachment: ObsidianConfigurationReading {
+        let store: FileObsidianCollectionStore
+        let attachments: URL
+
+        func load() throws -> ObsidianCollectionConfiguration? {
+            if try FileManager.default.contentsOfDirectory(atPath: attachments.path).count > 1 {
+                try store.clear()
+            }
+            return try store.load()
+        }
+    }
+
+    private static func savedObsidianFile(_ result: QuickCaptureResult) throws -> URL {
+        guard case let .saved(url?) = result, url.scheme == "obsidian", url.host == "open",
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let path = parts.queryItems?.first(where: { $0.name == "path" })?.value else {
+            throw URLError(.badURL)
+        }
+        TestCase.expectEqual(parts.queryItems?.first(where: { $0.name == "paneType" })?.value, "tab")
+        return URL(fileURLWithPath: path)
+    }
 
     private static func body(_ request: URLRequest) throws -> [String: Any] {
         guard let data = request.httpBody,

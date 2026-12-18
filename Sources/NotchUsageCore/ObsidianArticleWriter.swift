@@ -54,9 +54,7 @@ public struct ObsidianArticleWriter: Sendable {
         defer { if attachmentDirectory >= 0 { close(attachmentDirectory) } }
         do {
             if !assets.isEmpty {
-                guard mkdirat(directory, "附件", 0o755) == 0 || errno == EEXIST else { throw ObsidianCollectionError.cannotWrite }
-                attachmentDirectory = openat(directory, "附件", O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
-                guard attachmentDirectory >= 0 else { throw ObsidianCollectionError.invalidFolder }
+                attachmentDirectory = try ObsidianFileWriter.openAttachmentDirectory(in: directory)
                 let batch = UUID().uuidString.lowercased()
                 for (index, asset) in assets.enumerated() {
                     try Task.checkCancellation()
@@ -69,7 +67,7 @@ public struct ObsidianArticleWriter: Sendable {
             let data = try ObsidianMarkdown.render(article, attachments: paths, date: Date())
             try Task.checkCancellation()
             guard try configuration.hasSameArticleDestination(as: store.load()) else { throw ObsidianCollectionError.configurationChanged }
-            let fileName = try ObsidianFileWriter.publish(data, title: article.metadata.title, in: directory)
+            let fileName = try ObsidianFileWriter.publish(data, title: article.metadata.title, fallbackTitle: "网页收藏", in: directory)
             return Receipt(fileName: fileName, externalImageCount: sources.count - rasterImages.count)
         } catch {
             // Only remove files created for this attempt, never a pre-existing note or directory.

@@ -10,12 +10,87 @@ enum ObsidianNoteTests {
             TestCase.expectEqual(configuration.folder, "阅读/归档")
             TestCase.expectEqual(configuration.folder(for: .note), "笔记")
             TestCase.expectEqual(configuration.folder(for: .meetingRecord), "会议纪要")
+            TestCase.expectEqual(configuration.quickCaptureFolder, "速记")
             let changed = ObsidianCollectionConfiguration(
                 vaultPath: configuration.vaultPath, folder: configuration.folder, noteFolder: "", meetingFolder: "工作/会议"
             )
             TestCase.expectEqual(configuration.hasSameArticleDestination(as: changed), true)
             TestCase.expectEqual(configuration.hasSameArticleDestination(as: nil), false)
             TestCase.expectEqual(try JSONDecoder().decode(ObsidianCollectionConfiguration.self, from: JSONEncoder().encode(changed)), changed)
+        }
+
+        TestCase.run("Obsidian 旧配置仅补速记目录，单独修改或留空不影响原有去向") {
+            let f = try Fixture()
+            defer { f.clean() }
+            let old = try JSONEncoder().encode([
+                "vaultPath": f.vault.path, "folder": "阅读/文章", "noteFolder": "工作/笔记", "meetingFolder": ""
+            ])
+            let migrated = try JSONDecoder().decode(ObsidianCollectionConfiguration.self, from: old)
+            TestCase.expectEqual(migrated, .init(vaultPath: f.vault.path, folder: "阅读/文章", noteFolder: "工作/笔记",
+                                                meetingFolder: "", quickCaptureFolder: "速记"))
+            for folder in ["收件箱/灵感", ""] {
+                let changed = ObsidianCollectionConfiguration(
+                    vaultPath: migrated.vaultPath, folder: migrated.folder, noteFolder: migrated.noteFolder,
+                    meetingFolder: migrated.meetingFolder, quickCaptureFolder: " \(folder) "
+                )
+                try f.store.save(changed)
+                TestCase.expectEqual(try f.store.load(), changed)
+                TestCase.expectEqual(changed.quickCaptureFolder, folder)
+                TestCase.expectEqual(migrated.hasSameArticleDestination(as: changed), true)
+            }
+            for folder in ["../外部", "/绝对路径", ".obsidian", "a//b"] {
+                TestCase.expectNil(try? f.store.save(.init(vaultPath: f.vault.path, quickCaptureFolder: folder)))
+            }
+            TestCase.expectEqual(try f.store.load()?.quickCaptureFolder, "")
+            TestCase.expectEqual(try FileManager.default.contentsOfDirectory(atPath: f.vault.path), [".obsidian"])
+        }
+
+        await TestCase.run("Obsidian 文字速记保留换行和标签，清理文件名并避免覆盖同名内容") {
+            let f = try Fixture()
+            defer { f.clean() }
+            let config = ObsidianCollectionConfiguration(vaultPath: f.vault.path)
+            try f.store.save(config)
+            let writer = ObsidianNoteWriter(store: f.store)
+            let first = try await writer.createQuickCapture(
+                QuickCaptureNote("  计划 / 讨论\r\n\r\n中文 😀 #灵感/工作  "), configuration: config
+            )
+            let next = try await writer.createQuickCapture(QuickCaptureNote("计划 / 讨论\n第二条"), configuration: config)
+            TestCase.expectEqual(first.fileURL.path, f.vault.path + "/速记/计划 讨论.md")
+            TestCase.expectEqual(next.fileURL.path, f.vault.path + "/速记/计划 讨论 (2).md")
+            TestCase.expectEqual(try String(contentsOf: first.fileURL, encoding: .utf8), "  计划 / 讨论\n\n中文 😀 #灵感/工作  ")
+            TestCase.expectEqual(try String(contentsOf: next.fileURL, encoding: .utf8), "计划 / 讨论\n第二条")
+            let fallback = try await writer.createQuickCapture(QuickCaptureNote("#[]/:\n正文"), configuration: config)
+            TestCase.expectEqual(fallback.fileURL.lastPathComponent, "速记.md")
+            TestCase.expectEqual(try FileManager.default.contentsOfDirectory(atPath: first.fileURL.deletingLastPathComponent().path).count, 3)
+        }
+
+        await TestCase.run("Obsidian 速记拒绝过期配置和替换后的符号链接，其他笔记仍能写入") {
+            let f = try Fixture()
+            defer { f.clean() }
+            let old = ObsidianCollectionConfiguration(vaultPath: f.vault.path)
+            let current = ObsidianCollectionConfiguration(vaultPath: f.vault.path, quickCaptureFolder: "收件箱")
+            let writer = ObsidianNoteWriter(store: f.store)
+            let note = try QuickCaptureNote("待保存")
+            try f.store.save(old)
+            try f.store.save(current)
+            do {
+                _ = try await writer.createQuickCapture(note, configuration: old)
+                TestCase.expectEqual("拒绝", "写入了原速记目录")
+            } catch ObsidianCollectionError.configurationChanged {}
+            TestCase.expectEqual(FileManager.default.fileExists(atPath: f.vault.appendingPathComponent("速记").path), false)
+            let folder = f.vault.appendingPathComponent(current.quickCaptureFolder)
+            try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: f.root)
+            do {
+                _ = try await writer.createQuickCapture(note, configuration: current)
+                TestCase.expectEqual("拒绝", "跟随了速记目录链接")
+            } catch ObsidianCollectionError.invalidFolder {}
+            try current.validateNoteFolders()
+            _ = try await f.create(.note, current)
+            TestCase.expectEqual(FileManager.default.fileExists(atPath: f.root.appendingPathComponent("待保存.md").path), false)
+            try FileManager.default.removeItem(at: folder)
+            try f.store.clear()
+            TestCase.expectNil(try? await writer.createQuickCapture(note, configuration: current))
+            TestCase.expectEqual(FileManager.default.fileExists(atPath: folder.path), false)
         }
 
         TestCase.run("选择 Obsidian 可独立显示笔记入口，并保留全局快捷键") {

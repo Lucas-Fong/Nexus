@@ -20,15 +20,17 @@ public struct ObsidianCollectionConfiguration: Codable, Equatable, Sendable {
 
     public let noteFolder: String
     public let meetingFolder: String
+    public let quickCaptureFolder: String
 
     public init(
         vaultPath: String, folder: String = "网页收藏",
-        noteFolder: String = "笔记", meetingFolder: String = "会议纪要"
+        noteFolder: String = "笔记", meetingFolder: String = "会议纪要", quickCaptureFolder: String = "速记"
     ) {
         self.vaultPath = vaultPath
         self.folder = folder.trimmingCharacters(in: .whitespacesAndNewlines)
         self.noteFolder = noteFolder.trimmingCharacters(in: .whitespacesAndNewlines)
         self.meetingFolder = meetingFolder.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.quickCaptureFolder = quickCaptureFolder.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public init(from decoder: Decoder) throws {
@@ -37,7 +39,8 @@ public struct ObsidianCollectionConfiguration: Codable, Equatable, Sendable {
             vaultPath: values.decode(String.self, forKey: .vaultPath),
             folder: values.decode(String.self, forKey: .folder),
             noteFolder: values.decodeIfPresent(String.self, forKey: .noteFolder) ?? "笔记",
-            meetingFolder: values.decodeIfPresent(String.self, forKey: .meetingFolder) ?? "会议纪要"
+            meetingFolder: values.decodeIfPresent(String.self, forKey: .meetingFolder) ?? "会议纪要",
+            quickCaptureFolder: values.decodeIfPresent(String.self, forKey: .quickCaptureFolder) ?? "速记"
         )
     }
 
@@ -62,6 +65,7 @@ public struct ObsidianCollectionConfiguration: Codable, Equatable, Sendable {
     public func validate() throws {
         try validate(folder: folder)
         try validateNoteFolders()
+        try validate(folder: quickCaptureFolder)
     }
 
     public func validateNoteFolders() throws {
@@ -112,7 +116,11 @@ public struct ObsidianCollectionConfiguration: Codable, Equatable, Sendable {
     }
 }
 
-public struct FileObsidianCollectionStore: Sendable {
+public protocol ObsidianConfigurationReading: Sendable {
+    func load() throws -> ObsidianCollectionConfiguration?
+}
+
+public struct FileObsidianCollectionStore: ObsidianConfigurationReading {
     private let file: NexusPrivateJSONFile
     private let registry: URL
     private let edition: NexusEdition

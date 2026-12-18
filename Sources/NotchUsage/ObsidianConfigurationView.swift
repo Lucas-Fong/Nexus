@@ -7,17 +7,20 @@ struct ObsidianConfigurationView: View {
     let onConfigurationChanged: () -> Void
     let openCollection: () -> Void
     let openNotes: () -> Void
+    let openQuickCapture: () -> Void
     @State private var vaults: [String] = []
     @State private var searched = false
     @State private var vault = ""
     @State private var folder = "网页收藏"
     @State private var noteFolder = "笔记"
     @State private var meetingFolder = "会议纪要"
+    @State private var quickCaptureFolder = "速记"
     @State private var saved: ObsidianCollectionConfiguration?
     @State private var error: String?
 
     private var draft: ObsidianCollectionConfiguration {
-        .init(vaultPath: vault, folder: folder, noteFolder: noteFolder, meetingFolder: meetingFolder)
+        .init(vaultPath: vault, folder: folder, noteFolder: noteFolder, meetingFolder: meetingFolder,
+              quickCaptureFolder: quickCaptureFolder)
     }
 
     var body: some View {
@@ -57,6 +60,7 @@ struct ObsidianConfigurationView: View {
                     folderRow("网页收藏", folder: $folder)
                     folderRow("笔记", folder: $noteFolder)
                     folderRow("会议纪要", folder: $meetingFolder)
+                    folderRow("速记", folder: $quickCaptureFolder)
                 }
                 Text("可填写多级目录，首次写入时自动创建。留空将保存到仓库根目录。")
                     .font(.caption)
@@ -89,10 +93,11 @@ struct ObsidianConfigurationView: View {
 
         GroupBox("功能入口") {
             VStack(alignment: .leading, spacing: 10) {
-                Text("三类内容均保存为 Markdown 文件。文章图片保存到同级「附件」目录，无法下载时保留原图链接。")
+                Text("内容均保存为 Markdown 文件。文章和速记的图片保存在同级「附件」目录，文章图片下载失败时保留原图链接。")
                 HStack {
                     Button("网页收藏", action: openCollection)
                     Button("笔记与会议纪要", action: openNotes)
+                    Button("速记", action: openQuickCapture)
                 }
                 Text("在对应入口选择 Obsidian 后生效。断开连接会保留仓库里的文件。")
                     .font(.caption)
@@ -127,6 +132,7 @@ struct ObsidianConfigurationView: View {
             folder = saved?.folder ?? "网页收藏"
             noteFolder = saved?.noteFolder ?? "笔记"
             meetingFolder = saved?.meetingFolder ?? "会议纪要"
+            quickCaptureFolder = saved?.quickCaptureFolder ?? "速记"
             try saved?.validate()
         } catch {
             self.error = (error as? ObsidianCollectionError)?.localizedDescription ?? "无法读取 Obsidian 设置。"
