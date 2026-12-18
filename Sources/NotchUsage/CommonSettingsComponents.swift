@@ -35,6 +35,12 @@ struct SettingsListGroup<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(.background, in: RoundedRectangle(cornerRadius: 12))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay {
+                    // In the classic palette the window and list can share the same background.
+                    RoundedRectangle(cornerRadius: 12)
+                        .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.5)
+                        .allowsHitTesting(false)
+                }
         }
     }
 }
