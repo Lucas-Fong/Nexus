@@ -61,9 +61,13 @@ public struct ObsidianNoteWriter: Sendable {
             for block in context.blocks {
                 switch block {
                 case let .heading(_, text): lines.append("## " + ObsidianMarkdown.escape(text))
-                case let .paragraph(text): lines.append(ObsidianMarkdown.escape(text))
+                case let .paragraph(text):
+                    lines += ["", ObsidianMarkdown.escape(text)]
                 case let .listItem(text): lines.append("- " + ObsidianMarkdown.escape(text))
-                case let .richText(kind, runs): lines.append(ObsidianMarkdown.richText(kind, runs))
+                case let .richText(kind, runs):
+                    // A paragraph directly following a list is part of its last item in Markdown.
+                    if kind == .paragraph { lines.append("") }
+                    lines.append(ObsidianMarkdown.richText(kind, runs))
                 default: break
                 }
             }

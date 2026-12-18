@@ -83,6 +83,7 @@ enum ObsidianNoteTests {
                               "参会人：甲、乙", "会议号：123456789", "[打开会议邀请](<\(link)>)", "https://example.com/agenda"] {
                     TestCase.expectEqual(text.contains(value) ? value : "缺少日程内容", value)
                 }
+                TestCase.expectEqual(text.contains("\n\n备注：查看"), true)
                 TestCase.expectEqual(text.contains("![[文档]]"), false)
                 TestCase.expectEqual(text.contains("## 笔记"), action == .note)
                 TestCase.expectEqual(text.contains("## 会议结论"), action == .meetingRecord)
