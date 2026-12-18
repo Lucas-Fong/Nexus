@@ -5,7 +5,6 @@ struct NotionConfigurationView: View {
     private let noteStores: [NotionNoteDestination: any NotionMeetingNotesConfigurationStoring]
     private let collectionStore: any NotionCollectionConfigurationStoring
     private let authorizationStore = FileNotionAuthorizationStore()
-    private let authorizer = NotionCLIAuthorizer()
     private let databaseCatalog = NotionDatabaseCatalog()
     private let onConfigurationChanged: () -> Void
 
@@ -166,7 +165,7 @@ struct NotionConfigurationView: View {
         Task {
             defer { isAuthorizing = false }
             do {
-                let token = try await authorizer.authorize()
+                let token = try await NotionCLIAuthorizer().authorize()
                 try authorizationStore.save(token)
                 connectionToken = token
                 catalogs.removeAll()

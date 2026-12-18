@@ -115,10 +115,20 @@ public struct ObsidianCollectionConfiguration: Codable, Equatable, Sendable {
 public struct FileObsidianCollectionStore: Sendable {
     private let file: NexusPrivateJSONFile
     private let registry: URL
+    private let edition: NexusEdition
 
-    public init(applicationSupportRoot: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!) {
-        file = .init(applicationSupportRoot: applicationSupportRoot, fileName: "obsidian-collection.json", expectedUserID: getuid())
+    public init(
+        applicationSupportRoot: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!,
+        edition: NexusEdition = .current
+    ) {
+        self.edition = edition
+        file = .init(applicationSupportRoot: applicationSupportRoot, fileName: "obsidian-collection.json",
+                     expectedUserID: getuid(), edition: edition)
         registry = applicationSupportRoot.appendingPathComponent("obsidian/obsidian.json")
+    }
+
+    public func initialVaultSuggestions() -> [String] {
+        edition == .local ? suggestedVaults() : []
     }
 
     /// Discovery is only a suggestion. A new or recently opened vault must never

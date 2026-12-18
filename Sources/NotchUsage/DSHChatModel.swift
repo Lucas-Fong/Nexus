@@ -6,8 +6,9 @@ import NotchUsageCore
 final class DSHChatModel: ObservableObject {
     let conversation = ChatModelDispatchModel()
     @Published private(set) var configuration = DSHConfigurationStore.load(fallback: DSHConfiguration(apiKeyFile: ""))
+    @Published private(set) var resolvedExecutable: String?
     @Published private(set) var connectionState: WorkspaceStatus = .unconfigured
-    @Published private(set) var connectionDetail = "尚未测试 DSH 对话"
+    @Published private(set) var connectionDetail = "尚未检查本机 DSH。测试连接会发送一条测试消息。"
     @Published private(set) var replyStatus: String?
     @Published private(set) var isTesting = false
     @Published private(set) var sessionID: String?
@@ -24,6 +25,11 @@ final class DSHChatModel: ObservableObject {
     private var testDirectory: URL?
 
     init() {
+        if NexusEdition.current == .local { prepareForUse() }
+    }
+
+    func prepareForUse() {
+        guard !isTesting, resolvedExecutable == nil else { return }
         updateExecutableAvailability()
     }
 
@@ -38,9 +44,10 @@ final class DSHChatModel: ObservableObject {
     }
 
     private func updateExecutableAvailability() {
-        let available = configuration.resolvedExecutable != nil
+        resolvedExecutable = configuration.resolvedExecutable
+        let available = resolvedExecutable != nil
         conversation.modelName = available ? "DSH" : nil
-        connectionState = available ? .ready : .unconfigured
+        connectionState = available && NexusEdition.current == .local ? .ready : .unconfigured
         connectionDetail = available ? "可以发送消息，尚未验证模型回复" : "尚未找到可执行的 DSH CLI"
     }
 
@@ -115,6 +122,11 @@ final class DSHChatModel: ObservableObject {
             conversation.turns[index].completed = ok
             if ok {
                 sessionID = incomingSessionID ?? sessionID
+                if NexusEdition.current == .beta, !isTesting,
+                   !conversation.turns[index].reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    connectionState = .ready
+                    connectionDetail = "连接成功，已收到 DSH 模型回复"
+                }
             } else {
                 conversation.errorMessage = DSHErrorPresentation.message(for: error)
                 if conversation.draft.isEmpty && conversation.attachmentDraft.files.isEmpty {
@@ -181,7 +193,9 @@ final class DSHChatModel: ObservableObject {
     }
 
     func testConnection() {
-        guard !isTesting, configuration.resolvedExecutable != nil else { return }
+        guard !isTesting else { return }
+        updateExecutableAvailability()
+        guard resolvedExecutable != nil else { return }
         isTesting = true
         connectionState = .busy
         connectionDetail = "正在等待 DSH 回复…"

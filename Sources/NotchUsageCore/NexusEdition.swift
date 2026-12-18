@@ -31,6 +31,12 @@ public enum NexusEdition: String, Sendable {
     // Keep the original directory and defaults domain in place for local upgrades.
     public var dataDirectoryName: String { self == .beta ? "Nexus-Beta" : "Nexus" }
 
+    /// Local development keeps its existing discovery behavior. Beta requires an
+    /// opt-in for each integration, including when opening its settings page.
+    public func allowsAutomaticDiscovery(isEnabled: Bool) -> Bool {
+        self == .local || isEnabled
+    }
+
     public func dataDirectory(in root: URL) -> URL {
         root.appendingPathComponent(dataDirectoryName, isDirectory: true)
     }

@@ -31,7 +31,7 @@ struct DSHChatSettingsView: View {
                     Spacer()
                     Button("测试连接", action: model.testConnection)
                         .buttonStyle(.borderedProminent)
-                        .disabled(hasChanges || model.isTesting || model.configuration.resolvedExecutable == nil)
+                        .disabled(hasChanges || model.isTesting)
                 }
                 Label {
                     Text(model.connectionDetail)
@@ -53,7 +53,7 @@ struct DSHChatSettingsView: View {
 
                 TextField("CLI 路径", text: $executablePath, prompt: Text("留空自动查找"))
                     .textFieldStyle(.roundedBorder)
-                if executablePath.isEmpty, let located = draftConfiguration.resolvedExecutable {
+                if executablePath.isEmpty, model.configuration.executablePath.isEmpty, let located = model.resolvedExecutable {
                     Text(located)
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)

@@ -15,24 +15,44 @@ struct LocalCalendarSource: Identifiable, Equatable {
 final class LocalCalendarModel: ObservableObject {
     @Published private(set) var sources: [LocalCalendarSource] = []
     @Published private(set) var events: [WorkspaceCalendarEvent] = []
-    @Published private(set) var authorization = EKEventStore.authorizationStatus(for: .event)
+    @Published private(set) var authorization: EKAuthorizationStatus = .notDetermined
+    @Published private(set) var allowsSourceDiscovery = NexusEdition.current == .local
     @Published private(set) var isRequestingAccess = false
     @Published private(set) var errorMessage: String?
     @Published private(set) var calendarMessage: String?
 
-    private let store = EKEventStore()
     private var currentSourceIDs: Set<String> = []
     private var changeObserver: AnyCancellable?
 
     init() {
+        if allowsSourceDiscovery { refreshAuthorization() }
+    }
+
+    private lazy var store: EKEventStore = {
+        let store = EKEventStore()
         changeObserver = NotificationCenter.default.publisher(for: .EKEventStoreChanged, object: store)
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    guard let self, self.allowsSourceDiscovery else { return }
                     if !self.sources.isEmpty { self.loadSources() }
                     self.refresh(sourceIDs: self.currentSourceIDs)
                 }
             }
+        return store
+    }()
+
+    // macOS may already grant access. The beta still needs its own source selection.
+    func setSourceEnabled(_ enabled: Bool) {
+        let allowed = NexusEdition.current.allowsAutomaticDiscovery(isEnabled: enabled)
+        guard allowed != allowsSourceDiscovery else { return }
+        allowsSourceDiscovery = allowed
+        if allowed {
+            refreshAuthorization()
+        } else {
+            currentSourceIDs = []
+            sources = []
+            updateEvents([], message: nil)
+        }
     }
 
     var canRead: Bool {
@@ -47,7 +67,7 @@ final class LocalCalendarModel: ObservableObject {
 
     func loadSources() {
         refreshAuthorization()
-        guard canRead else { return }
+        guard allowsSourceDiscovery, canRead else { return }
         let available = store.calendars(for: .event).map {
             LocalCalendarSource(id: $0.calendarIdentifier, calendarTitle: $0.title,
                                 accountTitle: $0.source.title)
@@ -81,6 +101,7 @@ final class LocalCalendarModel: ObservableObject {
     }
 
     func refresh(sourceIDs: Set<String>) {
+        guard allowsSourceDiscovery else { return }
         currentSourceIDs = sourceIDs
         refreshAuthorization()
         guard canRead else {
@@ -104,6 +125,7 @@ final class LocalCalendarModel: ObservableObject {
     }
 
     func matchingCalendarItemID(for event: WorkspaceCalendarEvent, sourceIDs: Set<String>) -> String? {
+        guard allowsSourceDiscovery else { return nil }
         refreshAuthorization()
         guard canRead, !sourceIDs.isEmpty else { return nil }
         let calendars = store.calendars(for: .event).filter { sourceIDs.contains($0.calendarIdentifier) }

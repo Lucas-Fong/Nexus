@@ -5,6 +5,66 @@ import NotchUsageCore
 @MainActor
 enum PopupWorkspacePreferencesTests {
     static func run() {
+        TestCase.run("内测版首次启动不启用任何外部服务，保存外观也不触发连接") {
+            let (defaults, name) = makeDefaults()
+            defer { removeDefaults(defaults, suiteName: name) }
+            let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults, edition: .beta)
+            var fresh = try store.load()
+            TestCase.expectEqual(fresh.workspaceCardSections, [.quickCapture])
+            TestCase.expectEqual(fresh.visibleConversationSources, [])
+            TestCase.expectEqual(fresh.codexComposerEnabled, false)
+            TestCase.expectNil(fresh.codexDefaultDirectoryPath)
+            TestCase.expectNil(fresh.codexDefaultModel)
+            TestCase.expectNil(fresh.workBuddyDefaultModel)
+            for source in WorkspaceTranscriptSource.allCases {
+                TestCase.expectEqual(source.isEnabled(in: fresh), false)
+            }
+            for module in WorkspaceModule.allCases {
+                TestCase.expectEqual(PopupWorkspaceRefreshPolicy.allows(module, preferences: fresh), false)
+                TestCase.expectEqual(PopupWorkspaceRefreshPolicy.allows(
+                    module, preferences: fresh, force: true, edition: .beta
+                ), false)
+            }
+            TestCase.expectEqual(fresh.quickAddEnabled, false)
+            TestCase.expectEqual(fresh.webCollectionEnabled, false)
+            for route in WorkspacePasteRoute.allCases {
+                TestCase.expectEqual(fresh.pasteRouting[route], false)
+            }
+            TestCase.expectEqual(fresh.calendarEnabled, false)
+            TestCase.expectEqual(fresh.calendarProviders, [])
+            TestCase.expectEqual(fresh.localCalendarSourceIDs, [])
+            TestCase.expectEqual(fresh.weComCalendarSourceIDs, [])
+            TestCase.expectNil(fresh.weComCLICalendarSourceID)
+            fresh.appearance = .dark
+            try store.save(fresh)
+            let restored = try UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults, edition: .beta).load()
+            TestCase.expectEqual(restored, fresh)
+            TestCase.expectEqual(NexusEdition.beta.allowsAutomaticDiscovery(isEnabled: false), false)
+            TestCase.expectEqual(NexusEdition.local.allowsAutomaticDiscovery(isEnabled: false), true)
+        }
+        TestCase.run("内测版覆盖更新保留已启用的服务和日历选择，其他服务仍关闭") {
+            let (defaults, name) = makeDefaults()
+            defer { removeDefaults(defaults, suiteName: name) }
+            let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults, edition: .beta)
+            var selected = try store.load()
+            selected.codexUsageEnabled = true
+            selected.codexComposerEnabled = true
+            selected.codexDefaultModel = "fixture-model"
+            selected.setDSHChatEnabled(true)
+            selected.calendarEnabled = true
+            selected.calendarProviders = [.local]
+            selected.localCalendarSourceIDs = ["fixture-calendar"]
+            selected.webCollectionEnabled = true
+            selected.pasteRouting.collection = true
+            try store.save(selected)
+            let updated = try UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults, edition: .beta).load()
+            TestCase.expectEqual(updated, selected)
+            TestCase.expectEqual(updated.visibleConversationSources, [.codex, .dsh])
+            TestCase.expectEqual(updated.activeCalendarProviders, [.local])
+            TestCase.expectEqual(NexusEdition.beta.allowsAutomaticDiscovery(isEnabled: updated.codexUsageEnabled), true)
+            TestCase.expectEqual(NexusEdition.beta.allowsAutomaticDiscovery(isEnabled: updated.workBuddyStatusEnabled), false)
+            TestCase.expectEqual(PopupWorkspaceRefreshPolicy.allows(.workBuddyStatus, preferences: updated), false)
+        }
         TestCase.run("Codex default directory persists and older settings use the dedicated directory") {
             codexDefaultDirectoryPersists()
         }

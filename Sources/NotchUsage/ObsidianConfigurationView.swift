@@ -8,6 +8,7 @@ struct ObsidianConfigurationView: View {
     let openCollection: () -> Void
     let openNotes: () -> Void
     @State private var vaults: [String] = []
+    @State private var searched = false
     @State private var vault = ""
     @State private var folder = "网页收藏"
     @State private var noteFolder = "笔记"
@@ -24,9 +25,11 @@ struct ObsidianConfigurationView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     if vaults.isEmpty {
-                        Text("未检测到仓库，请手动选择。").foregroundStyle(.secondary)
+                        Text(searched ? "未检测到仓库，请手动选择。" : "尚未选择仓库。")
+                            .foregroundStyle(.secondary)
                     } else {
                         Picker("仓库", selection: $vault) {
+                            if vault.isEmpty { Text("请选择仓库").tag("") }
                             ForEach(vaults, id: \.self) { path in
                                 Text(vaults.count == 1 ? (path as NSString).lastPathComponent : shortPath(path)).tag(path)
                             }
@@ -34,6 +37,13 @@ struct ObsidianConfigurationView: View {
                         .pickerStyle(.menu)
                     }
                     Spacer()
+                    if NexusEdition.current == .beta {
+                        Button("查找本机仓库") {
+                            vaults = store.suggestedVaults()
+                            searched = true
+                            selectVault(vault)
+                        }
+                    }
                     Button("选择仓库…") { chooseDirectory() }
                 }
                 if !vault.isEmpty {
@@ -108,7 +118,9 @@ struct ObsidianConfigurationView: View {
     private func shortPath(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }
 
     private func load() {
-        vaults = store.suggestedVaults()
+        vaults = store.initialVaultSuggestions()
+        searched = NexusEdition.current == .local
+        error = nil
         do {
             saved = try store.load()
             selectVault(saved?.vaultPath ?? vaults.first ?? "")
@@ -164,6 +176,7 @@ struct ObsidianConfigurationView: View {
         do {
             try store.clear()
             saved = nil
+            if NexusEdition.current == .beta { load() }
             onConfigurationChanged()
             error = nil
         } catch {

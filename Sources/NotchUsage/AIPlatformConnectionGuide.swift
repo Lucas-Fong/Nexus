@@ -65,7 +65,7 @@ struct AIPlatformConnectionGuide: View {
             }
         case .dsh:
             Text("安装 DeepSeek Harness 桌面版，在 Harness 的模型设置中配置官方 API 通道。")
-            Text("Nexus 会自动查找内置的 dsh。需要把命令添加到终端时，在 Harness 菜单中选择「Manage dsh Command… → Install」。")
+            Text("点击「测试连接」时，Nexus 会查找内置的 dsh。需要把命令添加到终端时，在 Harness 菜单中选择「Manage dsh Command… → Install」。")
             TerminalCommand(command: "dsh --version")
             Text("如需手动指定 CLI 路径或在 Nexus 中填写 API Key，先点「保存」，再点「测试连接」。")
             HStack(spacing: 16) {

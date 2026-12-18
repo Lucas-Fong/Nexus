@@ -46,7 +46,7 @@ public struct CodexTaskDispatcher: Sendable {
     private let environment: [String: String]
 
     public init(executablePath: String? = nil, environment: [String: String]? = nil) {
-        self.executablePath = executablePath ?? CodexTaskExecutableLocator.locate()
+        self.executablePath = executablePath
         self.environment = environment ?? LocalCLIEnvironment.resolved()
     }
 
@@ -102,7 +102,9 @@ public struct CodexTaskDispatcher: Sendable {
               FileManager.default.fileExists(atPath: workingDirectory.path, isDirectory: &isDirectory),
               isDirectory.boolValue else { throw CodexTaskDispatchError.invalidDirectory }
         let turnInput = try CodexChatAttachments.turnInput(prompt: prompt, attachments: attachments)
-        guard let executablePath else { throw CodexTaskDispatchError.cliNotFound }
+        guard let executablePath = executablePath ?? CodexTaskExecutableLocator.locate() else {
+            throw CodexTaskDispatchError.cliNotFound
+        }
         return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 Self.run(executablePath: executablePath, environment: environment, turnInput: turnInput,

@@ -5,7 +5,7 @@ import NotchUsageCore
 @MainActor
 final class NaviConversation: ObservableObject {
     let model = ChatModelDispatchModel()
-    @Published private(set) var availability = NaviDesktopBridge.availability()
+    @Published private(set) var availability: NaviDesktopAvailability = .unchecked
     @Published private(set) var isRefreshingReply = false
     @Published private var anchor: NaviDesktopBridge.Anchor?
     private let desktop = NaviDesktopBridge()
@@ -19,6 +19,7 @@ final class NaviConversation: ObservableObject {
 
     init() {
         model.modelName = "Navi"
+        if NexusEdition.current == .local { refreshAvailability() }
     }
 
     func refreshAvailability() {
@@ -212,7 +213,7 @@ struct NaviSettingsView: View {
     let preferences: PopupWorkspacePreferences
     let onChange: (Bool) -> Void
     let openPermissions: () -> Void
-    @State private var availability = NaviDesktopBridge.availability()
+    @State private var availability: NaviDesktopAvailability = .unchecked
     @State private var connectionResult: String?
     @State private var checking = false
 
@@ -239,12 +240,20 @@ struct NaviSettingsView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: preferences.naviComposerEnabled) {
+            refreshAvailability()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            let current = NaviDesktopBridge.availability()
-            if current != availability {
-                availability = current
-                connectionResult = nil
-            }
+            refreshAvailability()
+        }
+    }
+
+    private func refreshAvailability() {
+        let shouldCheck = NexusEdition.current.allowsAutomaticDiscovery(isEnabled: preferences.naviComposerEnabled)
+        let current: NaviDesktopAvailability = shouldCheck ? NaviDesktopBridge.availability() : .unchecked
+        if current != availability {
+            availability = current
+            connectionResult = nil
         }
     }
 

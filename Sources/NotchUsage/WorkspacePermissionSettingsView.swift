@@ -24,6 +24,12 @@ struct WorkspacePermissionSettingsView: View {
         return "未授权"
     }
 
+    private var calendarDetail: String {
+        if !localCalendar.allowsSourceDiscovery { return "内测版尚未启用本地日历，不会读取日程" }
+        return localCalendar.errorMessage ?? (localCalendar.canRead
+            ? "在工作台显示这台 Mac 上的日程" : "需要读取权限才能显示本地日程")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             SettingsListGroup(title: "macOS 权限") {
@@ -33,9 +39,9 @@ struct WorkspacePermissionSettingsView: View {
                                   active: accessibilityGranted) { detail = .accessibility }
                 SettingsRowDivider()
                 SettingsDetailRow(symbol: "calendar", title: "本地日历",
-                                  detail: localCalendar.errorMessage ?? (localCalendar.canRead
-                                      ? "在工作台显示这台 Mac 上的日程" : "需要读取权限才能显示本地日程"),
-                                  status: calendarStatus, active: localCalendar.canRead) { detail = .calendar }
+                                  detail: calendarDetail,
+                                  status: localCalendar.allowsSourceDiscovery ? calendarStatus : "未启用",
+                                  active: localCalendar.allowsSourceDiscovery && localCalendar.canRead) { detail = .calendar }
             }
 
             SettingsListGroup(title: "第三方服务授权") {
@@ -137,9 +143,15 @@ struct WorkspacePermissionSettingsView: View {
 
     private var calendarSettings: some View {
         SettingsDetailSheet(title: "本地日历") {
-            status(calendarStatus, granted: localCalendar.canRead)
-            Text("允许读取后，可在「工具 → 日历」选择要显示的日历。")
+            status("macOS " + calendarStatus, granted: localCalendar.canRead)
+            Text("请在「工具 → 日历」启用本地日历来源，再选择要显示的日历。")
                 .font(.callout).foregroundStyle(.secondary)
+            if !localCalendar.allowsSourceDiscovery {
+                Button("前往日历设置") {
+                    destination = .calendar
+                    detail = nil
+                }
+            }
             HStack {
                 if localCalendar.canRequestAccess {
                     Button("申请读取本地日历") { Task { await localCalendar.requestAccess() } }

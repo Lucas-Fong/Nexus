@@ -25,14 +25,14 @@ public struct WorkBuddyConnectionChecker: Sendable {
         processEnvironment: [String: String]? = nil,
         versionReader: (@Sendable (String, TimeInterval, [String: String]) throws -> String)? = nil
     ) {
-        self.executablePath = executablePath ?? WorkBuddyExecutableLocator.locate()
+        self.executablePath = executablePath
         self.timeout = timeout
         self.processEnvironment = processEnvironment ?? LocalCLIEnvironment.resolved()
         self.versionReader = versionReader ?? Self.readVersion
     }
 
     public func check() async -> WorkBuddyConnectionStatus {
-        guard let executablePath else {
+        guard let executablePath = executablePath ?? WorkBuddyExecutableLocator.locate() else {
             return .unavailable(message: Self.failureMessage(for: .cliNotFound))
         }
 

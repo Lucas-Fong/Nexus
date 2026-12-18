@@ -15,7 +15,7 @@ final class WorkBuddyCardModel: ObservableObject {
     }
 
     let conversation = ChatModelDispatchModel()
-    private let runner = WorkBuddyChatRunner()
+    private lazy var runner = WorkBuddyChatRunner()
     private var sessionID: UUID?
     private var sessionModel: String?
     private var control: WorkBuddyChatControl?

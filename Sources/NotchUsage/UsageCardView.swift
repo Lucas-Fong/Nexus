@@ -630,9 +630,9 @@ struct UsageCardView: View {
         switch source {
         case .codex:
             let presentation = codexDispatchModel.composerPresentation
-            let isReady = codexDispatchModel.directory != nil
-            connection = isReady ? .ready : .unconfigured
-            connectionDetail = isReady ? "已配置工作目录" : "尚未配置工作目录"
+            let status = codexStatus
+            connection = status.state
+            connectionDetail = status.detail
             replyDetail = presentation.toolbarStatusText ?? presentation.transcriptStatusText
             hasError = codexDispatchModel.replyFailed || presentation.toolbarStatusText != nil
         case .workBuddy:
@@ -1595,6 +1595,23 @@ struct UsageCardView: View {
             return .init(state: .busy, detail: "正在同步日程…")
         }
         return .init(state: .ready, detail: savedTime ?? "等待首次同步")
+    }
+
+    private var codexStatus: WorkspaceStatusDetail {
+        guard codexDispatchModel.directory != nil else {
+            return .init(state: .unconfigured, detail: "尚未配置工作目录")
+        }
+        guard NexusEdition.current == .beta else {
+            return .init(state: .ready, detail: "已配置工作目录")
+        }
+        guard preferences.codexUsageEnabled else {
+            return .init(state: .unconfigured, detail: "尚未启用 Codex")
+        }
+        switch model.state {
+        case .loading: return .init(state: .busy, detail: "正在检查本机 Codex")
+        case .loaded: return .init(state: .ready, detail: "可读取本机 Codex 额度")
+        case let .failed(_, message): return .init(state: .warning, detail: message)
+        }
     }
 
     private var workBuddyStatus: WorkspaceStatus {

@@ -521,11 +521,18 @@ private struct PopupWorkspaceSettingsView: View {
                 Divider()
                 Toggle("在工作台显示 Codex", isOn: preferenceBinding(\.codexUsageEnabled))
                 Toggle("显示 Codex 对话输入框", isOn: preferenceBinding(\.codexComposerEnabled))
-                Text("关闭输入框后，仍可从 Codex 的「对话记录」查看额度。")
+                    .disabled(NexusEdition.current == .beta && !model.preferences.codexUsageEnabled)
+                Text(NexusEdition.current == .beta && !model.preferences.codexUsageEnabled
+                    ? "启用后，Nexus 会通过本机 Codex CLI 读取额度和模型列表。"
+                    : "关闭输入框后，仍可从 Codex 的「对话记录」查看额度。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Divider()
-                WorkspaceDefaultModelPicker(platform: "Codex", selection: preferenceBinding(\.codexDefaultModel)) {
+                WorkspaceDefaultModelPicker(
+                    platform: "Codex",
+                    selection: preferenceBinding(\.codexDefaultModel),
+                    autoLoad: NexusEdition.current.allowsAutomaticDiscovery(isEnabled: model.preferences.codexUsageEnabled)
+                ) {
                     try await CodexModelCatalog().fetch()
                 }
                 Divider()
@@ -557,10 +564,16 @@ private struct PopupWorkspaceSettingsView: View {
                 workBuddyConnection
                 Divider()
                 Toggle("在工作台显示 CodeBuddy 对话", isOn: preferenceBinding(\.workBuddyStatusEnabled))
+                if NexusEdition.current == .beta && !model.preferences.workBuddyStatusEnabled {
+                    Text("启用后，Nexus 会检测本机 CodeBuddy CLI 并读取模型列表。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Divider()
                 WorkspaceDefaultModelPicker(
                     platform: PopupWorkspaceSettingsSection.workBuddy.rawValue,
-                    selection: preferenceBinding(\.workBuddyDefaultModel)
+                    selection: preferenceBinding(\.workBuddyDefaultModel),
+                    autoLoad: NexusEdition.current.allowsAutomaticDiscovery(isEnabled: model.preferences.workBuddyStatusEnabled)
                 ) {
                     try await WorkBuddyModelCatalog().fetch()
                 }

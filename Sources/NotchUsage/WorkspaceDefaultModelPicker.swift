@@ -4,6 +4,7 @@ import NotchUsageCore
 struct WorkspaceDefaultModelPicker: View {
     let platform: String
     @Binding var selection: String?
+    let autoLoad: Bool
     let loadOptions: () async throws -> [WorkspaceModelOption]
     @State private var options: [WorkspaceModelOption]?
     @State private var isLoading = false
@@ -42,7 +43,9 @@ struct WorkspaceDefaultModelPicker: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .task { await refresh() }
+        .task(id: autoLoad) {
+            if autoLoad { await refresh() }
+        }
     }
 
     private var status: String? {

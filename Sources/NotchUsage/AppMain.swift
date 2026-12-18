@@ -116,8 +116,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // macOS sends this distributed notification when the session locks.
     private static let screenLockedNotification = Notification.Name("com.apple.screenIsLocked")
 
-    private let usageStore = UsageStore(fetcher: CodexUsageClient())
-    private let workBuddyConnectionChecker = WorkBuddyConnectionChecker()
+    private lazy var usageStore = UsageStore(fetcher: CodexUsageClient())
+    private lazy var workBuddyConnectionChecker = WorkBuddyConnectionChecker()
     private let usageCardModel = UsageCardModel()
     private let workBuddyCardModel = WorkBuddyCardModel()
     private let localCalendarModel = LocalCalendarModel()
@@ -164,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var clipboardStatusDismissTask: Task<Void, Never>?
     private var taskRecognitionTask: Task<Void, Never>?
     private var taskRecognitionID = UUID()
-    private let codexDispatcher = CodexTaskDispatcher()
+    private lazy var codexDispatcher = CodexTaskDispatcher()
     private let sharedModelClient = SharedModelClient()
     private var sharedModelConfiguration: SharedModelConfiguration?
     private let imageTextRecognizer = ImageTextRecognizer()
@@ -273,6 +273,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         workspacePreferencesStore = store
         workspacePreferences = (try? store.load()) ?? .default
         super.init()
+        localCalendarModel.setSourceEnabled(workspacePreferences.calendarProviders.contains(.local))
+        if workspacePreferences.dshChatEnabled { dshChatModel.prepareForUse() }
+        if workspacePreferences.naviComposerEnabled { naviConversation.refreshAvailability() }
         codexDispatchModel.directory = workspacePreferences.codexDefaultDirectoryURL
         refreshNotionConnectionStatus()
         refreshFeishuConnectionStatus()
@@ -336,8 +339,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         refresh(force: false)
         prewarmNotionPageCreationMetadata()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            _ = self?.preparedCodexDirectoryPanel()
+        if NexusEdition.current.allowsAutomaticDiscovery(isEnabled: workspacePreferences.codexUsageEnabled) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                _ = self?.preparedCodexDirectoryPanel()
+            }
         }
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh(force: false) }
@@ -864,7 +869,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.refreshCodex(force: true)
             },
             onTestWorkBuddyConnection: { [weak self] in
-                self?.refreshWorkBuddyConnection(force: true)
+                self?.refreshWorkBuddyConnection(explicitTest: true)
             },
             onSharedModelConfigurationChanged: { [weak self] in
                 self?.refreshSharedModelConfiguration()
@@ -1739,8 +1744,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         weComCLICalendarModel.refresh(sourceID: readsCLI ? preferences.weComCLICalendarSourceID : nil, force: force)
     }
 
-    private func refreshWorkBuddyConnection(force: Bool = false) {
-        guard workspacePreferences.workBuddyStatusEnabled || force else {
+    private func refreshWorkBuddyConnection(force: Bool = false, explicitTest: Bool = false) {
+        guard explicitTest || PopupWorkspaceRefreshPolicy.allows(
+            .workBuddyStatus, preferences: workspacePreferences, force: force
+        ) else {
             workBuddyConnectionCheckID += 1
             workBuddyConnectionState = .unchecked
             updatePopupWorkspaceSettingsWindow()
@@ -2005,7 +2012,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if preferences.notesProvider == .obsidian && workspacePreferences.notesProvider != .obsidian {
             refreshObsidianConnectionStatus()
         }
+        if preferences.dshChatEnabled && !workspacePreferences.dshChatEnabled {
+            dshChatModel.prepareForUse()
+        }
+        if preferences.naviComposerEnabled && !workspacePreferences.naviComposerEnabled {
+            naviConversation.refreshAvailability()
+        }
         workspacePreferences = preferences
+        localCalendarModel.setSourceEnabled(preferences.calendarProviders.contains(.local))
         if calendarSourceChanged { refreshWorkspaceCalendar() }
         if let selected = transcriptModel.selectedChat {
             transcriptModel.selectedChat = preferences.activeConversation(preferred: selected)

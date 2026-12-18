@@ -47,13 +47,22 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
 
     public static func initialPreferences(for edition: NexusEdition) -> Self {
         guard edition == .beta else { return Self() }
-        // Only change first-launch defaults. Saved positions and shortcuts always win.
-        return Self(
+        // A program installed on this Mac is not an opt-in for a new beta profile.
+        var preferences = Self(
+            codexUsageEnabled: false,
+            codexComposerEnabled: false,
+            workBuddyStatusEnabled: false,
+            tickTickTasksEnabled: false,
+            quickAddEnabled: false,
+            webCollectionEnabled: false,
             notionMeetingNotesShortcut: NotionMeetingNotesShortcut.default.addingShift,
             notionNoteShortcut: NotionMeetingNotesShortcut.noteDefault.addingShift,
+            calendarProviders: [],
             workspaceEntryMode: .floatingBall,
             floatingBallPosition: FloatingBallAnchor.bottomLeft.position
         )
+        for route in WorkspacePasteRoute.allCases { preferences.pasteRouting[route] = false }
+        return preferences
     }
 
     public var workspaceEntryMode: WorkspaceEntryMode
@@ -446,22 +455,28 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
 public final class UserDefaultsPopupWorkspacePreferencesStore: @unchecked Sendable {
     private let defaults: UserDefaults
     private let key: String
+    private let edition: NexusEdition
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
     public init(
         defaults: UserDefaults = .standard,
-        key: String = "com.lucasfong.codex-notch.popup-workspace-preferences"
+        key: String = "com.lucasfong.codex-notch.popup-workspace-preferences",
+        edition: NexusEdition = .current
     ) {
         self.defaults = defaults
         self.key = key
+        self.edition = edition
         encoder = JSONEncoder()
         decoder = JSONDecoder()
     }
 
     public func load() throws -> PopupWorkspacePreferences {
-        guard let data = defaults.data(forKey: key) else { return .default }
-        return (try? decoder.decode(PopupWorkspacePreferences.self, from: data)) ?? .default
+        if let data = defaults.data(forKey: key),
+           let saved = try? decoder.decode(PopupWorkspacePreferences.self, from: data) {
+            return saved
+        }
+        return .initialPreferences(for: edition)
     }
 
     public func save(_ preferences: PopupWorkspacePreferences) throws {
@@ -470,7 +485,11 @@ public final class UserDefaultsPopupWorkspacePreferencesStore: @unchecked Sendab
 }
 
 public enum PopupWorkspaceRefreshPolicy {
-    public static func allows(_ module: WorkspaceModule, preferences: PopupWorkspacePreferences) -> Bool {
-        preferences.isModuleEnabled(module)
+    public static func allows(
+        _ module: WorkspaceModule, preferences: PopupWorkspacePreferences,
+        force: Bool = false, edition: NexusEdition = .current
+    ) -> Bool {
+        // Preserve the local menu's CLI check. A global refresh never opts beta into a service.
+        preferences.isModuleEnabled(module) || (module == .workBuddyStatus && force && edition == .local)
     }
 }

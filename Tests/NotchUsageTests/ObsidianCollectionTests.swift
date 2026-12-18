@@ -4,6 +4,30 @@ import NotchUsageCore
 @MainActor
 enum ObsidianCollectionTests {
     static func run() async {
+        TestCase.run("内测版不预选本机 Obsidian 仓库，查找不建立连接，升级只恢复自己保存的仓库") {
+            let f = try Fixture()
+            defer { f.clean() }
+            let registry = f.root.appendingPathComponent("obsidian")
+            try FileManager.default.createDirectory(at: registry, withIntermediateDirectories: false)
+            try Data(#"{"vaults":{"a":{"path":"/fixture/vault","open":true}}}"#.utf8)
+                .write(to: registry.appendingPathComponent("obsidian.json"))
+            let local = FileObsidianCollectionStore(applicationSupportRoot: f.root, edition: .local)
+            try local.save(f.config)
+            TestCase.expectEqual(local.initialVaultSuggestions(), ["/fixture/vault"])
+            let beta = FileObsidianCollectionStore(applicationSupportRoot: f.root, edition: .beta)
+            TestCase.expectEqual(beta.initialVaultSuggestions(), [])
+            TestCase.expectNil(try beta.load())
+            TestCase.expectEqual(beta.suggestedVaults(), ["/fixture/vault"])
+            TestCase.expectNil(try beta.load())
+            let chosen = ObsidianCollectionConfiguration(vaultPath: f.vault.path, folder: "内测收藏")
+            try beta.save(chosen)
+            let updated = FileObsidianCollectionStore(applicationSupportRoot: f.root, edition: .beta)
+            TestCase.expectEqual(try updated.load(), chosen)
+            try updated.clear()
+            TestCase.expectNil(try updated.load())
+            TestCase.expectEqual(updated.initialVaultSuggestions(), [])
+            TestCase.expectEqual(try local.load(), f.config)
+        }
         TestCase.run("Obsidian 只建议最近打开的仓库，连接不改变当前收藏去向") {
             let f = try Fixture()
             defer { f.clean() }

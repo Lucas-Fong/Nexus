@@ -45,7 +45,7 @@ public struct WorkBuddyChatRunner: Sendable {
     private let environment: [String: String]
 
     public init(executablePath: String? = nil, environment: [String: String]? = nil) {
-        self.executablePath = executablePath ?? WorkBuddyExecutableLocator.locate()
+        self.executablePath = executablePath
         var environment = environment ?? LocalCLIEnvironment.resolved()
         environment["DISABLE_AUTOUPDATER"] = "1"
         self.environment = environment
@@ -73,7 +73,9 @@ public struct WorkBuddyChatRunner: Sendable {
         prompt: String, directory: URL, sessionID: UUID, resuming: Bool, model: String?, control: WorkBuddyChatControl,
         stream: AsyncThrowingStream<WorkBuddyChatEvent, Error>.Continuation
     ) throws {
-        guard let executablePath else { throw WorkBuddyChatError.missingCLI }
+        guard let executablePath = executablePath ?? WorkBuddyExecutableLocator.locate() else {
+            throw WorkBuddyChatError.missingCLI
+        }
         guard !control.isStopped else { throw WorkBuddyChatError.stopped }
         let process = Process()
         let output = Pipe()

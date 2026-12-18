@@ -18,13 +18,15 @@ public struct CodexUsageClient: CodexUsageFetching, Sendable {
         timeout: TimeInterval = 8,
         processEnvironment: [String: String]? = nil
     ) {
-        self.executablePath = executablePath ?? CodexExecutableLocator.locate()
+        self.executablePath = executablePath
         self.timeout = timeout
         self.processEnvironment = processEnvironment ?? LocalCLIEnvironment.resolved()
     }
 
     public func fetch(now: Date) async throws -> UsageSnapshot {
-        guard let executablePath else { throw UsageClientError.cliNotFound }
+        guard let executablePath = executablePath ?? CodexExecutableLocator.locate() else {
+            throw UsageClientError.cliNotFound
+        }
         return try await Task.detached(priority: .utility) {
             try LocalJSONRPCConnection.withCodex(
                 executablePath: executablePath, environment: processEnvironment, timeout: timeout
