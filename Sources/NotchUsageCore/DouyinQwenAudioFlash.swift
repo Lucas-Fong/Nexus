@@ -15,7 +15,7 @@ enum DouyinQwenAudioFlash {
         var transcript: [TimedSentence] = []
         for (index, range) in ranges.enumerated() {
             try Task.checkCancellation()
-            await onStage("千问 Audio 3.0 Flash 正在转录第 \(index + 1)/\(ranges.count) 段")
+            await onStage("正在转录第 \(index + 1)/\(ranges.count) 段")
             let clip = ranges.count == 1 ? wave : DouyinCloudAudio.wave(wave, samples: range)
             let body = try JSONSerialization.data(withJSONObject: [
                 "model": model,

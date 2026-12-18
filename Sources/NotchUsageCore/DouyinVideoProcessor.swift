@@ -69,7 +69,7 @@ public enum DouyinVideoProcessor {
         case .qwenAudioFlash, .qwen, .paraformer:
             await onStage("正在准备云端转录音轨")
             let wave = try await DouyinCloudAudio.wave(from: audioURL)
-            await onStage("正在上传音轨并等待\(speech.mode.title)返回转录")
+            await onStage("正在上传音轨并等待转录")
             let recognized = try await DouyinCloudSpeechClient().transcribe(wave, duration: duration, using: speech, onStage: onStage)
             if speech.mode == .qwenAudioFlash && recognized.contains(where: { !$0.hasTimecode }) {
                 do {

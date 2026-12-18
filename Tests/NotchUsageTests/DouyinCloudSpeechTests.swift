@@ -304,7 +304,11 @@ enum DouyinCloudSpeechTests {
             let server = SpeechFixture([(200, first), (200, last)], contentTypes: ["text/event-stream", "text/event-stream"])
             let fixture = wavFixture(seconds: 340)
             let route = DouyinSpeechRoute.qwenAudioFlash(apiKey: "fixture-key", region: .qwenPlatform)
-            let result = try await DouyinCloudSpeechClient(send: server.send).transcribe(fixture, duration: 340, using: route)
+            let result = try await DouyinCloudSpeechClient(send: server.send).transcribe(
+                fixture, duration: 340, using: route, onStage: { await server.recordStage($0) }
+            )
+            let stages = await server.stages
+            TestCase.expectEqual(stages, ["正在转录第 1/2 段", "正在转录第 2/2 段"])
             TestCase.expectEqual(result.map(\.seconds), [1, 1.55, 171.25])
             TestCase.expectEqual(result.map(\.endSeconds), [1.4, 3.8, 175.25])
             TestCase.expectEqual(result.map(\.text), ["英文术语。", "We tested Python.", "后半段。"])
@@ -402,10 +406,15 @@ private actor SpeechFixture {
     private var responses: [(Int, String)]
     private let contentTypes: [String]
     private(set) var requests: [URLRequest] = []
+    private(set) var stages: [String] = []
 
     init(_ responses: [(Int, String)], contentTypes: [String] = []) {
         self.responses = responses
         self.contentTypes = contentTypes
+    }
+
+    func recordStage(_ stage: String) {
+        stages.append(stage)
     }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
