@@ -19,8 +19,29 @@ public struct WeComCalendarAgendaSnapshot: Codable, Sendable {
     public let events: [WorkspaceCalendarEvent]
     public let fetchedAt: Date
 
+    package init(events: [WorkspaceCalendarEvent], fetchedAt: Date) {
+        self.events = events
+        self.fetchedAt = fetchedAt
+    }
+
     public func isUsable(at now: Date) -> Bool {
         (0..<(24 * 60 * 60)).contains(now.timeIntervalSince(fetchedAt))
+    }
+
+    package static func mergedEvents(
+        from eventsBySource: [String: [WorkspaceCalendarEvent]], selected: Set<String>,
+        sources: [WeComCalendarSource], now: Date = .now
+    ) -> [WorkspaceCalendarEvent] {
+        let titles = Dictionary(sources.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+        let allEvents = selected.flatMap { sourceID in
+            (eventsBySource[sourceID] ?? []).map { event in
+                var event = event
+                event.calDAVSourceID = sourceID
+                event.calendarName = titles[sourceID] ?? event.calendarName
+                return event
+            }
+        }
+        return WorkspaceCalendarEvent.upcoming(in: allEvents, now: now)
     }
 }
 
@@ -36,6 +57,11 @@ public struct FileWeComCalendarCredentialStore: Sendable {
         let account: String
         let sourceID: String
         let snapshot: WeComCalendarAgendaSnapshot
+    }
+
+    private struct SavedAgendas: Codable {
+        let account: String
+        let snapshots: [String: WeComCalendarAgendaSnapshot]
     }
 
     private let file: NexusPrivateJSONFile
@@ -101,6 +127,20 @@ public struct FileWeComCalendarCredentialStore: Sendable {
     public func saveAgenda(_ events: [WorkspaceCalendarEvent], for account: String, sourceID: String, fetchedAt: Date) throws {
         let snapshot = WeComCalendarAgendaSnapshot(events: WorkspaceCalendarEvent.upcoming(in: events, now: fetchedAt), fetchedAt: fetchedAt)
         try agendaFile.save(JSONEncoder().encode(SavedAgenda(account: account, sourceID: sourceID, snapshot: snapshot)))
+    }
+
+    package func loadAgendas(for account: String) throws -> [String: WeComCalendarAgendaSnapshot] {
+        guard let data = try agendaFile.load() else { return [:] }
+        let decoder = JSONDecoder()
+        if let saved = try? decoder.decode(SavedAgendas.self, from: data) {
+            return saved.account == account ? saved.snapshots : [:]
+        }
+        let legacy = try decoder.decode(SavedAgenda.self, from: data)
+        return legacy.account == account ? [legacy.sourceID: legacy.snapshot] : [:]
+    }
+
+    package func saveAgendas(_ snapshots: [String: WeComCalendarAgendaSnapshot], for account: String) throws {
+        try agendaFile.save(JSONEncoder().encode(SavedAgendas(account: account, snapshots: snapshots)))
     }
 
     public func clearAgenda() throws {

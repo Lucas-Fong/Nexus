@@ -1509,7 +1509,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let readsLocal = preferences.calendarEnabled && preferences.calendarProvider == .local
         let readsWeCom = preferences.calendarEnabled && preferences.calendarProvider == .weCom
         localCalendarModel.refresh(sourceIDs: readsLocal ? preferences.localCalendarSourceIDs : [])
-        weComCalendarModel.refresh(sourceID: readsWeCom ? preferences.weComCalendarSourceID : nil, force: force)
+        weComCalendarModel.refresh(sourceIDs: readsWeCom ? preferences.weComCalendarSourceIDs : [], force: force)
         refreshCLICalendar(force: force)
     }
 
@@ -1779,7 +1779,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let calendarSourceChanged = workspacePreferences.calendarProvider != preferences.calendarProvider
             || workspacePreferences.calendarEnabled != preferences.calendarEnabled
             || workspacePreferences.localCalendarSourceIDs != preferences.localCalendarSourceIDs
-            || workspacePreferences.weComCalendarSourceID != preferences.weComCalendarSourceID
+            || workspacePreferences.weComCalendarSourceIDs != preferences.weComCalendarSourceIDs
             || workspacePreferences.weComCLICalendarSourceID != preferences.weComCLICalendarSourceID
         workspacePreferences = preferences
         if calendarSourceChanged { refreshWorkspaceCalendar() }
@@ -1853,14 +1853,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         for: event, sourceIDs: self.workspacePreferences.localCalendarSourceIDs
                     ) : nil
                     let invitationReply: CalendarInvitationReply?
-                    if provider == .weCom, event.calDAVInvitation != nil,
-                       let sourceID = self.workspacePreferences.weComCalendarSourceID {
+                    if provider == .weCom, event.calDAVInvitation != nil, let sourceID = event.calDAVSourceID {
                         invitationReply = { [weak self] response in
                             guard let self, self.workspacePreferences.calendarProvider == .weCom,
-                                  self.workspacePreferences.weComCalendarSourceID == sourceID else {
+                                  self.workspacePreferences.calendarEnabled,
+                                  self.workspacePreferences.weComCalendarSourceIDs.contains(sourceID) else {
                                 throw WeComCalendarReplyError.unavailable
                             }
-                            try await self.weComCalendarModel.reply(to: event, with: response, sourceID: sourceID)
+                            try await self.weComCalendarModel.reply(to: event, with: response)
                         }
                     } else {
                         invitationReply = nil

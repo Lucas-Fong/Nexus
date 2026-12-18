@@ -606,7 +606,7 @@ struct UsageCardView: View {
             return preferences.weComCLICalendarSourceID == nil ? "选择企微 CLI 日历" : nil
         }
         if weComCalendarModel.needsCredentials { return "填写企微日历同步凭证" }
-        return preferences.weComCalendarSourceID == nil ? "连接企业微信日历" : nil
+        return preferences.weComCalendarSourceIDs.isEmpty ? "选择企微日历" : nil
     }
 
     private var aiChatSection: some View {
@@ -1608,12 +1608,12 @@ struct UsageCardView: View {
                 let detail = weComCalendarModel.hasLoadedFirstDay ? "今天已读取，正在补齐其他日程…" : "正在同步日程…"
                 return .init(state: .busy, detail: detail)
             }
-            guard preferences.weComCalendarSourceID != nil else {
+            guard !preferences.weComCalendarSourceIDs.isEmpty else {
                 return .init(state: .unconfigured, detail: "尚未选择企业微信日历")
             }
             if let message = weComCalendarModel.calendarMessage {
                 if weComCalendarModel.lastSyncedAt != nil {
-                    return .init(state: .warning, detail: "\(message) · 显示上次同步结果")
+                    return .init(state: .warning, detail: message)
                 }
                 if weComCalendarModel.hasLoadedFirstDay {
                     return .init(state: .warning, detail: "\(message) · 已显示今天的日程")

@@ -150,7 +150,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .navi: "在刘海工作台使用本机 Navi 对话。"
         case .workBuddy: "检测本机 CodeBuddy CLI，设置默认模型和工作台显示。"
         case .tickTick: "管理 Open API 连接、默认清单和工作台任务。"
-        case .calendar: "选择 macOS 本地日历或企业微信，在工作台查看下一场日程。"
+        case .calendar: "选择工作台要显示的日历，查看未来 7 天的日程。"
         case .paste: "设置工作台粘贴按钮如何处理文本、图片和链接。"
         case .collection: "设置网页收藏去向、抖音转录与图片转存。"
         case .notes: "设置笔记和会议纪要的保存去向与全局快捷键。"

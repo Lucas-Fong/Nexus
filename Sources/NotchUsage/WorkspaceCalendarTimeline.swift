@@ -83,6 +83,7 @@ struct WorkspaceCalendarTimeline: View {
 
     private func eventRow(_ event: WorkspaceCalendarEvent, day: WorkspaceCalendarAgenda.Day) -> some View {
         let time = eventTime(event)
+        let subtitle = if event.calDAVSourceID != nil, let name = event.calendarName { "\(time) · \(name)" } else { time }
         let date = day.isToday ? "今天" : day.date.formatted(.dateTime.month().day().weekday(.wide))
         return Button { onOpenEvent(event) } label: {
             HStack(spacing: 10) {
@@ -90,7 +91,7 @@ struct WorkspaceCalendarTimeline: View {
                     Text(event.title)
                         .font(.system(size: fontSize.points(13), weight: day.isToday ? .medium : .regular))
                         .lineLimit(1)
-                    Text(time)
+                    Text(subtitle)
                         .font(.system(size: fontSize.points(11)))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -108,7 +109,7 @@ struct WorkspaceCalendarTimeline: View {
         }
         .buttonStyle(.plain)
         .help("查看日程详情：\(event.title)")
-        .accessibilityLabel("\(event.title)，\(date) \(time)")
+        .accessibilityLabel("\(event.title)，\(date) \(subtitle)")
     }
 
     private func eventTime(_ event: WorkspaceCalendarEvent) -> String {

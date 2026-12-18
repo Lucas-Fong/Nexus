@@ -3,7 +3,7 @@ import NotchUsageCore
 
 struct WeComCalendarSettingsView: View {
     @ObservedObject var model: WeComCalendarModel
-    @Binding var sourceID: String?
+    @Binding var sourceIDs: Set<String>
     @State private var account = ""
     @State private var password = ""
 
@@ -14,28 +14,19 @@ struct WeComCalendarSettingsView: View {
         GroupBox("企业微信日历") {
             VStack(alignment: .leading, spacing: 12) {
                 if model.hasSavedConnection {
-                    Label("已保存连接", systemImage: "checkmark.circle")
-                        .font(.subheadline.weight(.medium))
-                    if sourceID != nil || !model.sources.isEmpty {
-                        Picker("工作台显示的日历", selection: $sourceID) {
-                            Text("请选择日历").tag(nil as String?)
-                            if let sourceID, !model.sources.contains(where: { $0.id == sourceID }) {
-                                Text("已选企微日历").tag(Optional(sourceID))
-                            }
-                            ForEach(model.sources) { source in
-                                Text(source.title).tag(Optional(source.id))
-                            }
-                        }
-                    }
                     HStack {
+                        Label("已保存连接", systemImage: "checkmark.circle")
+                            .font(.subheadline.weight(.medium))
+                        Spacer()
                         Button("刷新日历列表") {
-                            model.loadSources(selectedSourceID: sourceID, force: true)
+                            model.loadSources(force: true)
                         }
                         .disabled(model.isConnecting)
                         Button("断开连接") {
-                            if model.disconnect() { sourceID = nil }
+                            if model.disconnect() { sourceIDs = [] }
                         }
                     }
+                    calendarSelection
                 } else {
                     Text("手动连接")
                         .font(.subheadline.weight(.medium))
@@ -53,9 +44,7 @@ struct WeComCalendarSettingsView: View {
                             if await model.connect(account: submittedAccount, password: submittedPassword) {
                                 account = ""
                                 password = ""
-                                if !model.sources.contains(where: { $0.id == sourceID }) {
-                                    sourceID = nil
-                                }
+                                sourceIDs.formIntersection(model.sources.map(\.id))
                             }
                         }
                     }
@@ -77,6 +66,33 @@ struct WeComCalendarSettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 4)
         }
-        .onAppear { model.loadSources(selectedSourceID: sourceID) }
+        .onAppear { model.loadSources() }
+    }
+
+    private var calendarSelection: some View {
+        let available = Set(model.sources.map(\.id))
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("工作台显示的日历").font(.subheadline.weight(.medium))
+            Text("勾选的日历会合并显示。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            ForEach(model.sources) { source in
+                Toggle(source.title, isOn: Binding(
+                    get: { sourceIDs.contains(source.id) },
+                    set: { checked in
+                        if checked {
+                            sourceIDs.insert(source.id)
+                        } else {
+                            sourceIDs.remove(source.id)
+                        }
+                    }
+                ))
+                .toggleStyle(.checkbox)
+            }
+            if !sourceIDs.isSubset(of: available), !model.isConnecting {
+                Button("清除不可用的日历选择") { sourceIDs.formIntersection(available) }
+                    .font(.caption)
+            }
+        }
     }
 }

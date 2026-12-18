@@ -9,7 +9,7 @@ struct WorkspaceCalendarSettingsView: View {
     @Binding var provider: WorkspaceCalendarProvider
     @Binding var enabled: Bool
     @Binding var localSourceIDs: Set<String>
-    @Binding var weComSourceID: String?
+    @Binding var weComSourceIDs: Set<String>
     @Binding var weComCLISourceID: String?
     let openPermissions: () -> Void
     @State private var confirmsCLIDisconnect = false
@@ -31,7 +31,7 @@ struct WorkspaceCalendarSettingsView: View {
 
         switch provider {
         case .local: localSettings
-        case .weCom: WeComCalendarSettingsView(model: weComModel, sourceID: $weComSourceID)
+        case .weCom: WeComCalendarSettingsView(model: weComModel, sourceIDs: $weComSourceIDs)
         case .weComCLI: cliSettings
         }
     }

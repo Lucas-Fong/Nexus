@@ -70,7 +70,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
     public var calendarEnabled: Bool
     public var calendarProvider: WorkspaceCalendarProvider
     public var localCalendarSourceIDs: Set<String>
-    public var weComCalendarSourceID: String?
+    public var weComCalendarSourceIDs: Set<String>
     public var weComCLICalendarSourceID: String?
     public private(set) var sectionOrder: [WorkspaceCardSection]
     public private(set) var conversationOrder: [WorkspaceTranscriptSource]
@@ -109,7 +109,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         calendarEnabled: Bool = false,
         calendarProvider: WorkspaceCalendarProvider = .local,
         localCalendarSourceIDs: Set<String> = [],
-        weComCalendarSourceID: String? = nil,
+        weComCalendarSourceIDs: Set<String> = [],
         weComCLICalendarSourceID: String? = nil,
         workspaceEntryMode: WorkspaceEntryMode? = nil,
         floatingBallPosition: FloatingBallPosition = FloatingBallAnchor.bottomRight.position,
@@ -143,7 +143,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         self.calendarEnabled = calendarEnabled
         self.calendarProvider = calendarProvider
         self.localCalendarSourceIDs = localCalendarSourceIDs
-        self.weComCalendarSourceID = weComCalendarSourceID
+        self.weComCalendarSourceIDs = weComCalendarSourceIDs
         self.weComCLICalendarSourceID = weComCLICalendarSourceID
         sectionOrder = WorkspaceCardSection.allCases
         conversationOrder = WorkspaceTranscriptSource.allCases
@@ -186,7 +186,8 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         case calendarProvider
         case localCalendarSourceIDs
         case legacyLocalCalendarSourceID = "localCalendarSourceID"
-        case weComCalendarSourceID
+        case weComCalendarSourceIDs
+        case legacyWeComCalendarSourceID = "weComCalendarSourceID"
         case weComCLICalendarSourceID
         case sectionOrder
         case conversationOrder
@@ -241,8 +242,10 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         let savedLocalSources = try container.decodeIfPresent([String].self, forKey: .localCalendarSourceIDs)
         let previousLocalSource = try container.decodeIfPresent(String.self, forKey: .legacyLocalCalendarSourceID)
         localCalendarSourceIDs = Set(savedLocalSources ?? [previousLocalSource].compactMap { $0 })
-        weComCalendarSourceID = savedCalendarProvider == nil ? nil
-            : try container.decodeIfPresent(String.self, forKey: .weComCalendarSourceID)
+        let savedWeComSources = try container.decodeIfPresent([String].self, forKey: .weComCalendarSourceIDs)
+        let previousWeComSource = savedCalendarProvider == nil ? nil
+            : try container.decodeIfPresent(String.self, forKey: .legacyWeComCalendarSourceID)
+        weComCalendarSourceIDs = Set(savedWeComSources ?? [previousWeComSource].compactMap { $0 })
         weComCLICalendarSourceID = try container.decodeIfPresent(String.self, forKey: .weComCLICalendarSourceID)
         let storedLegacyOrder = (try? container.decode([String].self, forKey: .applicationOrder)) ?? []
         let legacyOrder = storedLegacyOrder
@@ -300,7 +303,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         try container.encode(calendarEnabled, forKey: .calendarEnabled)
         try container.encode(calendarProvider, forKey: .calendarProvider)
         try container.encode(localCalendarSourceIDs.sorted(), forKey: .localCalendarSourceIDs)
-        try container.encodeIfPresent(weComCalendarSourceID, forKey: .weComCalendarSourceID)
+        try container.encode(weComCalendarSourceIDs.sorted(), forKey: .weComCalendarSourceIDs)
         try container.encodeIfPresent(weComCLICalendarSourceID, forKey: .weComCLICalendarSourceID)
         try container.encode(sectionOrder.map(\.rawValue), forKey: .sectionOrder)
         try container.encode(conversationOrder.map(\.rawValue), forKey: .conversationOrder)

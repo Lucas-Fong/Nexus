@@ -66,11 +66,12 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
     public let url: URL?
     public let location: String?
     public let notes: String?
-    public let calendarName: String?
+    public package(set) var calendarName: String?
     public let calendarItemID: String?
     public let attendees: [String]
     public package(set) var participationStatus: ParticipationStatus?
     package private(set) var calDAVInvitation: CalDAVInvitation?
+    package var calDAVSourceID: String?
 
     public init(
         title: String, start: Date, end: Date, isAllDay: Bool, url: URL?,
@@ -103,7 +104,8 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
     public static func ordered(_ lhs: Self, _ rhs: Self) -> Bool {
         if lhs.start != rhs.start { return lhs.start < rhs.start }
         if lhs.end != rhs.end { return lhs.end < rhs.end }
-        return lhs.title < rhs.title
+        if lhs.title != rhs.title { return lhs.title < rhs.title }
+        return (lhs.calendarName ?? "", lhs.calDAVSourceID ?? "") < (rhs.calendarName ?? "", rhs.calDAVSourceID ?? "")
     }
 
     public static func next(in events: [Self], now: Date = .now) -> Self? {

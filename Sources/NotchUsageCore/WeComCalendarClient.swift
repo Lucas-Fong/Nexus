@@ -59,7 +59,8 @@ public actor WeComCalendarClient {
         let inline: [String]
         let resources: [CalendarResource: String]
     }
-    private var resourceCache: [CalendarResource: String] = [:]
+    private var resourceCache: [String: [CalendarResource: String]] = [:]
+    private var cachedAccount: String?
 
     public init() {}
 
@@ -102,7 +103,11 @@ public actor WeComCalendarClient {
         let end = calendar.date(byAdding: .day, value: 7, to: today) ?? now.addingTimeInterval(7 * 86400)
         // WeCom can omit today's events when the report starts partway through the day.
         // Keep the display filter based on the current time.
-        var cached = resourceCache
+        if cachedAccount != credential.account {
+            resourceCache.removeAll()
+            cachedAccount = credential.account
+        }
+        var cached = resourceCache[sourceID] ?? [:]
         if let onFirstDay, let tomorrow = calendar.date(byAdding: .day, value: 1, to: today), now < tomorrow, tomorrow < end {
             do {
                 let first = try await calendarDocuments(
@@ -123,7 +128,9 @@ public actor WeComCalendarClient {
             session, credential, calendarURL: url, interval: today..<end, cached: cached
         )
         try Task.checkCancellation()
-        resourceCache = documents.resources.filter { $0.key.etag != nil }
+        if cachedAccount == credential.account {
+            resourceCache[sourceID] = documents.resources.filter { $0.key.etag != nil }
+        }
         return Self.decodeEvents(documents, in: now..<end, timeZone: calendar.timeZone, attendeeAccount: credential.account)
     }
 
@@ -164,7 +171,9 @@ public actor WeComCalendarClient {
                check.statusCode == 200, check.url == url, let text = String(data: latest, encoding: .utf8),
                WorkspaceCalendarEvent.calDAVReplyStatus(in: text, for: event, attendeeAccount: credential.account,
                                                         timeZone: timeZone) == choice {
-                resourceCache = resourceCache.filter { $0.key.url != url }
+                if cachedAccount == credential.account {
+                    resourceCache[sourceID] = resourceCache[sourceID]?.filter { $0.key.url != url }
+                }
                 return
             }
         }

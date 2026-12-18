@@ -187,7 +187,78 @@ enum WeComCalendarTests {
             TestCase.expectEqual(migrated.calendarEnabled, true)
             TestCase.expectEqual(migrated.calendarProvider, .local)
             TestCase.expectEqual(migrated.localCalendarSourceIDs, [])
-            TestCase.expectEqual(migrated.weComCalendarSourceID, nil)
+            TestCase.expectEqual(migrated.weComCalendarSourceIDs, [])
+        }
+
+        TestCase.run("企微 CalDAV 保留旧单选，可多选并记住全部取消") {
+            let old = Data("""
+            {
+              "codexUsageEnabled": true,
+              "tickTickTasksEnabled": true,
+              "quickAddEnabled": true,
+              "appearance": "system",
+              "calendarEnabled": true,
+              "calendarProvider": "weCom",
+              "weComCalendarSourceID": "primary",
+              "weComCLICalendarSourceID": "cli"
+            }
+            """.utf8)
+            let decoder = JSONDecoder()
+            let encoder = JSONEncoder()
+            var preferences = try decoder.decode(PopupWorkspacePreferences.self, from: old)
+            TestCase.expectEqual(preferences.weComCalendarSourceIDs, ["primary"])
+            preferences.weComCalendarSourceIDs.insert("shared")
+            preferences = try decoder.decode(PopupWorkspacePreferences.self, from: encoder.encode(preferences))
+            TestCase.expectEqual(preferences.weComCalendarSourceIDs, ["primary", "shared"])
+            TestCase.expectEqual(preferences.weComCLICalendarSourceID, "cli")
+            preferences.weComCalendarSourceIDs = []
+            let cleared = try decoder.decode(PopupWorkspacePreferences.self, from: encoder.encode(preferences))
+            TestCase.expectEqual(cleared.weComCalendarSourceIDs, [])
+        }
+
+        TestCase.run("企微多日历迁移缓存、合并排序并保留邀请所属日历") {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            let account = "fixture@example.test"
+            let now = Date(timeIntervalSince1970: 2_000_000_000)
+            let primary = WeComCalendarSource(id: "primary", title: "工作")
+            let shared = WeComCalendarSource(id: "shared", title: "项目")
+            let other = WeComCalendarSource(id: "other", title: "未勾选")
+            let sources = [primary, shared, other]
+            let first = WorkspaceCalendarEvent(title: "项目邀请", start: now.addingTimeInterval(60),
+                end: now.addingTimeInterval(600), isAllDay: false, url: nil, participationStatus: .needsAction)
+            let later = WorkspaceCalendarEvent(title: "我的日程", start: now.addingTimeInterval(900),
+                end: now.addingTimeInterval(1800), isAllDay: false, url: nil)
+            let declined = WorkspaceCalendarEvent(title: "已拒绝", start: first.start, end: first.end,
+                isAllDay: false, url: nil, participationStatus: .declined)
+            let store = FileWeComCalendarCredentialStore(applicationSupportRoot: root)
+            try store.saveAgenda([later], for: account, sourceID: primary.id, fetchedAt: now)
+            var snapshots = try store.loadAgendas(for: account)
+            TestCase.expectEqual(snapshots[primary.id]?.events, [later])
+            snapshots[shared.id] = .init(events: [first, declined], fetchedAt: now.addingTimeInterval(1))
+            snapshots[other.id] = .init(events: [first], fetchedAt: now)
+            try store.saveAgendas(snapshots, for: account)
+            let relaunched = FileWeComCalendarCredentialStore(applicationSupportRoot: root)
+            TestCase.expectEqual(try relaunched.loadAgendas(for: "another@example.test").isEmpty, true)
+            let saved = try relaunched.loadAgendas(for: account)
+            TestCase.expectEqual(saved[primary.id]?.fetchedAt, now)
+            TestCase.expectEqual(saved[shared.id]?.fetchedAt, now.addingTimeInterval(1))
+            let bySource = saved.mapValues(\.events)
+            let merged = WeComCalendarAgendaSnapshot.mergedEvents(
+                from: bySource, selected: [primary.id, shared.id], sources: sources, now: now
+            )
+            let displayed = WorkspaceCalendarAgenda(events: merged, now: now).days.flatMap(\.events)
+            TestCase.expectEqual(displayed.map(\.title), [first.title, later.title])
+            TestCase.expectEqual(displayed.map(\.calDAVSourceID), [shared.id, primary.id])
+            TestCase.expectEqual(displayed.map(\.calendarName), [shared.title, primary.title])
+            let afterUnchecking = WeComCalendarAgendaSnapshot.mergedEvents(
+                from: bySource, selected: [primary.id], sources: sources, now: now
+            )
+            TestCase.expectEqual(afterUnchecking.map(\.title), [later.title])
+            try relaunched.clear()
+            TestCase.expectEqual(try relaunched.loadAgendas(for: account).isEmpty, true)
         }
 
         TestCase.run("本地日历单选迁移到多选，新增来源后可一起恢复") {
