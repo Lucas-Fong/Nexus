@@ -253,6 +253,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     )
     private let screenAwakeSession = ScreenAwakeSession()
     private var statusItem: NSStatusItem?
+    private var betaUpdateObservation: AnyCancellable?
+    private var betaUpdateTask: Task<Void, Never>?
     private weak var screenAwakeMenuItem: NSMenuItem?
     private weak var notionMeetingNotesMenuItem: NSMenuItem?
     private weak var notionNoteMenuItem: NSMenuItem?
@@ -317,6 +319,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = registerNotionNoteHotKey(workspacePreferences.notionNoteShortcut)
         configureApplicationMenu()
         configureStatusItem()
+        if NexusEdition.current == .beta {
+            betaUpdateTask = Task { @MainActor in
+                while !Task.isCancelled {
+                    await NexusBetaUpdateModel.shared.check(automatic: true)
+                    do { try await Task.sleep(for: .seconds(6 * 60 * 60)) }
+                    catch { return }
+                }
+            }
+        }
         if LaunchPresentationPolicy.shouldOpenSettings(
             isReopen: false,
             hasVisibleEntry: statusItem?.isVisible == true
@@ -351,6 +362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        betaUpdateTask?.cancel()
         DistributedNotificationCenter.default().removeObserver(
             self, name: Self.screenLockedNotification, object: nil
         )
@@ -421,6 +433,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func configureStatusItem() {
         guard workspacePreferences.menuBarIconEnabled else {
+            betaUpdateObservation = nil
             if let statusItem {
                 NSStatusBar.system.removeStatusItem(statusItem)
                 self.statusItem = nil
@@ -440,6 +453,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let menu = NSMenu()
         menu.addItem(withTitle: NexusEdition.current.displayName, action: nil, keyEquivalent: "")
+        if NexusEdition.current == .beta {
+            let updateItem = menu.addItem(withTitle: "", action: #selector(showBetaUpdate), keyEquivalent: "")
+            updateItem.target = self
+            betaUpdateObservation = NexusBetaUpdateModel.shared.$state.sink { [weak updateItem] state in
+                if case let .available(update) = state {
+                    updateItem?.title = "发现内测版 \(update.version.text)，查看更新…"
+                    updateItem?.isHidden = false
+                } else {
+                    updateItem?.isHidden = true
+                }
+            }
+        }
         menu.addItem(.separator())
         menu.addItem(withTitle: "立即刷新", action: #selector(refreshNow), keyEquivalent: "r")
 
@@ -479,6 +504,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "退出 \(NexusEdition.current.displayName)", action: #selector(quit), keyEquivalent: "q")
         item.menu = menu
         statusItem = item
+    }
+
+    @objc private func showBetaUpdate() {
+        openPopupWorkspaceSettings(section: .support)
     }
 
     private func updateScreenAwakeMenuItem() {

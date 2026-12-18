@@ -5,7 +5,6 @@ import SwiftUI
 @MainActor
 struct NexusUpdateSettingsView: View {
     @ObservedObject private var model = NexusBetaUpdateModel.shared
-    @State private var confirmsInstall = false
     private let edition = NexusEdition.current
 
     private var versionText: String {
@@ -41,9 +40,9 @@ struct NexusUpdateSettingsView: View {
                         Text("发现内测版 \(update.version.text)")
                         Spacer()
                         Link("发布说明", destination: update.page)
-                        Button("安装更新") { confirmsInstall = true }
+                        Button("安装更新") { model.confirmsInstall = true }
                             .buttonStyle(.borderedProminent)
-                            .alert("安装内测版 \(update.version.text)？", isPresented: $confirmsInstall) {
+                            .alert("安装内测版 \(update.version.text)？", isPresented: $model.confirmsInstall) {
                                 Button("取消", role: .cancel) {}
                                 Button("安装并重新打开") { Task { await model.install(update) } }
                             } message: {
@@ -62,7 +61,7 @@ struct NexusUpdateSettingsView: View {
 
 // One operation per application, including when the user leaves and reopens the support page.
 @MainActor
-private final class NexusBetaUpdateModel: ObservableObject {
+final class NexusBetaUpdateModel: ObservableObject {
     static let shared = NexusBetaUpdateModel()
     let installed = NexusBetaVersion(info: Bundle.main.infoDictionary ?? [:])
 
@@ -72,6 +71,7 @@ private final class NexusBetaUpdateModel: ObservableObject {
     }
 
     @Published private(set) var state = State.idle
+    @Published var confirmsInstall = false
     @Published private(set) var error: String?
     var busy: Bool {
         switch state {
@@ -80,16 +80,21 @@ private final class NexusBetaUpdateModel: ObservableObject {
         }
     }
 
-    func check() async {
-        guard let installed, !busy else { return }
+    func check(automatic: Bool = false) async {
+        guard NexusEdition.current == .beta, let installed, !busy else { return }
+        // Keep an offered update stable while the installation dialog is open.
+        guard !confirmsInstall else { return }
+        let previous = state
         state = .checking
         error = nil
         do {
             let update = try await NexusUpdateChecker().checkBeta(current: installed)
             state = update.map(State.available) ?? .upToDate
         } catch {
-            state = .idle
-            self.error = (error as? NexusUpdateError ?? .unavailable).localizedDescription
+            if case .available = previous { state = previous } else { state = .idle }
+            if !automatic {
+                self.error = (error as? NexusUpdateError ?? .unavailable).localizedDescription
+            }
         }
     }
 
