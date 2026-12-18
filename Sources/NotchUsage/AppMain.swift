@@ -597,10 +597,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showNotesAlert("无法创建 Obsidian \(label)", detail: reason)
                 return
             }
+            // A running vault resolves open requests against its index. The file watcher
+            // needs a moment after the atomic rename, especially for iCloud folders.
+            let bundleID = "md.obsidian"
+            if !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty {
+                try? await Task.sleep(for: .milliseconds(500))
+            }
             // Once published, never create a second file to recover from a launch failure.
-            if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "md.obsidian"),
+            if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
                let url = document.openURL,
-               (try? await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: .init())) != nil {
+               (try? await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())) != nil {
                 notionConnectionCardModel.obsidianStatus = .init(state: .ready, detail: "已新建\(label)")
             } else {
                 notionConnectionCardModel.obsidianStatus = .init(state: .warning, detail: "\(label)已保存，自动打开失败")
