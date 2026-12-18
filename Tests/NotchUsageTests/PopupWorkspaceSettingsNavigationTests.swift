@@ -4,6 +4,54 @@ import NotchUsageCore
 @MainActor
 enum PopupWorkspaceSettingsNavigationTests {
     static func run() {
+        TestCase.run("配置窗口首次打开时按目标屏幕可用区域居中，即使初始坐标在另一屏内") {
+            let primary = CGRect(x: 0, y: 0, width: 1440, height: 870)
+            let external = CGRect(x: -1920, y: 54, width: 1920, height: 1000)
+            let frame = PopupWorkspaceSettingsWindowLayout.frame(
+                for: CGRect(x: 0, y: 0, width: 800, height: 628),
+                isFirstPresentation: true,
+                visibleFrames: [primary, external],
+                targetVisibleFrame: external
+            )
+            TestCase.expectEqual(frame, CGRect(x: -1360, y: 240, width: 800, height: 628))
+        }
+        TestCase.run("配置窗口重复唤起保留另一屏上的手动位置和尺寸") {
+            let primary = CGRect(x: 0, y: 40, width: 1440, height: 830)
+            let external = CGRect(x: 1440, y: 0, width: 1920, height: 1050)
+            let moved = CGRect(x: 1560, y: 100, width: 960, height: 720)
+            TestCase.expectEqual(PopupWorkspaceSettingsWindowLayout.frame(
+                for: moved,
+                isFirstPresentation: false,
+                visibleFrames: [primary, external],
+                targetVisibleFrame: primary
+            ), moved)
+        }
+        TestCase.run("原屏幕断开或配置窗口部分越界时重新居中，尺寸超出时缩至可见范围") {
+            let visible = CGRect(x: 0, y: 40, width: 1440, height: 830)
+            func reposition(_ frame: CGRect) -> CGRect {
+                PopupWorkspaceSettingsWindowLayout.frame(
+                    for: frame,
+                    isFirstPresentation: false,
+                    visibleFrames: [visible],
+                    targetVisibleFrame: visible
+                )
+            }
+            let centered = CGRect(x: 320, y: 141, width: 800, height: 628)
+            TestCase.expectEqual(reposition(CGRect(x: -1800, y: 150, width: 800, height: 628)), centered)
+            TestCase.expectEqual(reposition(CGRect(x: 550, y: 39, width: 800, height: 628)), centered)
+            TestCase.expectEqual(reposition(CGRect(x: 1500, y: 0, width: 1800, height: 1000)), visible)
+            TestCase.expectEqual(reposition(visible), visible)
+        }
+        TestCase.run("小屏高度不足时只缩短配置窗口，保留原宽度并水平居中") {
+            let visible = CGRect(x: 0, y: 48, width: 1024, height: 492)
+            let frame = PopupWorkspaceSettingsWindowLayout.frame(
+                for: CGRect(x: 1520, y: 100, width: 800, height: 628),
+                isFirstPresentation: false,
+                visibleFrames: [visible],
+                targetVisibleFrame: visible
+            )
+            TestCase.expectEqual(frame, CGRect(x: 112, y: 48, width: 800, height: 492))
+        }
         TestCase.run("设置侧栏分别列出 AI 平台、工具和功能入口") {
             sectionsAreGroupedByResponsibility()
         }

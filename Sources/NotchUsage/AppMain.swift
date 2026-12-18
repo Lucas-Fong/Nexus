@@ -906,9 +906,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             errorLog: errorLog,
             onDownloadErrorLog: { [weak self] in
                 self?.downloadErrorLog()
-            },
-            onQuit: { [weak self] in
-                self?.quit()
             }
         )
         popupWorkspaceSettingsWindow = controller

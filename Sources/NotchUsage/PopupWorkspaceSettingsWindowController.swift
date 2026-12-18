@@ -140,6 +140,7 @@ private final class PopupWorkspaceSettingsModel: ObservableObject {
 @MainActor
 final class PopupWorkspaceSettingsWindowController: NSWindowController {
     private let model: PopupWorkspaceSettingsModel
+    private var hasPositionedWindow = false
 
     init(
         initialPreferences: PopupWorkspacePreferences,
@@ -175,8 +176,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
         notionQuickCaptureConfigurationStore: any NotionMeetingNotesConfigurationStoring,
         onDisconnect: @escaping () -> Void,
         errorLog: NexusErrorLog,
-        onDownloadErrorLog: @escaping () -> Void,
-        onQuit: @escaping () -> Void
+        onDownloadErrorLog: @escaping () -> Void
     ) {
         let model = PopupWorkspaceSettingsModel(
             preferences: initialPreferences,
@@ -216,8 +216,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
             notionQuickCaptureConfigurationStore: notionQuickCaptureConfigurationStore,
             onDisconnect: onDisconnect,
             errorLog: errorLog,
-            onDownloadErrorLog: onDownloadErrorLog,
-            onQuit: onQuit
+            onDownloadErrorLog: onDownloadErrorLog
         )
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
@@ -226,11 +225,19 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
             defer: false
         )
         window.title = "\(NexusEdition.current.displayName) · 配置弹出工作台"
-        window.minSize = NSSize(width: 700, height: 500)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: view)
+        let hostingView = NSHostingView(rootView: view)
+        hostingView.sizingOptions = []
+        window.contentView = hostingView
         super.init(window: window)
+        shouldCascadeWindows = false
         WorkspaceAppearanceApplier.apply(initialPreferences.appearance, to: window)
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(screenParametersDidChange(_:)),
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
     }
 
     required init?(coder: NSCoder) {
@@ -256,8 +263,39 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
         if let section {
             model.selectedSection = section
         }
+        positionWindowIfNeeded()
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func screenParametersDidChange(_ notification: Notification) {
+        guard window?.isVisible == true else { return }
+        positionWindowIfNeeded()
+    }
+
+    private func positionWindowIfNeeded() {
+        guard let window, !window.styleMask.contains(.fullScreen) else { return }
+        let screens = NSScreen.screens
+        let pointer = NSEvent.mouseLocation
+        let target = screens.first(where: { $0.frame.contains(pointer) }) ?? NSScreen.main ?? screens.first
+        guard let visibleFrame = target?.visibleFrame, !visibleFrame.isEmpty else { return }
+        let frame = PopupWorkspaceSettingsWindowLayout.frame(
+            for: window.frame,
+            isFirstPresentation: !hasPositionedWindow,
+            visibleFrames: screens.map(\.visibleFrame),
+            targetVisibleFrame: visibleFrame
+        )
+        hasPositionedWindow = true
+
+        // 小屏的可用高度还要扣除标题栏，避免固定的内容下限把窗口撑出屏幕。
+        let content = window.contentRect(forFrameRect: frame)
+        let minimum = NSSize(width: min(700, content.width), height: min(500, content.height))
+        if window.contentMinSize != minimum {
+            window.contentMinSize = minimum
+        }
+        if frame != window.frame {
+            window.setFrame(frame, display: window.isVisible)
+        }
     }
 }
 
@@ -294,37 +332,27 @@ private struct PopupWorkspaceSettingsView: View {
     let onDisconnect: () -> Void
     let errorLog: NexusErrorLog
     let onDownloadErrorLog: () -> Void
-    let onQuit: () -> Void
 
     private var paletteColors: WorkspacePaletteColors? {
         model.preferences.palette.colors(for: colorScheme)
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                HStack(spacing: 0) {
-                    WorkspaceSettingsSidebar(selected: model.selectedSection) { section in
-                        if section == model.selectedSection {
-                            proxy.scrollTo("settings-page-top", anchor: .top)
-                        } else {
-                            model.selectedSection = section
-                        }
+        ScrollViewReader { proxy in
+            HStack(spacing: 0) {
+                WorkspaceSettingsSidebar(selected: model.selectedSection) { section in
+                    if section == model.selectedSection {
+                        proxy.scrollTo("settings-page-top", anchor: .top)
+                    } else {
+                        model.selectedSection = section
                     }
-                    .background(paletteColors?.sidebar ?? Color(nsColor: .controlBackgroundColor))
-                    Divider()
-                    settingsPage
                 }
+                .background(paletteColors?.sidebar ?? Color(nsColor: .controlBackgroundColor))
+                Divider()
+                settingsPage
             }
-            Divider()
-            HStack {
-                Spacer()
-                Button("退出 \(NexusEdition.current.displayName)", role: .destructive, action: onQuit)
-                    .buttonStyle(.bordered)
-            }
-            .padding(16)
         }
-        .frame(minWidth: 700, minHeight: 500)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(paletteColors?.surface ?? .clear)
         .workspacePalette(paletteColors)
     }
