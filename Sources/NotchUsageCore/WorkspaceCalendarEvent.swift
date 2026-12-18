@@ -19,6 +19,12 @@ public enum WorkspaceCalendarProvider: String, CaseIterable, Identifiable, Codab
 }
 
 public struct WorkspaceCalendarAgenda: Sendable {
+    package static func localQueryRange(now: Date = .now, calendar: Calendar = .current) -> Range<Date> {
+        let day = calendar.startOfDay(for: now)
+        let end = calendar.date(byAdding: .day, value: 7, to: day) ?? day.addingTimeInterval(7 * 86_400)
+        return day..<end
+    }
+
     public struct Day: Identifiable, Sendable {
         public let date: Date
         public let isToday: Bool

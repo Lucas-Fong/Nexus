@@ -52,6 +52,9 @@ struct CalendarSelectionList: View {
                         )) {
                             HStack(spacing: 12) {
                                 Text(item.title)
+                                if item.isReadOnly {
+                                    Text("只读").font(.caption).foregroundStyle(.secondary).fixedSize()
+                                }
                                 Spacer(minLength: 0)
                                 if !item.account.isEmpty {
                                     Text(item.account).font(.callout).foregroundStyle(.secondary)

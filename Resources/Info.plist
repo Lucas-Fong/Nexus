@@ -25,9 +25,9 @@
     <key>NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac</key>
     <true/>
     <key>NSCalendarsUsageDescription</key>
-    <string>Nexus 读取你在设置中选择的 macOS 日历，在工作台显示下一场日程。</string>
+    <string>Nexus 在工作台显示已勾选日历的日程，并在你点击保存时将新日程写入所选日历。</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
-    <string>Nexus 读取你在设置中选择的 macOS 日历，在工作台显示下一场日程。</string>
+    <string>Nexus 在工作台显示已勾选日历的日程，并在你点击保存时将新日程写入所选日历。</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>

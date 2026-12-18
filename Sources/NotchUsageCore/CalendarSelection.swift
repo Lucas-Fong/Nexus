@@ -6,11 +6,13 @@ package struct CalendarSelection {
         package let id: String
         package let title: String
         package let account: String
+        package let isReadOnly: Bool
 
-        package init(id: String, title: String, account: String = "") {
+        package init(id: String, title: String, account: String = "", isReadOnly: Bool = false) {
             self.id = id
             self.title = title
             self.account = account
+            self.isReadOnly = isReadOnly
         }
     }
 

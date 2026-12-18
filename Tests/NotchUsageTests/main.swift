@@ -254,6 +254,7 @@ Task { @MainActor in
         StatusItemTests.run()
     }
     NotchCardLayoutTests.run()
+    LocalCalendarEventCreationTests.run()
     WeComCalendarTests.run()
     await WeComCLICalendarTests.run()
     DidaMCPCredentialsTests.run()

@@ -3,14 +3,6 @@ import EventKit
 import Foundation
 import NotchUsageCore
 
-struct LocalCalendarSource: Identifiable, Equatable {
-    let id: String
-    let calendarTitle: String
-    let accountTitle: String
-
-    var title: String { accountTitle.isEmpty ? calendarTitle : "\(calendarTitle) · \(accountTitle)" }
-}
-
 @MainActor
 final class LocalCalendarModel: ObservableObject {
     @Published private(set) var sources: [LocalCalendarSource] = []
@@ -21,7 +13,8 @@ final class LocalCalendarModel: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private(set) var calendarMessage: String?
 
-    private var currentSourceIDs: Set<String> = []
+    @Published private var sourceEnabled = false
+    @Published private var currentSourceIDs: Set<String> = []
     private var changeObserver: AnyCancellable?
 
     init() {
@@ -43,6 +36,8 @@ final class LocalCalendarModel: ObservableObject {
 
     // macOS may already grant access. The beta still needs its own source selection.
     func setSourceEnabled(_ enabled: Bool) {
+        // Local builds can discover calendars even when the user has disabled the source.
+        if sourceEnabled != enabled { sourceEnabled = enabled }
         let allowed = NexusEdition.current.allowsAutomaticDiscovery(isEnabled: enabled)
         guard allowed != allowsSourceDiscovery else { return }
         allowsSourceDiscovery = allowed
@@ -70,9 +65,42 @@ final class LocalCalendarModel: ObservableObject {
         guard allowsSourceDiscovery, canRead else { return }
         let available = store.calendars(for: .event).map {
             LocalCalendarSource(id: $0.calendarIdentifier, calendarTitle: $0.title,
-                                accountTitle: $0.source.title)
+                                accountTitle: $0.source.title, allowsContentModifications: $0.allowsContentModifications)
         }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         if available != sources { sources = available }
+    }
+
+    var creationDestinations: LocalCalendarDestinations {
+        LocalCalendarDestinations(sourceEnabled: sourceEnabled && allowsSourceDiscovery, hasFullAccess: canRead,
+                                  selectedIDs: currentSourceIDs, sources: sources)
+    }
+
+    func reloadCreationDestinations() {
+        guard sourceEnabled, allowsSourceDiscovery else { return }
+        if currentSourceIDs.isEmpty { refreshAuthorization() }
+        else { loadSources() }
+    }
+
+    func createEvent(from draft: LocalCalendarEventDraft) throws -> Bool {
+        reloadCreationDestinations()
+        return try draft.submit(to: creationDestinations) { id, value in
+            // Resolve the exact identifier again. Never let EventKit choose a default calendar.
+            guard let target = store.calendar(withIdentifier: id), target.calendarIdentifier == id,
+                  target.allowsContentModifications, target.allowedEntityTypes.contains(.event) else {
+                throw LocalCalendarCreationError.destinationUnavailable
+            }
+            let event = EKEvent(eventStore: store)
+            event.calendar = target
+            event.title = value.title
+            event.isAllDay = value.isAllDay
+            event.startDate = value.start
+            event.endDate = value.end
+            event.location = value.location
+            event.notes = value.notes
+            try store.save(event, span: .thisEvent, commit: true)
+        } refresh: {
+            refresh(sourceIDs: currentSourceIDs)
+        }
     }
 
     func requestAccess() async {
@@ -102,7 +130,7 @@ final class LocalCalendarModel: ObservableObject {
 
     func refresh(sourceIDs: Set<String>) {
         guard allowsSourceDiscovery else { return }
-        currentSourceIDs = sourceIDs
+        if currentSourceIDs != sourceIDs { currentSourceIDs = sourceIDs }
         refreshAuthorization()
         guard canRead else {
             updateEvents([], message: nil)
@@ -117,9 +145,8 @@ final class LocalCalendarModel: ObservableObject {
             updateEvents([], message: "本地日历暂不可用，请重新选择")
             return
         }
-        let day = Calendar.current.startOfDay(for: .now)
-        let end = Calendar.current.date(byAdding: .day, value: 7, to: day) ?? day.addingTimeInterval(7 * 86_400)
-        let predicate = store.predicateForEvents(withStart: day, end: end, calendars: calendars)
+        let range = WorkspaceCalendarAgenda.localQueryRange()
+        let predicate = store.predicateForEvents(withStart: range.lowerBound, end: range.upperBound, calendars: calendars)
         let available = store.events(matching: predicate).compactMap(workspaceEvent).sorted(by: WorkspaceCalendarEvent.ordered)
         updateEvents(available, message: nil)
     }
@@ -152,7 +179,7 @@ final class LocalCalendarModel: ObservableObject {
         if authorization != status { authorization = status }
         if !canRead {
             if !sources.isEmpty { sources = [] }
-            updateEvents([], message: "请授权读取 macOS 本地日历")
+            updateEvents([], message: "请授权完全访问 macOS 本地日历")
         }
     }
 

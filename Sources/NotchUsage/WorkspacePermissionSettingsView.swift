@@ -27,7 +27,7 @@ struct WorkspacePermissionSettingsView: View {
     private var calendarDetail: String {
         if !localCalendar.allowsSourceDiscovery { return "内测版尚未启用本地日历，不会读取日程" }
         return localCalendar.errorMessage ?? (localCalendar.canRead
-            ? "在工作台显示这台 Mac 上的日程" : "需要读取权限才能显示本地日程")
+            ? "在工作台查看日程，向所选日历添加日程" : "需要完全访问权限才能显示和添加本地日程")
     }
 
     var body: some View {
@@ -144,7 +144,7 @@ struct WorkspacePermissionSettingsView: View {
     private var calendarSettings: some View {
         SettingsDetailSheet(title: "本地日历") {
             status("macOS " + calendarStatus, granted: localCalendar.canRead)
-            Text("请在「工具 → 日历」启用本地日历来源，再选择要显示的日历。")
+            Text("在「工具 → 日历」中启用本地来源并选择日历。添加日程时，只有已勾选且可写的日历可供选择。")
                 .font(.callout).foregroundStyle(.secondary)
             if !localCalendar.allowsSourceDiscovery {
                 Button("前往日历设置") {
@@ -154,7 +154,7 @@ struct WorkspacePermissionSettingsView: View {
             }
             HStack {
                 if localCalendar.canRequestAccess {
-                    Button("申请读取本地日历") { Task { await localCalendar.requestAccess() } }
+                    Button("申请日历完全访问权限") { Task { await localCalendar.requestAccess() } }
                         .buttonStyle(.borderedProminent)
                         .disabled(localCalendar.isRequestingAccess)
                 }

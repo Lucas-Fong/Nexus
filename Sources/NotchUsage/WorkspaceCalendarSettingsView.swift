@@ -62,14 +62,14 @@ struct WorkspaceCalendarSettingsView: View {
     }
 
     private var localItems: [CalendarSelection.Item] {
-        localModel.sources.map { .init(id: $0.id, title: $0.calendarTitle, account: $0.accountTitle) }
+        localModel.sources.map(\.selectionItem)
     }
 
     private func summary(for source: WorkspaceCalendarProvider) -> String {
         switch source {
         case .local:
-            guard providers.contains(.local) else { return "读取这台 Mac 上的日历" }
-            guard localModel.canRead else { return "需要日历读取权限" }
+            guard providers.contains(.local) else { return "显示和添加这台 Mac 上的日程" }
+            guard localModel.canRead else { return "需要日历完全访问权限" }
             return CalendarSelection(items: localItems, selectedIDs: localSourceIDs).summary
         case .weCom:
             guard providers.contains(.weCom) else { return "使用企业微信同步账号和密码" }
@@ -216,7 +216,7 @@ struct WorkspaceCalendarSettingsView: View {
     private var localSettings: some View {
         VStack(alignment: .leading, spacing: 14) {
             if !localModel.canRead {
-                Text("请先允许 Nexus 读取本地日历。").foregroundStyle(.secondary)
+                Text("请先允许 Nexus 完全访问本地日历。").foregroundStyle(.secondary)
             } else if localModel.sources.isEmpty {
                 Text("这台 Mac 暂无可读取的日历。").foregroundStyle(.secondary)
             } else {

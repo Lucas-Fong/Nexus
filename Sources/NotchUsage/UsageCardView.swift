@@ -537,19 +537,45 @@ struct UsageCardView: View {
         .accessibilityLabel("打开 Nexus 配置")
     }
 
-    @ViewBuilder
     private var calendarSection: some View {
         let agenda = calendarAgenda
-        if !agenda.days.isEmpty {
-            WorkspaceCalendarTimeline(agenda: agenda, now: calendarNow, fontSize: calendarFontSize,
-                                      showsProvider: preferences.activeCalendarProviders.count > 1) { event in
-                guard let provider = event.sourceProvider else { return }
-                onActionTriggered()
-                onOpenCalendarEvent(event, provider)
+        let rowHeight = NotchCardLayout.calendarRowHeight(fontSize: calendarFontSize)
+        return HStack(alignment: .top, spacing: 6) {
+            if !agenda.days.isEmpty {
+                WorkspaceCalendarTimeline(agenda: agenda, now: calendarNow, fontSize: calendarFontSize,
+                                          showsProvider: preferences.activeCalendarProviders.count > 1) { event in
+                    guard let provider = event.sourceProvider else { return }
+                    onActionTriggered()
+                    onOpenCalendarEvent(event, provider)
+                }
+            } else {
+                calendarEmptyRow.frame(height: rowHeight)
             }
-        } else {
-            calendarEmptyRow
-                .frame(height: NotchCardLayout.calendarRowHeight(fontSize: calendarFontSize))
+            Button {
+                onActionTriggered()
+                CalendarEventCreationWindow.shared.show(
+                    model: localCalendarModel, appearance: preferences.appearance, palette: preferences.palette,
+                    openCalendarSettings: onOpenCalendarSettings, openPermissions: onOpenPermissionSettings
+                )
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "calendar.badge.plus")
+                        .font(.system(size: calendarFontSize.points(14), weight: .medium))
+                    if agenda.days.isEmpty {
+                        Text("添加日程").font(.system(size: calendarFontSize.points(11), weight: .medium))
+                    }
+                }
+                .padding(.horizontal, 6)
+                .frame(height: 26)
+                .foregroundStyle(workspaceAccent)
+                .background(workspaceAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .frame(height: rowHeight)
+            .help("添加日程")
+            .accessibilityLabel("添加日程")
         }
     }
 
@@ -1544,7 +1570,7 @@ struct UsageCardView: View {
             if localCalendarModel.isRequestingAccess { return .init(state: .busy, detail: "正在请求日历授权…") }
             guard localCalendarModel.canRead else {
                 if let message = localCalendarModel.errorMessage { return .init(state: .error, detail: message) }
-                return .init(state: .unconfigured, detail: "授权读取本地日历")
+                return .init(state: .unconfigured, detail: "授权访问本地日历")
             }
             guard !preferences.localCalendarSourceIDs.isEmpty else {
                 return .init(state: .unconfigured, detail: "选择本地日历")
