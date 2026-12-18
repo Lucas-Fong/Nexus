@@ -97,6 +97,46 @@ enum WeComCalendarTests {
             TestCase.expectEqual(try relaunched.loadAgenda(for: account, sourceID: "primary") == nil, true)
         }
 
+        TestCase.run("CalDAV 缓存所有邀请并且只隐藏本人拒绝的日程") {
+            let account = "owner@example.test"
+            let zone = TimeZone(secondsFromGMT: 0)!
+            let start = ISO8601DateFormatter().date(from: "2032-01-15T00:00:00Z")!
+            let range = start..<start.addingTimeInterval(24 * 3_600)
+            let samples = [
+                ("未回复", "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:owner@example.test"),
+                ("接受", "ATTENDEE;PARTSTAT=ACCEPTED:mailto:owner@example.test"),
+                ("待定", "ATTENDEE;PARTSTAT=TENTATIVE:mailto:owner@example.test"),
+                ("拒绝", "ATTENDEE;PARTSTAT=\"declined\":MAILTO:OWNER%40example.test"),
+                ("他人拒绝", "ATTENDEE;PARTSTAT=DECLINED:mailto:other@example.test"),
+                ("未提供状态", "ATTENDEE:mailto:owner@example.test"),
+            ]
+            let documents = samples.enumerated().map { index, sample in
+                """
+                BEGIN:VCALENDAR
+                BEGIN:VEVENT
+                UID:invite-\(index)
+                SUMMARY:\(sample.0)
+                DTSTART:20320115T0\(index + 1)0000Z
+                DTEND:20320115T0\(index + 2)0000Z
+                \(sample.1)
+                END:VEVENT
+                END:VCALENDAR
+                """
+            }
+            let events = WorkspaceCalendarEvent.parse(documents, in: range, timeZone: zone, attendeeAccount: account)
+            TestCase.expectEqual(events.map(\.title), samples.map(\.0))
+
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = FileWeComCalendarCredentialStore(applicationSupportRoot: root)
+            try store.saveAgenda(events, for: account, sourceID: "primary", fetchedAt: start)
+            let restored = try store.loadAgenda(for: account, sourceID: "primary")?.events ?? []
+            TestCase.expectEqual(restored.map(\.title), samples.map(\.0))
+            let agenda = WorkspaceCalendarAgenda(events: restored, now: start)
+            TestCase.expectEqual(agenda.days.flatMap(\.events).map(\.title), samples.map(\.0).filter { $0 != "拒绝" })
+        }
+
         TestCase.run("迁移到本机日历时保留卡片，清除旧企微远程地址") {
             let data = Data("""
             {

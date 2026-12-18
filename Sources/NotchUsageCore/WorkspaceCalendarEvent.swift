@@ -34,6 +34,7 @@ public struct WorkspaceCalendarAgenda: Sendable {
     public init(events: [WorkspaceCalendarEvent], now: Date = .now, calendar: Calendar = .current) {
         let today = calendar.startOfDay(for: now)
         let upcoming = WorkspaceCalendarEvent.upcoming(in: events, now: now)
+            .filter { $0.participationStatus != .declined }
         let grouped = Dictionary(grouping: upcoming) { event in
             // A meeting that began earlier still belongs to today while it is in progress.
             calendar.startOfDay(for: max(event.start, now))
@@ -45,6 +46,13 @@ public struct WorkspaceCalendarAgenda: Sendable {
 }
 
 public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
+    public enum ParticipationStatus: String, Codable, Sendable {
+        case needsAction = "NEEDS-ACTION"
+        case accepted = "ACCEPTED"
+        case tentative = "TENTATIVE"
+        case declined = "DECLINED"
+    }
+
     public let title: String
     public let start: Date
     public let end: Date
@@ -55,11 +63,12 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
     public let calendarName: String?
     public let calendarItemID: String?
     public let attendees: [String]
+    public let participationStatus: ParticipationStatus?
 
     public init(
         title: String, start: Date, end: Date, isAllDay: Bool, url: URL?,
         location: String? = nil, notes: String? = nil, calendarName: String? = nil, calendarItemID: String? = nil,
-        attendees: [String] = []
+        attendees: [String] = [], participationStatus: ParticipationStatus? = nil
     ) {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         self.title = name.isEmpty ? "未命名日程" : name
@@ -73,6 +82,7 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         self.calendarItemID = Self.nonempty(calendarItemID)
         var seen = Set<String>()
         self.attendees = attendees.compactMap(Self.nonempty).filter { seen.insert($0).inserted }
+        self.participationStatus = participationStatus
     }
 
     public static func attendeeDisplayName(name: String?, address: URL?) -> String? {
@@ -110,8 +120,11 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         components(text).compactMap { makeEvent($0, timeZone: timeZone) }
     }
 
-    public static func parse(_ documents: [String], in range: Range<Date>, timeZone: TimeZone = .current) -> [Self] {
+    public static func parse(
+        _ documents: [String], in range: Range<Date>, timeZone: TimeZone = .current, attendeeAccount: String? = nil
+    ) -> [Self] {
         let records = documents.flatMap(components)
+        let account = nonempty(attendeeAccount)?.lowercased()
         var overrides: [String: Set<Date>] = [:]
         for record in records {
             guard let uid = record.fields["UID"]?.1,
@@ -120,7 +133,7 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
             overrides[uid, default: []].insert(original)
         }
         return records.flatMap { record -> [Self] in
-            guard let event = makeEvent(record, timeZone: timeZone) else { return [] }
+            guard let event = makeEvent(record, timeZone: timeZone, attendeeAccount: account) else { return [] }
             guard record.fields["RECURRENCE-ID"] == nil,
                   let field = record.fields["DTSTART"] else { return [event] }
             var recurrenceCalendar = Calendar(identifier: .gregorian)
@@ -139,7 +152,7 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
                 let allDayEnd = event.isAllDay ? recurrenceCalendar.date(byAdding: .day, value: dayCount, to: start) : nil
                 return Self(title: event.title, start: start, end: allDayEnd ?? start.addingTimeInterval(duration),
                             isAllDay: event.isAllDay, url: event.url, location: event.location, notes: event.notes,
-                            attendees: event.attendees)
+                            attendees: event.attendees, participationStatus: event.participationStatus)
             }
         }.filter { $0.start < range.upperBound && $0.end >= range.lowerBound }
     }
@@ -213,7 +226,13 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
 
     private static let parameterPattern = try? NSRegularExpression(pattern: #";([A-Za-z0-9-]+)=(\"[^\"]*\"|[^;]*)"#)
 
-    private static func attendee(from field: Property) -> String? {
+    private struct Attendee {
+        let name: String?
+        let address: String?
+        let participationStatus: ParticipationStatus?
+    }
+
+    private static func attendee(from field: Property) -> Attendee? {
         let header = field.0
         let range = NSRange(header.startIndex..., in: header)
         var parameters: [String: String] = [:]
@@ -226,7 +245,10 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         case "ROOM", "RESOURCE": return nil
         default: break
         }
-        return attendeeDisplayName(name: parameters["CN"], address: URL(string: field.1))
+        let address = attendeeDisplayName(name: nil, address: URL(string: field.1))
+        let status = (parameters["PARTSTAT"] ?? ParticipationStatus.needsAction.rawValue).uppercased()
+        return Attendee(name: nonempty(parameters["CN"]) ?? address, address: address?.lowercased(),
+                        participationStatus: ParticipationStatus(rawValue: status))
     }
 
     private static func decodeParameter(_ value: Substring) -> String {
@@ -298,7 +320,7 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         field.1.split(separator: ",").compactMap { date(from: (field.0, String($0)), defaultZone: timeZone) }
     }
 
-    private static func makeEvent(_ record: Component, timeZone: TimeZone) -> Self? {
+    private static func makeEvent(_ record: Component, timeZone: TimeZone, attendeeAccount: String? = nil) -> Self? {
         let fields = record.fields
         guard fields["STATUS"]?.1.uppercased() != "CANCELLED",
               let start = fields["DTSTART"], let startDate = date(from: start, defaultZone: timeZone) else { return nil }
@@ -308,11 +330,13 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         let endDate = fields["DTEND"].flatMap { date(from: $0, defaultZone: timeZone) }
             ?? (allDay ? calendar.date(byAdding: .day, value: 1, to: startDate) : nil) ?? startDate
         let title = fields["SUMMARY"].map { unescapeText($0.1).replacingOccurrences(of: "\n", with: " ") } ?? ""
+        let attendees = record.attendees.compactMap(attendee(from:))
+        let replies = Set(attendees.filter { attendeeAccount != nil && $0.address == attendeeAccount }.map(\.participationStatus))
         return Self(title: title, start: startDate, end: endDate, isAllDay: allDay,
                     url: fields["URL"].flatMap { URL(string: $0.1) },
                     location: fields["LOCATION"].map { unescapeText($0.1) },
                     notes: fields["DESCRIPTION"].map { unescapeText($0.1) },
-                    attendees: record.attendees.compactMap(attendee(from:)))
+                    attendees: attendees.compactMap(\.name), participationStatus: replies.count == 1 ? replies.first ?? nil : nil)
     }
 
     private static func nonempty(_ value: String?) -> String? {

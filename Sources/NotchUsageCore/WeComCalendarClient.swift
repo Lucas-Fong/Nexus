@@ -99,7 +99,8 @@ public actor WeComCalendarClient {
                     session, credential, calendarURL: url, interval: today..<tomorrow, cached: cached
                 )
                 try Task.checkCancellation()
-                await onFirstDay(Self.decodeEvents(first, in: now..<tomorrow, timeZone: calendar.timeZone))
+                await onFirstDay(Self.decodeEvents(first, in: now..<tomorrow, timeZone: calendar.timeZone,
+                                                   attendeeAccount: credential.account))
                 cached.merge(first.resources) { _, latest in latest }
             } catch WeComCalendarError.credentialsRejected {
                 throw WeComCalendarError.credentialsRejected
@@ -113,13 +114,13 @@ public actor WeComCalendarClient {
         )
         try Task.checkCancellation()
         resourceCache = documents.resources.filter { $0.key.etag != nil }
-        return Self.decodeEvents(documents, in: now..<end, timeZone: calendar.timeZone)
+        return Self.decodeEvents(documents, in: now..<end, timeZone: calendar.timeZone, attendeeAccount: credential.account)
     }
 
     private static func decodeEvents(
-        _ documents: CalendarDocuments, in interval: Range<Date>, timeZone: TimeZone
+        _ documents: CalendarDocuments, in interval: Range<Date>, timeZone: TimeZone, attendeeAccount: String
     ) -> [WorkspaceCalendarEvent] {
-        let events = WorkspaceCalendarEvent.parse(documents.texts, in: interval, timeZone: timeZone)
+        let events = WorkspaceCalendarEvent.parse(documents.texts, in: interval, timeZone: timeZone, attendeeAccount: attendeeAccount)
         return WorkspaceCalendarEvent.upcoming(in: events.filter { $0.start < interval.upperBound }, now: interval.lowerBound)
     }
 

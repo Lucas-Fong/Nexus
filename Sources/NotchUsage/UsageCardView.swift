@@ -288,6 +288,10 @@ struct UsageCardView: View {
         WorkspaceCalendarAgenda(events: calendarEvents, now: calendarNow)
     }
 
+    private var weComCalendarEmptyMessage: String {
+        weComCalendarModel.events.isEmpty ? "企微接口未返回后续日程" : "暂无可显示的后续日程"
+    }
+
     private var cardLayout: NotchCardLayout {
         NotchCardLayout.resolve(
             preferences: preferences,
@@ -580,7 +584,7 @@ struct UsageCardView: View {
             }
             let status = usesLocalCalendar ? localCalendarModel.calendarMessage
                 : weComCalendarModel.calendarMessage ?? (weComCalendarModel.isRefreshing ? weComLoadingMessage : nil)
-            let emptyMessage = usesLocalCalendar ? "所选日历未来 7 天暂无日程" : "企微接口未返回后续日程"
+            let emptyMessage = usesLocalCalendar ? "所选日历未来 7 天暂无日程" : weComCalendarEmptyMessage
             let display = if preferences.calendarProvider == .weComCLI {
                 weComCLICalendarModel.message ?? (weComCLICalendarModel.isRefreshing ? "正在同步企微日程…" : "所选日历暂无后续日程")
             } else {
@@ -1616,8 +1620,8 @@ struct UsageCardView: View {
                 }
                 return .init(state: .error, detail: message)
             }
-            if weComCalendarModel.lastSyncedAt != nil && weComCalendarModel.events.isEmpty {
-                return .init(state: .ready, detail: "企微接口未返回后续日程")
+            if weComCalendarModel.lastSyncedAt != nil && calendarAgenda.days.isEmpty {
+                return .init(state: .ready, detail: weComCalendarEmptyMessage)
             }
         }
         return .init(state: .ready, detail: "日程可用")
