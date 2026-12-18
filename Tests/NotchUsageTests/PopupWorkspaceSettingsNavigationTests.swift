@@ -40,6 +40,41 @@ enum PopupWorkspaceSettingsNavigationTests {
             TestCase.expectEqual(WorkspaceCardSection.quickCapture.title, "快捷入口")
             TestCase.expectEqual(WorkspaceCardSection.quickCapture.isVisible(in: .default), true)
         }
+        TestCase.run("笔记去向摘要按服务显示，Notion 的两个目标分别判断是否配置完整") {
+            let ready = NotionMeetingNotesConfiguration(
+                token: "fixture-token", dataSourceID: "11111111-2222-3333-4444-555555555555",
+                dataSourceTitle: "项目资料", titleProperty: "标题"
+            )
+            let incomplete = NotionMeetingNotesConfiguration(dataSourceTitle: "尚未授权的数据库")
+            let notes = WorkspaceNotesDestinationSummary(notionNote: ready, notionMeeting: incomplete)
+            TestCase.expectEqual(notes.service, .notion)
+            TestCase.expectEqual(notes.note, "项目资料")
+            TestCase.expectNil(notes.meetingRecord)
+            let meetings = WorkspaceNotesDestinationSummary(notionNote: nil, notionMeeting: ready)
+            TestCase.expectNil(meetings.note)
+            TestCase.expectEqual(meetings.meetingRecord, "项目资料")
+        }
+        TestCase.run("Obsidian 去向保留长目录名，根目录仅显示仓库名") {
+            let longName = String(repeating: "项目周会记录", count: 12)
+            let configuration = ObsidianCollectionConfiguration(vaultPath: "/fixture/工作",
+                                                                noteFolder: "", meetingFolder: longName)
+            let summary = WorkspaceNotesDestinationSummary(obsidian: configuration)
+            TestCase.expectEqual(summary.service, .obsidian)
+            TestCase.expectEqual(summary.note, "工作")
+            TestCase.expectEqual(summary.meetingRecord, "工作 / \(longName)")
+            TestCase.expectNil(WorkspaceNotesDestinationSummary(obsidian: nil).note)
+        }
+        TestCase.run("飞书笔记去向兼容共用文件夹，无文件夹名时不显示资源链接") {
+            let configuration = FeishuConfiguration(
+                appID: "cli_fixture", appSecret: "fixture", tableURL: "",
+                folderURL: "https://team.feishu.cn/drive/folder/fld123"
+            )
+            let summary = WorkspaceNotesDestinationSummary(feishu: configuration)
+            TestCase.expectEqual(summary.service, .feishu)
+            TestCase.expectEqual(summary.note, "已设置文件夹")
+            TestCase.expectEqual(summary.meetingRecord, summary.note)
+            TestCase.expectNil(WorkspaceNotesDestinationSummary(feishu: nil).meetingRecord)
+        }
         TestCase.run("设置侧栏为连接类应用保留原生图标标识") {
             connectedApplicationsUseNativeIconIdentifiers()
         }

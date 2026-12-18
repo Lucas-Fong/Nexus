@@ -401,6 +401,7 @@ private struct PopupWorkspaceSettingsView: View {
         case .paste:
             WorkspacePasteSettingsView(
                 routing: preferenceBinding(\.pasteRouting),
+                webCollectionEnabled: model.preferences.webCollectionEnabled,
                 openSection: { model.selectedSection = $0 }
             )
         case .collection:
@@ -411,7 +412,7 @@ private struct PopupWorkspaceSettingsView: View {
                 saveShortcut: preferenceBinding(\.quickCaptureSaveShortcut),
                 notesProvider: preferenceBinding(\.notesProvider),
                 shortcuts: .init(meetingRecord: model.preferences.notionMeetingNotesShortcut, note: model.preferences.notionNoteShortcut),
-                loadNoteTargets: noteTargets,
+                loadNoteTargets: { noteTargets(for: $0) },
                 onOpenService: { model.selectedSection = $0 },
                 onMeetingShortcutChanged: onMeetingNotesShortcutChanged,
                 onNoteShortcutChanged: onNoteShortcutChanged
@@ -456,23 +457,15 @@ private struct PopupWorkspaceSettingsView: View {
         }
     }
 
-    private func noteTargets(for provider: WorkspaceNotesProvider) -> (note: String?, meeting: String?) {
+    private func noteTargets(for provider: WorkspaceNotesProvider) -> WorkspaceNotesDestinationSummary {
         switch provider {
         case .notion:
-            func title(_ store: any NotionMeetingNotesConfigurationStoring) -> String? {
-                guard let target = try? store.load(), target.isReady else { return nil }
-                return target.dataSourceTitle
-            }
-            return (title(notionNoteConfigurationStore), title(notionMeetingNotesConfigurationStore))
+            .init(notionNote: try? notionNoteConfigurationStore.load(),
+                  notionMeeting: try? notionMeetingNotesConfigurationStore.load())
         case .obsidian:
-            guard let vault = try? obsidianStore.load() else { return (nil, nil) }
-            return (vault.displayName(for: vault.noteFolder), vault.displayName(for: vault.meetingFolder))
+            .init(obsidian: try? obsidianStore.load())
         case .feishu:
-            guard let feishu = try? feishuConfigurationStore.load() else { return (nil, nil) }
-            return (
-                feishu.noteDocumentsEnabled ? feishu.personalFolderName(for: .note) ?? "笔记文件夹" : nil,
-                feishu.meetingNotesEnabled ? feishu.personalFolderName(for: .meetingRecord) ?? "会议纪要文件夹" : nil
-            )
+            .init(feishu: try? feishuConfigurationStore.load())
         }
     }
 
@@ -604,19 +597,34 @@ private struct PopupWorkspaceSettingsView: View {
         }
     }
 
-    @ViewBuilder
     private var collectionSettingsSection: some View {
         WebCollectionSettingsView(
             isEnabled: preferenceBinding(\.webCollectionEnabled),
+            routing: preferenceBinding(\.pasteRouting),
+            defaultMode: preferenceBinding(\.douyinSpeechMode),
             destinationStore: collectionDestinationStore,
-            obsidianStore: obsidianStore,
-            openObsidian: { model.selectedSection = .obsidian },
-            douyinSettings: DouyinCollectionSettingsView(
-                enabled: preferenceBinding(\.pasteRouting.douyin),
-                defaultMode: preferenceBinding(\.douyinSpeechMode)
-            )
+            picGoStore: picGoCollectionConfigurationStore,
+            loadLocation: collectionLocation,
+            openService: { model.selectedSection = $0 }
         )
-        PicGoCollectionSettingsView(store: picGoCollectionConfigurationStore)
+    }
+
+    private func collectionLocation(_ destination: CollectionDestination) -> String? {
+        switch destination {
+        case .disabled:
+            return nil
+        case .notion:
+            guard let target = try? notionCollectionConfigurationStore.load(), target.isReady else { return nil }
+            return target.dataSourceTitle.isEmpty ? "已设置收藏数据库" : target.dataSourceTitle
+        case .obsidian:
+            return (try? obsidianStore.load())?.displayName
+        case .feishu:
+            guard let target = try? feishuConfigurationStore.load(), target.collectionDocumentsEnabled else { return nil }
+            return target.personalFolderName(for: .collection) ?? "已设置收藏文件夹"
+        case .cubox:
+            guard let target = try? collectionConfigurationStore.load() else { return nil }
+            return target.folder ?? "默认收藏夹"
+        }
     }
 
     private var tickTickConnection: some View {

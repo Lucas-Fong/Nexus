@@ -2,35 +2,73 @@ import NotchUsageCore
 import SwiftUI
 
 struct DouyinCollectionSettingsView: View {
-    @Binding var enabled: Bool
+    private enum CredentialStatus: String {
+        case saved = "已保存凭证"
+        case missing = "待配置凭证"
+        case unsupportedRegion = "需更换地域"
+        case unreadable = "凭证读取失败"
+
+        var detail: String {
+            switch self {
+            case .unsupportedRegion: "Paraformer v2 需要千问 AI 平台或百炼北京地域的凭证。"
+            case .unreadable: "无法读取已保存的凭证。"
+            case .saved, .missing: rawValue
+            }
+        }
+    }
+
+    @Binding var routing: WorkspacePasteRouting
     @Binding var defaultMode: DouyinSpeechMode
+    let collectionEnabled: Bool
 
     private let store = DouyinSpeechConfigurationStore()
+    @State private var showsSettings = false
     @State private var serviceSettings: DouyinSpeechMode?
-    @State private var credentialStatus: String?
+    @State private var credentialStatus: CredentialStatus?
     @State private var pricePerMinute: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("抖音转录")
-                .font(.subheadline.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
+        let summary = WebCollectionOptionSummary(douyin: defaultMode, routing: routing, collectionEnabled: collectionEnabled)
+        let detail = if summary.active, let credentialStatus {
+            "\(summary.detail) · \(credentialStatus.rawValue)"
+        } else {
+            summary.detail
+        }
+        SettingsDetailRow(symbol: "waveform", title: "抖音转录", detail: detail,
+                          status: summary.status, active: summary.active) {
+            showsSettings = true
+        }
+        .disabled(!collectionEnabled)
+        .onAppear(perform: updateCredentialStatus)
+        .onChange(of: defaultMode) { _ in updateCredentialStatus() }
+        .sheet(isPresented: $showsSettings) {
+            SettingsDetailSheet(title: "抖音转录") {
+                transcriptionSettings.disabled(!collectionEnabled)
+            }
+        }
+    }
 
-            Toggle("通过粘贴转录抖音视频", isOn: $enabled)
-                .toggleStyle(.switch)
-            HStack(spacing: 8) {
-                Picker("默认转录服务", selection: $defaultMode) {
-                    ForEach(DouyinSpeechMode.allCases) { mode in Text(mode.title).tag(mode) }
-                }
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("douyin-default-speech-service")
-
-                if defaultMode.isCloud {
-                    Button("设置转录服务凭证…") { serviceSettings = defaultMode }
-                }
+    private var transcriptionSettings: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle(isOn: $routing.douyin) {
+                Text("通过粘贴转录抖音视频").frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .toggleStyle(.switch)
+            if routing.douyin && !routing.collection {
+                Text("请在「粘贴」中启用网页收藏，才能粘贴抖音链接。")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Divider()
+            Picker("默认转录服务", selection: $defaultMode) {
+                ForEach(DouyinSpeechMode.allCases) { mode in Text(mode.title).tag(mode) }
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("douyin-default-speech-service")
+            if defaultMode.isCloud {
+                Button("设置转录服务凭证…") { serviceSettings = defaultMode }
             }
             if let credentialStatus {
-                Text(credentialStatus).font(.caption).foregroundStyle(.secondary)
+                Text(credentialStatus.detail).font(.callout).foregroundStyle(.secondary)
             }
             if let pricePerMinute {
                 Text("按量标价 \(pricePerMinute)").font(.caption).foregroundStyle(.secondary)
@@ -46,8 +84,6 @@ struct DouyinCollectionSettingsView: View {
         .sheet(item: $serviceSettings, onDismiss: updateCredentialStatus) { mode in
             DouyinSpeechSettingsView(mode: mode, store: store)
         }
-        .onAppear(perform: updateCredentialStatus)
-        .onChange(of: defaultMode) { _ in updateCredentialStatus() }
     }
 
     private func updateCredentialStatus() {
@@ -60,13 +96,13 @@ struct DouyinCollectionSettingsView: View {
             let configuration = try store.load()
             pricePerMinute = defaultMode.pricePerMinute(in: configuration.qwenRegion)
             _ = try configuration.route(for: defaultMode)
-            credentialStatus = "已保存凭证"
+            credentialStatus = .saved
         } catch DouyinCloudSpeechError.paraformerRegionUnavailable {
-            credentialStatus = "Paraformer v2 需要千问 AI 平台或百炼北京地域的凭证。"
+            credentialStatus = .unsupportedRegion
         } catch DouyinCloudSpeechError.notConfigured {
-            credentialStatus = "待配置凭证"
+            credentialStatus = .missing
         } catch {
-            credentialStatus = "无法读取已保存的凭证。"
+            credentialStatus = .unreadable
         }
     }
 }

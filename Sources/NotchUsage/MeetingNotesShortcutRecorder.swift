@@ -21,6 +21,11 @@ struct MeetingNotesShortcutRecorder: NSViewRepresentable {
         bindCallback(to: nsView)
     }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: MeetingNotesShortcutRecorderControl,
+                      context: Context) -> CGSize? {
+        CGSize(width: min(proposal.width ?? 210, 210), height: 30)
+    }
+
     private func bindCallback(to control: MeetingNotesShortcutRecorderControl) {
         control.onShortcutCaptured = { candidate in
             DispatchQueue.main.async {
@@ -33,7 +38,23 @@ struct MeetingNotesShortcutRecorder: NSViewRepresentable {
 final class MeetingNotesShortcutRecorderControl: NSTextField {
     var onShortcutCaptured: ((NotionMeetingNotesShortcut) -> Void)?
     var displayedShortcut: NotionMeetingNotesShortcut = .default {
-        didSet { stringValue = displayedShortcut.displayName }
+        didSet {
+            setAccessibilityValue(displayedShortcut.displayName)
+            updateDisplay()
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        updateDisplay()
+    }
+
+    private func updateDisplay() {
+        let fullName = displayedShortcut.displayName
+        let textFont = font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let width = (fullName as NSString).size(withAttributes: [.font: textFont]).width
+        let value = width + 12 > bounds.width ? displayedShortcut.compactDisplayName : fullName
+        if stringValue != value { stringValue = value }
     }
 
     override var acceptsFirstResponder: Bool { true }

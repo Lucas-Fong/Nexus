@@ -49,8 +49,23 @@ struct SettingsRowDivider: View {
     var body: some View { Divider().padding(.leading, 60) }
 }
 
-struct SettingsControlRow<Control: View>: View {
+struct SettingsRowIcon: View {
     @Environment(\.workspaceAccent) private var accent
+    let symbol: String
+    var active = true
+
+    var body: some View {
+        let color = active ? accent : Color.secondary
+        Image(systemName: symbol)
+            .font(.system(size: 17, weight: .medium))
+            .foregroundStyle(color)
+            .frame(width: 32, height: 32)
+            .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+            .accessibilityHidden(true)
+    }
+}
+
+struct SettingsControlRow<Control: View>: View {
     let symbol: String
     let title: String
     let detail: String
@@ -59,13 +74,7 @@ struct SettingsControlRow<Control: View>: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            let color = active ? accent : Color.secondary
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(color)
-                .frame(width: 32, height: 32)
-                .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
-                .accessibilityHidden(true)
+            SettingsRowIcon(symbol: symbol, active: active)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).fontWeight(.medium)
                 Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1)
