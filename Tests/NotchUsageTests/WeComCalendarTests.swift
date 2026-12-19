@@ -671,6 +671,50 @@ enum WeComCalendarTests {
             TestCase.expectEqual(WorkspaceCalendarEvent.balancedForDisplay(local, visibleRows: 3), local)
         }
 
+        TestCase.run("未回复的企微邀请在可见行优先展示，已拒绝仍被隐藏") {
+            let now = Date(timeIntervalSince1970: 2_000_000_300)
+            func event(_ title: String, offset: TimeInterval, status: WorkspaceCalendarEvent.ParticipationStatus? = nil)
+                -> WorkspaceCalendarEvent {
+                WorkspaceCalendarEvent(title: title, start: now.addingTimeInterval(offset),
+                                       end: now.addingTimeInterval(offset + 600), isAllDay: false, url: nil,
+                                       participationStatus: status)
+            }
+            let local = [event("本地1", offset: 60), event("本地2", offset: 120)]
+            let invitations = [
+                event("已接受", offset: 180, status: .accepted),
+                event("未回复邀请", offset: 300, status: .needsAction),
+                event("已拒绝", offset: 360, status: .declined)
+            ]
+            let agenda = WorkspaceCalendarAgenda(eventsByProvider: [.local: local, .weCom: invitations],
+                                                 activeProviders: [.local, .weCom], now: now)
+            let rows = agenda.days.flatMap(\.events)
+            TestCase.expectEqual(rows.map(\.title), ["本地1", "本地2", "已接受", "未回复邀请"])
+            let displayed = WorkspaceCalendarEvent.balancedForDisplay(rows, visibleRows: 3)
+            TestCase.expectEqual(displayed.map(\.title), ["本地1", "未回复邀请", "本地2", "已接受"])
+        }
+
+        TestCase.run("企微日程只有明确拒绝才隐藏，未选、待回复、接受、待定都显示") {
+            let now = Date(timeIntervalSince1970: 2_000_000_400)
+            func event(_ title: String, offset: TimeInterval, status: WorkspaceCalendarEvent.ParticipationStatus?)
+                -> WorkspaceCalendarEvent {
+                WorkspaceCalendarEvent(title: title, start: now.addingTimeInterval(offset),
+                                       end: now.addingTimeInterval(offset + 600), isAllDay: false, url: nil,
+                                       participationStatus: status)
+            }
+            let events = [
+                event("未选择", offset: 60, status: nil),
+                event("待回复", offset: 120, status: .needsAction),
+                event("已接受", offset: 180, status: .accepted),
+                event("待定", offset: 240, status: .tentative),
+                event("已拒绝", offset: 300, status: .declined)
+            ]
+            TestCase.expectEqual(events.map(\.isVisibleInWorkspaceAgenda), [true, true, true, true, false])
+            let agenda = WorkspaceCalendarAgenda(eventsByProvider: [.weCom: events],
+                                                 activeProviders: [.weCom], now: now)
+            TestCase.expectEqual(agenda.days.flatMap(\.events).map(\.title),
+                                 ["未选择", "待回复", "已接受", "待定"])
+        }
+
         TestCase.run("工作台按开始时间列出未结束的日程，合并完全重复的记录") {
             let now = Date(timeIntervalSinceReferenceDate: 10_000)
             func event(_ title: String, starts: TimeInterval, ends: TimeInterval) -> WorkspaceCalendarEvent {

@@ -94,7 +94,7 @@ public struct WorkspaceCalendarAgenda: Sendable {
     public init(events: [WorkspaceCalendarEvent], now: Date = .now, calendar: Calendar = .current) {
         let today = calendar.startOfDay(for: now)
         let upcoming = WorkspaceCalendarEvent.upcoming(in: events, now: now)
-            .filter { $0.participationStatus != .declined }
+            .filter(\.isVisibleInWorkspaceAgenda)
         let grouped = Dictionary(grouping: upcoming) { event in
             // A meeting that began earlier still belongs to today while it is in progress.
             calendar.startOfDay(for: max(event.start, now))
@@ -186,6 +186,12 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
             < (rhs.calendarName ?? "", rhs.sourceProvider?.rawValue ?? "", rhs.calDAVSourceID ?? "")
     }
 
+    /// Every event the user has not explicitly declined stays visible: no response,
+    /// a pending invitation, accepted and tentative are all included.
+    public var isVisibleInWorkspaceAgenda: Bool {
+        participationStatus != .declined
+    }
+
     public static func next(in events: [Self], now: Date = .now) -> Self? {
         let remaining = events.filter { $0.end > now || $0.start >= now }
         return remaining.filter { !$0.isAllDay }.min(by: ordered) ?? remaining.min(by: ordered)
@@ -202,7 +208,19 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         guard visibleRows > 0, events.count > visibleRows else { return events }
         var buckets: [WorkspaceCalendarProvider?: [Self]] = [:]
         for event in events { buckets[event.sourceProvider, default: []].append(event) }
-        guard buckets.count > 1 else { return events }
+        // An invitation the user has not answered yet must stay reachable near the top
+        // instead of being buried under later rows once the viewport scrolls.
+        for key in buckets.keys {
+            buckets[key]?.sort { lhs, rhs in
+                let lhsPending = lhs.participationStatus == .needsAction
+                let rhsPending = rhs.participationStatus == .needsAction
+                if lhsPending != rhsPending { return lhsPending }
+                return ordered(lhs, rhs)
+            }
+        }
+        guard buckets.count > 1 else {
+            return buckets.values.first ?? events
+        }
         let keys = buckets.keys.sorted { ($0?.rawValue ?? "") < ($1?.rawValue ?? "") }
         var result: [Self] = []
         while result.count < events.count {
