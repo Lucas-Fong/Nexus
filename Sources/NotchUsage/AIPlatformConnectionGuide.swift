@@ -4,7 +4,9 @@ import SwiftUI
 
 struct AIPlatformConnectionGuide: View {
     let platform: PopupWorkspaceSettingsSection
+    @Environment(\.workspaceAccent) private var accent
     @State private var expanded = false
+    @State private var hovering = false
 
     var body: some View {
         if platform.sidebarGroup == .aiPlatforms {
@@ -23,13 +25,37 @@ struct AIPlatformConnectionGuide: View {
     }
 
     private var disclosure: some View {
-        DisclosureGroup("连接指引", isExpanded: $expanded) {
-            VStack(alignment: .leading, spacing: 8) {
-                instructions
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("连接指引")
+                    Spacer(minLength: 8)
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                .padding(.vertical, 6)
+                .background(hovering ? accent.opacity(0.06) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
             }
-            .font(.callout)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 8)
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .accessibilityLabel("连接指引")
+            .accessibilityValue(expanded ? "已展开" : "已折叠")
+            .accessibilityHint("展开或折叠安装与授权步骤")
+            .help("展开或折叠连接指引")
+
+            if expanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    instructions
+                }
+                .font(.callout)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 8)
+            }
         }
     }
 
@@ -43,16 +69,16 @@ struct AIPlatformConnectionGuide: View {
             TerminalCommand(command: "codex login")
             Text("回到 Nexus，开启「在工作台显示 Codex」，点击「测试并刷新」。")
             GuideLinks {
-                Link("下载 Node.js", destination: URL(string: "https://nodejs.org/en/download")!)
-                Link("Codex CLI 安装说明", destination: URL(string: "https://learn.chatgpt.com/docs/codex/cli")!)
+                GuideLink(title: "下载 Node.js", destination: URL(string: "https://nodejs.org/en/download")!)
+                GuideLink(title: "Codex CLI 安装说明", destination: URL(string: "https://learn.chatgpt.com/docs/codex/cli")!)
             }
         case .sharedModel:
             Text("在服务商后台获取 API Key，选择对应服务并粘贴到「Key / Token」。")
             Text("使用自定义服务时，填写服务商的 API 基础地址。接口需兼容 OpenAI 的模型列表和 Chat Completions。")
             Text("点击「获取模型」，从列表选择用于识别待办的模型。测试连接后点击「保存」。")
-            HStack(spacing: 16) {
-                Link("获取 DeepSeek API Key", destination: URL(string: "https://platform.deepseek.com/api_keys")!)
-                Link("获取 OpenAI API Key", destination: URL(string: "https://platform.openai.com/api-keys")!)
+            GuideLinks {
+                GuideLink(title: "获取 DeepSeek API Key", destination: URL(string: "https://platform.deepseek.com/api_keys")!)
+                GuideLink(title: "获取 OpenAI API Key", destination: URL(string: "https://platform.openai.com/api-keys")!)
             }
         case .workBuddy:
             Text("需要本机 codebuddy 命令。已有 WorkBuddy 桌面版可先点「测试并刷新」，Nexus 也会查找其自带的 CLI。")
@@ -62,8 +88,8 @@ struct AIPlatformConnectionGuide: View {
             TerminalCommand(command: "codebuddy")
             Text("登录后回到 Nexus，点击「测试并刷新」检查 CLI，再开启工作台对话。")
             GuideLinks {
-                Link("下载 Node.js", destination: URL(string: "https://nodejs.org/en/download")!)
-                Link("CodeBuddy CLI 安装与登录", destination: URL(string: "https://www.codebuddy.cn/docs/cli/quickstart")!)
+                GuideLink(title: "下载 Node.js", destination: URL(string: "https://nodejs.org/en/download")!)
+                GuideLink(title: "CodeBuddy CLI 安装与登录", destination: URL(string: "https://www.codebuddy.cn/docs/cli/quickstart")!)
             }
         case .muse:
             Text("先安装 uv，再在 macOS「终端」安装社区版 Muse CLI。")
@@ -72,9 +98,9 @@ struct AIPlatformConnectionGuide: View {
             TerminalCommand(command: "muse-cli auth export")
             Text("回到 Nexus，点击「连接 Muse CLI」。网页会话失效时，重新登录并授权。")
             GuideLinks {
-                Link("安装 uv", destination: URL(string: "https://docs.astral.sh/uv/getting-started/installation/")!)
-                Link("打开 Muse", destination: URL(string: "https://muse.ai/")!)
-                Link("Muse CLI 授权说明", destination: URL(string: "https://pypi.org/project/muse-cli/0.3.16/#log-in-once")!)
+                GuideLink(title: "安装 uv", destination: URL(string: "https://docs.astral.sh/uv/getting-started/installation/")!)
+                GuideLink(title: "打开 Muse", destination: URL(string: "https://muse.ai/")!)
+                GuideLink(title: "Muse CLI 授权说明", destination: URL(string: "https://pypi.org/project/muse-cli/0.3.16/#log-in-once")!)
             }
         case .dsh:
             Text("安装 DeepSeek Harness 桌面版，在 Harness 的模型设置中配置官方 API 通道。")
@@ -82,8 +108,8 @@ struct AIPlatformConnectionGuide: View {
             TerminalCommand(command: "dsh --version")
             Text("如需指定 CLI 路径、工作目录或 API Key，在「运行设置」中打开对应项目，修改并保存，再点「测试连接」。测试会发送一条消息。")
             GuideLinks {
-                Link("下载 DeepSeek Harness", destination: URL(string: "https://deepseek.com/en/harness/")!)
-                Link("获取 DeepSeek API Key", destination: URL(string: "https://platform.deepseek.com/api_keys")!)
+                GuideLink(title: "下载 DeepSeek Harness", destination: URL(string: "https://deepseek.com/en/harness/")!)
+                GuideLink(title: "获取 DeepSeek API Key", destination: URL(string: "https://platform.deepseek.com/api_keys")!)
             }
         case .navi:
             Text("从团队的 Navi 分发渠道安装 macOS 桌面版。打开并登录 Navi，保持聊天主窗口打开。")
@@ -103,6 +129,28 @@ private struct GuideLinks<Content: View>: View {
             HStack(spacing: 16) { content }
             VStack(alignment: .leading, spacing: 8) { content }
         }
+    }
+}
+
+private struct GuideLink: View {
+    @Environment(\.openURL) private var openURL
+    let title: String
+    let destination: URL
+
+    var body: some View {
+        Button { openURL(destination) } label: {
+            Text(title)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .font(.callout)
+        .foregroundStyle(Color.accentColor)
+        .help(destination.absoluteString)
+        .accessibilityLabel(title)
+        .accessibilityHint("在浏览器中打开")
     }
 }
 
