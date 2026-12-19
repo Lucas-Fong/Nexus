@@ -51,6 +51,12 @@ struct CalendarSelectionList: View {
                             }
                         )) {
                             HStack(spacing: 12) {
+                                if let color = Color(calendarColor: item.color) {
+                                    Circle()
+                                        .fill(color)
+                                        .frame(width: 8, height: 8)
+                                        .accessibilityHidden(true)
+                                }
                                 Text(item.title)
                                 if item.isReadOnly {
                                     Text("只读").font(.caption).foregroundStyle(.secondary).fixedSize()

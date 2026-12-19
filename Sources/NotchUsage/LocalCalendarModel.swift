@@ -63,9 +63,11 @@ final class LocalCalendarModel: ObservableObject {
     func loadSources() {
         refreshAuthorization()
         guard allowsSourceDiscovery, canRead else { return }
-        let available = store.calendars(for: .event).map {
-            LocalCalendarSource(id: $0.calendarIdentifier, calendarTitle: $0.title,
-                                accountTitle: $0.source.title, allowsContentModifications: $0.allowsContentModifications)
+        let available = store.calendars(for: .event).map { calendar in
+            LocalCalendarSource(id: calendar.calendarIdentifier, calendarTitle: calendar.title,
+                                accountTitle: calendar.source.title,
+                                allowsContentModifications: calendar.allowsContentModifications,
+                                color: Self.calendarColor(for: calendar))
         }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         if available != sources { sources = available }
     }
@@ -171,7 +173,21 @@ final class LocalCalendarModel: ObservableObject {
         return WorkspaceCalendarEvent(title: event.title ?? "", start: start, end: end,
                                       isAllDay: event.isAllDay, url: event.url, location: event.location, notes: event.notes,
                                       calendarName: event.calendar.title, calendarItemID: event.calendarItemIdentifier,
-                                      attendees: attendees)
+                                      attendees: attendees, calendarColor: Self.calendarColor(for: event.calendar))
+    }
+
+    /// EventKit hands out extended-range CGColors (often Display P3); normalize to sRGB RGBA.
+    private static func calendarColor(for calendar: EKCalendar?) -> CalendarColor? {
+        guard let cgColor = calendar?.cgColor else { return nil }
+        let converted = CGColorSpace(name: CGColorSpace.sRGB)
+            .flatMap { cgColor.converted(to: $0, intent: .defaultIntent, options: nil) } ?? cgColor
+        guard let components = converted.components else { return nil }
+        if components.count == 2 {
+            return CalendarColor(red: components[0], green: components[0], blue: components[0], alpha: components[1])
+        }
+        guard components.count >= 3 else { return nil }
+        return CalendarColor(red: components[0], green: components[1], blue: components[2],
+                             alpha: components.count > 3 ? components[3] : 1)
     }
 
     func refreshAuthorization() {

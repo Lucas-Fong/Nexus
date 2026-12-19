@@ -224,5 +224,45 @@ enum LocalCalendarEventCreationTests {
             TestCase.expectEqual(stored.count, 3)
             TestCase.expectEqual(refreshes, [["企微", "明天"], ["企微", "明天"], ["今天", "企微", "明天"]])
         }
+
+        TestCase.run("日历颜色解析、越界归一与缺省兜底") {
+            let green = CalendarColor(red: 0, green: 0.6, blue: 0.2)
+            TestCase.expectEqual(green.hex, "009933FF")
+            TestCase.expectEqual(CalendarColor.parse(hex: "#009933")?.hex, "009933FF")
+            TestCase.expectEqual(CalendarColor.parse(hex: "00993380")?.alpha, 128.0 / 255.0)
+            TestCase.expectNil(CalendarColor.parse(hex: nil))
+            TestCase.expectNil(CalendarColor.parse(hex: "00993"))
+            TestCase.expectNil(CalendarColor.parse(hex: "GG9933FF"))
+            TestCase.expectEqual(CalendarColor(red: 2, green: -1, blue: .nan, alpha: 3).hex, "FF0000FF")
+            TestCase.expectNil(readOnly.selectionItem.color)
+            let colored = LocalCalendarSource(id: "green", calendarTitle: "立碑", accountTitle: "",
+                                              allowsContentModifications: true, color: green)
+            TestCase.expectEqual(colored.selectionItem.color, green)
+        }
+
+        TestCase.run("事件颜色写入、旧缓存兼容与多日历区分") {
+            let start = Date(timeIntervalSince1970: 1_800_000_000)
+            let green = CalendarColor(red: 0, green: 0.6, blue: 0.2)
+            let blue = CalendarColor(red: 0, green: 0, blue: 1)
+            let colored = WorkspaceCalendarEvent(title: "立碑", start: start, end: start.addingTimeInterval(3_600),
+                                                 isAllDay: false, url: nil, calendarName: "立碑",
+                                                 calendarColor: green)
+            let other = WorkspaceCalendarEvent(title: "会议", start: start.addingTimeInterval(60),
+                                               end: start.addingTimeInterval(3_660), isAllDay: false, url: nil,
+                                               calendarName: "其他", calendarColor: blue)
+            let plain = WorkspaceCalendarEvent(title: "无来源颜色", start: start, end: start.addingTimeInterval(600),
+                                               isAllDay: false, url: nil)
+            let data = try JSONEncoder().encode(colored)
+            var fields = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+            fields.removeValue(forKey: "calendarColor")
+            let legacy = try JSONDecoder().decode(WorkspaceCalendarEvent.self,
+                                                  from: JSONSerialization.data(withJSONObject: fields))
+            TestCase.expectNil(legacy.calendarColor)
+            TestCase.expectEqual(legacy.title, "立碑")
+            TestCase.expectEqual(try JSONDecoder().decode(WorkspaceCalendarEvent.self, from: data).calendarColor, green)
+            TestCase.expectEqual(colored.calendarColor == other.calendarColor, false)
+            TestCase.expectNil(plain.calendarColor)
+            TestCase.expectEqual(WorkspaceCalendarEvent.ordered(colored, other), true)
+        }
     }
 }

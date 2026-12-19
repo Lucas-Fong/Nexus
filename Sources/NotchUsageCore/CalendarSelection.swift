@@ -7,12 +7,15 @@ package struct CalendarSelection {
         package let title: String
         package let account: String
         package let isReadOnly: Bool
+        package let color: CalendarColor?
 
-        package init(id: String, title: String, account: String = "", isReadOnly: Bool = false) {
+        package init(id: String, title: String, account: String = "", isReadOnly: Bool = false,
+                     color: CalendarColor? = nil) {
             self.id = id
             self.title = title
             self.account = account
             self.isReadOnly = isReadOnly
+            self.color = color
         }
     }
 

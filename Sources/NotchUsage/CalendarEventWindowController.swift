@@ -163,7 +163,7 @@ private struct CalendarEventDetails: View {
         VStack(alignment: .leading, spacing: 7) {
             Label(event.calendarName ?? provider.title, systemImage: "calendar")
                 .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color(calendarColor: event.calendarColor) ?? Color.secondary)
             Text(event.title)
                 .font(.system(size: 24, weight: .semibold))
                 .fixedSize(horizontal: false, vertical: true)

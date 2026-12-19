@@ -6,18 +6,21 @@ package struct LocalCalendarSource: Identifiable, Equatable {
     package let calendarTitle: String
     package let accountTitle: String
     package let allowsContentModifications: Bool
+    package let color: CalendarColor?
 
-    package init(id: String, calendarTitle: String, accountTitle: String, allowsContentModifications: Bool) {
+    package init(id: String, calendarTitle: String, accountTitle: String, allowsContentModifications: Bool,
+                 color: CalendarColor? = nil) {
         self.id = id
         self.calendarTitle = calendarTitle
         self.accountTitle = accountTitle
         self.allowsContentModifications = allowsContentModifications
+        self.color = color
     }
 
     package var title: String { accountTitle.isEmpty ? calendarTitle : "\(calendarTitle) · \(accountTitle)" }
 
     package var selectionItem: CalendarSelection.Item {
-        .init(id: id, title: calendarTitle, account: accountTitle, isReadOnly: !allowsContentModifications)
+        .init(id: id, title: calendarTitle, account: accountTitle, isReadOnly: !allowsContentModifications, color: color)
     }
 }
 

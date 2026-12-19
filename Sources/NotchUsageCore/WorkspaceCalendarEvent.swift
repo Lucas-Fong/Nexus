@@ -1,5 +1,57 @@
 import Foundation
 
+/// A calendar's display color, kept as plain RGBA so it can travel through the existing
+/// Codable/Hashable event model without depending on EventKit or SwiftUI.
+public struct CalendarColor: Hashable, Codable, Sendable {
+    public let red: Double
+    public let green: Double
+    public let blue: Double
+    public let alpha: Double
+
+    public init(red: Double, green: Double, blue: Double, alpha: Double = 1) {
+        func clamp(_ value: Double) -> Double {
+            guard value.isFinite else { return 0 }
+            return min(1, max(0, value))
+        }
+        self.red = clamp(red)
+        self.green = clamp(green)
+        self.blue = clamp(blue)
+        self.alpha = clamp(alpha)
+    }
+
+    /// Eight-digit RRGGBBAA form; alpha is retained because system calendars can be translucent.
+    public var hex: String {
+        let digits = Array("0123456789ABCDEF")
+        func byte(_ value: Double) -> String {
+            let component = Int((value * 255).rounded())
+            return String([digits[component >> 4], digits[component & 0xF]])
+        }
+        return byte(red) + byte(green) + byte(blue) + byte(alpha)
+    }
+
+    public static func parse(hex: String?) -> CalendarColor? {
+        guard let hex else { return nil }
+        let cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "#", with: "")
+            .uppercased()
+        let digits: String
+        switch cleaned.count {
+        case 6: digits = cleaned + "FF"
+        case 8: digits = cleaned
+        default: return nil
+        }
+        var components: [Double] = []
+        var index = digits.startIndex
+        while index < digits.endIndex {
+            let end = digits.index(index, offsetBy: 2)
+            guard let byte = UInt8(String(digits[index..<end]), radix: 16) else { return nil }
+            components.append(Double(byte) / 255)
+            index = end
+        }
+        return CalendarColor(red: components[0], green: components[1], blue: components[2], alpha: components[3])
+    }
+}
+
 public enum WorkspaceCalendarProvider: String, CaseIterable, Identifiable, Codable, Sendable {
     case local
     case weCom
@@ -90,6 +142,7 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
     public let notes: String?
     public package(set) var calendarName: String?
     public let calendarItemID: String?
+    public let calendarColor: CalendarColor?
     public let attendees: [String]
     public package(set) var participationStatus: ParticipationStatus?
     package private(set) var calDAVInvitation: CalDAVInvitation?
@@ -99,7 +152,7 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
     public init(
         title: String, start: Date, end: Date, isAllDay: Bool, url: URL?,
         location: String? = nil, notes: String? = nil, calendarName: String? = nil, calendarItemID: String? = nil,
-        attendees: [String] = [], participationStatus: ParticipationStatus? = nil
+        attendees: [String] = [], participationStatus: ParticipationStatus? = nil, calendarColor: CalendarColor? = nil
     ) {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         self.title = name.isEmpty ? "未命名日程" : name
@@ -111,6 +164,7 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         self.notes = Self.nonempty(notes)
         self.calendarName = Self.nonempty(calendarName)
         self.calendarItemID = Self.nonempty(calendarItemID)
+        self.calendarColor = calendarColor
         var seen = Set<String>()
         self.attendees = attendees.compactMap(Self.nonempty).filter { seen.insert($0).inserted }
         self.participationStatus = participationStatus
@@ -191,7 +245,8 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
                 let allDayEnd = event.isAllDay ? recurrenceCalendar.date(byAdding: .day, value: dayCount, to: start) : nil
                 var occurrence = Self(title: event.title, start: start, end: allDayEnd ?? start.addingTimeInterval(duration),
                                       isAllDay: event.isAllDay, url: event.url, location: event.location, notes: event.notes,
-                                      attendees: event.attendees, participationStatus: event.participationStatus)
+                                      attendees: event.attendees, participationStatus: event.participationStatus,
+                                      calendarColor: event.calendarColor)
                 occurrence.calDAVInvitation = event.calDAVInvitation
                 return occurrence
             }

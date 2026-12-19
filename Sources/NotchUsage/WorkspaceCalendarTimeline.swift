@@ -13,6 +13,8 @@ struct WorkspaceCalendarTimeline: View {
     private let trackWidth: CGFloat = 8
     private let dateWidth: CGFloat = 44
     private let columnSpacing: CGFloat = 6
+    private let rowSpacing: CGFloat = 10
+    private let colorBarWidth: CGFloat = 3
 
     var body: some View {
         if agenda.count > NotchCardLayout.maximumVisibleCalendarRows {
@@ -91,8 +93,13 @@ struct WorkspaceCalendarTimeline: View {
         }
         let subtitle = subtitleParts.joined(separator: " · ")
         let date = day.isToday ? "今天" : day.date.formatted(.dateTime.month().day().weekday(.wide))
+        let eventColor = Color(calendarColor: event.calendarColor) ?? workspaceAccent
         return Button { onOpenEvent(event) } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: rowSpacing) {
+                Capsule()
+                    .fill(eventColor)
+                    .frame(width: colorBarWidth, height: rowHeight - 16)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(event.title)
                         .font(.system(size: fontSize.points(13), weight: day.isToday ? .medium : .regular))
@@ -108,7 +115,8 @@ struct WorkspaceCalendarTimeline: View {
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
-            .padding(.leading, trackWidth + dateWidth + columnSpacing * 2)
+            // Reserve the bar plus its spacing so the text keeps its original alignment.
+            .padding(.leading, trackWidth + dateWidth + columnSpacing * 2 - colorBarWidth - rowSpacing)
             .padding(.trailing, 8)
             .frame(height: rowHeight)
             .contentShape(Rectangle())

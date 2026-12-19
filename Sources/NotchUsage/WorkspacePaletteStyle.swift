@@ -66,6 +66,15 @@ extension View {
     }
 }
 
+extension Color {
+    /// Nil means the provider has no calendar color; callers fall back to the workspace accent.
+    init?(calendarColor: CalendarColor?) {
+        guard let calendarColor else { return nil }
+        self.init(.sRGB, red: calendarColor.red, green: calendarColor.green,
+                  blue: calendarColor.blue, opacity: calendarColor.alpha)
+    }
+}
+
 private extension Color {
     init(workspaceRGB rgb: UInt32) {
         self.init(
