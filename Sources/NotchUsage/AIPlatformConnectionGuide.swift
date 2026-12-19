@@ -10,9 +10,7 @@ struct AIPlatformConnectionGuide: View {
 
     var body: some View {
         if platform.sidebarGroup == .aiPlatforms {
-            disclosure
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
+            guideContent
                 .background(.background, in: RoundedRectangle(cornerRadius: 12))
                 .overlay {
                     RoundedRectangle(cornerRadius: 12)
@@ -20,43 +18,53 @@ struct AIPlatformConnectionGuide: View {
                         .allowsHitTesting(false)
                 }
         } else {
-            GroupBox { disclosure.padding(.vertical, 4) }
+            GroupBox { guideContent }
         }
     }
 
-    private var disclosure: some View {
+    private var guideContent: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    Text("连接指引")
-                    Spacer(minLength: 8)
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                }
-                .padding(.vertical, 6)
-                .background(hovering ? accent.opacity(0.06) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { hovering = $0 }
-            .accessibilityLabel("连接指引")
-            .accessibilityValue(expanded ? "已展开" : "已折叠")
-            .accessibilityHint("展开或折叠安装与授权步骤")
-            .help("展开或折叠连接指引")
-
+            headerButton
             if expanded {
                 VStack(alignment: .leading, spacing: 8) {
                     instructions
                 }
                 .font(.callout)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 8)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 14)
             }
         }
+    }
+
+    private var headerButton: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() }
+        } label: {
+            HStack(spacing: 12) {
+                SettingsRowIcon(symbol: "book.closed", active: false)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("连接指引").fontWeight(.medium)
+                    Text("安装与授权步骤")
+                        .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background(hovering ? accent.opacity(0.06) : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityLabel("连接指引")
+        .accessibilityValue(expanded ? "已展开" : "已折叠")
+        .accessibilityHint("展开或折叠安装与授权步骤")
+        .help("展开或折叠连接指引")
     }
 
     @ViewBuilder
