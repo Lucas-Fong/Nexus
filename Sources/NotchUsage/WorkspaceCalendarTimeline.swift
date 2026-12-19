@@ -31,7 +31,9 @@ struct WorkspaceCalendarTimeline: View {
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(agenda.days) { day in
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(day.events, id: \.self) { event in
+                    ForEach(WorkspaceCalendarEvent.balancedForDisplay(day.events,
+                                                                       visibleRows: NotchCardLayout.maximumVisibleCalendarRows),
+                            id: \.self) { event in
                         eventRow(event, day: day)
                     }
                 }

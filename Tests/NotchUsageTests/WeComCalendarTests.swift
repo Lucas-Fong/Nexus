@@ -634,6 +634,43 @@ enum WeComCalendarTests {
             TestCase.expectEqual(emptyLocal.days.flatMap(\.events).map(\.sourceProvider), [.weCom])
         }
 
+        TestCase.run("企微日程无系统颜色时仍进入工作台并保留来源") {
+            let now = Date(timeIntervalSince1970: 2_000_000_100)
+            let start = now.addingTimeInterval(300)
+            let weComEvent = WorkspaceCalendarEvent(title: "企微周会", start: start,
+                                                    end: start.addingTimeInterval(1_800), isAllDay: false,
+                                                    url: nil, calendarName: "企微日历")
+            TestCase.expectNil(weComEvent.calendarColor)
+            let merged = WeComCalendarAgendaSnapshot.mergedEvents(
+                from: ["primary": [weComEvent]], selected: ["primary"],
+                sources: [WeComCalendarSource(id: "primary", title: "企微日历")], now: now)
+            TestCase.expectEqual(merged.map(\.title), ["企微周会"])
+            TestCase.expectEqual(merged.first?.calendarName, "企微日历")
+            let agenda = WorkspaceCalendarAgenda(eventsByProvider: [.weCom: merged],
+                                                 activeProviders: [.weCom], now: now)
+            let rows = agenda.days.flatMap(\.events)
+            TestCase.expectEqual(rows.map(\.title), ["企微周会"])
+            TestCase.expectEqual(rows.map(\.sourceProvider), [.weCom])
+            TestCase.expectNil(rows.first?.calendarColor)
+        }
+
+        TestCase.run("多来源日程在可见行内轮流展示，企微不会被本地挤到滚动区外") {
+            let now = Date(timeIntervalSince1970: 2_000_000_200)
+            func event(_ title: String, offset: TimeInterval) -> WorkspaceCalendarEvent {
+                WorkspaceCalendarEvent(title: title, start: now.addingTimeInterval(offset),
+                                       end: now.addingTimeInterval(offset + 600), isAllDay: false, url: nil)
+            }
+            let local = [event("本地1", offset: 60), event("本地2", offset: 120), event("本地3", offset: 180)]
+            let weCom = event("企微", offset: 240)
+            let agenda = WorkspaceCalendarAgenda(eventsByProvider: [.local: local, .weCom: [weCom]],
+                                                 activeProviders: [.local, .weCom], now: now)
+            let dayEvents = agenda.days[0].events
+            TestCase.expectEqual(dayEvents.map(\.title), ["本地1", "本地2", "本地3", "企微"])
+            let displayed = WorkspaceCalendarEvent.balancedForDisplay(dayEvents, visibleRows: 3)
+            TestCase.expectEqual(displayed.map(\.title), ["本地1", "企微", "本地2", "本地3"])
+            TestCase.expectEqual(WorkspaceCalendarEvent.balancedForDisplay(local, visibleRows: 3), local)
+        }
+
         TestCase.run("工作台按开始时间列出未结束的日程，合并完全重复的记录") {
             let now = Date(timeIntervalSinceReferenceDate: 10_000)
             func event(_ title: String, starts: TimeInterval, ends: TimeInterval) -> WorkspaceCalendarEvent {

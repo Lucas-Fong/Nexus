@@ -195,6 +195,29 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         Set(events.filter { $0.end > now || $0.start >= now }).sorted(by: ordered)
     }
 
+    /// Spread providers across the first visible rows: a busy local calendar must not
+    /// push another enabled provider entirely below the popup's scroll viewport.
+    /// Ordering within each provider stays chronological.
+    public static func balancedForDisplay(_ events: [Self], visibleRows: Int) -> [Self] {
+        guard visibleRows > 0, events.count > visibleRows else { return events }
+        var buckets: [WorkspaceCalendarProvider?: [Self]] = [:]
+        for event in events { buckets[event.sourceProvider, default: []].append(event) }
+        guard buckets.count > 1 else { return events }
+        let keys = buckets.keys.sorted { ($0?.rawValue ?? "") < ($1?.rawValue ?? "") }
+        var result: [Self] = []
+        while result.count < events.count {
+            var added = false
+            for key in keys {
+                guard var bucket = buckets[key], !bucket.isEmpty else { continue }
+                result.append(bucket.removeFirst())
+                buckets[key] = bucket
+                added = true
+            }
+            if !added { break }
+        }
+        return result
+    }
+
     public func matchingLocalCalendarItemID(in events: [Self]) -> String? {
         let identifiers = Set(events.compactMap { event -> String? in
             guard event.title == title, event.start == start, event.end == end, event.isAllDay == isAllDay else { return nil }
