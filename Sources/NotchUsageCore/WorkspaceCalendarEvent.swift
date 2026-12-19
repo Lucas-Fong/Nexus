@@ -218,6 +218,78 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         return result
     }
 
+    // Color is derived display data from EventKit. Keep persistence and equality
+    // identical to the pre-color model so cached WeCom snapshots and dedup are unaffected.
+    private enum CodingKeys: String, CodingKey {
+        case title, start, end, isAllDay, url, location, notes, calendarName, calendarItemID
+        case attendees, participationStatus, calDAVInvitation, calDAVSourceID, sourceProvider
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            title: try values.decode(String.self, forKey: .title),
+            start: try values.decode(Date.self, forKey: .start),
+            end: try values.decode(Date.self, forKey: .end),
+            isAllDay: try values.decode(Bool.self, forKey: .isAllDay),
+            url: try values.decodeIfPresent(URL.self, forKey: .url),
+            location: try values.decodeIfPresent(String.self, forKey: .location),
+            notes: try values.decodeIfPresent(String.self, forKey: .notes),
+            calendarName: try values.decodeIfPresent(String.self, forKey: .calendarName),
+            calendarItemID: try values.decodeIfPresent(String.self, forKey: .calendarItemID),
+            attendees: try values.decodeIfPresent([String].self, forKey: .attendees) ?? [],
+            participationStatus: try values.decodeIfPresent(ParticipationStatus.self, forKey: .participationStatus)
+        )
+        calDAVInvitation = try values.decodeIfPresent(CalDAVInvitation.self, forKey: .calDAVInvitation)
+        calDAVSourceID = try values.decodeIfPresent(String.self, forKey: .calDAVSourceID)
+        sourceProvider = try values.decodeIfPresent(WorkspaceCalendarProvider.self, forKey: .sourceProvider)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(title, forKey: .title)
+        try container.encode(start, forKey: .start)
+        try container.encode(end, forKey: .end)
+        try container.encode(isAllDay, forKey: .isAllDay)
+        try container.encodeIfPresent(url, forKey: .url)
+        try container.encodeIfPresent(location, forKey: .location)
+        try container.encodeIfPresent(notes, forKey: .notes)
+        try container.encodeIfPresent(calendarName, forKey: .calendarName)
+        try container.encodeIfPresent(calendarItemID, forKey: .calendarItemID)
+        try container.encode(attendees, forKey: .attendees)
+        try container.encodeIfPresent(participationStatus, forKey: .participationStatus)
+        try container.encodeIfPresent(calDAVInvitation, forKey: .calDAVInvitation)
+        try container.encodeIfPresent(calDAVSourceID, forKey: .calDAVSourceID)
+        try container.encodeIfPresent(sourceProvider, forKey: .sourceProvider)
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.title == rhs.title && lhs.start == rhs.start && lhs.end == rhs.end
+            && lhs.isAllDay == rhs.isAllDay && lhs.url == rhs.url
+            && lhs.location == rhs.location && lhs.notes == rhs.notes
+            && lhs.calendarName == rhs.calendarName && lhs.calendarItemID == rhs.calendarItemID
+            && lhs.attendees == rhs.attendees && lhs.participationStatus == rhs.participationStatus
+            && lhs.calDAVInvitation == rhs.calDAVInvitation && lhs.calDAVSourceID == rhs.calDAVSourceID
+            && lhs.sourceProvider == rhs.sourceProvider
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(title)
+        hasher.combine(start)
+        hasher.combine(end)
+        hasher.combine(isAllDay)
+        hasher.combine(url)
+        hasher.combine(location)
+        hasher.combine(notes)
+        hasher.combine(calendarName)
+        hasher.combine(calendarItemID)
+        hasher.combine(attendees)
+        hasher.combine(participationStatus)
+        hasher.combine(calDAVInvitation)
+        hasher.combine(calDAVSourceID)
+        hasher.combine(sourceProvider)
+    }
+
     public func matchingLocalCalendarItemID(in events: [Self]) -> String? {
         let identifiers = Set(events.compactMap { event -> String? in
             guard event.title == title, event.start == start, event.end == end, event.isAllDay == isAllDay else { return nil }

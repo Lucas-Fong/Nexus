@@ -259,7 +259,14 @@ enum LocalCalendarEventCreationTests {
                                                   from: JSONSerialization.data(withJSONObject: fields))
             TestCase.expectNil(legacy.calendarColor)
             TestCase.expectEqual(legacy.title, "立碑")
-            TestCase.expectEqual(try JSONDecoder().decode(WorkspaceCalendarEvent.self, from: data).calendarColor, green)
+            let decoded = try JSONDecoder().decode(WorkspaceCalendarEvent.self, from: data)
+            TestCase.expectEqual(decoded.title, "立碑")
+            TestCase.expectNil(decoded.calendarColor)
+            TestCase.expectEqual(colored.calendarColor, green)
+            TestCase.expectEqual(WorkspaceCalendarEvent(title: colored.title, start: colored.start,
+                                                        end: colored.end, isAllDay: false, url: nil,
+                                                        calendarName: colored.calendarName,
+                                                        calendarColor: blue) == colored, true)
             TestCase.expectEqual(colored.calendarColor == other.calendarColor, false)
             TestCase.expectNil(plain.calendarColor)
             TestCase.expectEqual(WorkspaceCalendarEvent.ordered(colored, other), true)
