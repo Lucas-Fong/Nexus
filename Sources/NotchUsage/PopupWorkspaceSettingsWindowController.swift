@@ -36,38 +36,7 @@ enum TickTickConnectionState: Equatable {
     }
 }
 
-enum WorkBuddyConnectionState: Equatable {
-    case unchecked
-    case checking
-    case available(String)
-    case unavailable(String)
-
-    var title: String {
-        switch self {
-        case .unchecked:
-            "尚未检测"
-        case .checking:
-            "正在测试"
-        case .available:
-            "CLI 可用"
-        case .unavailable:
-            "暂时无法检测"
-        }
-    }
-
-    var detail: String {
-        switch self {
-        case .unchecked:
-            "尚未检测本机 CodeBuddy CLI。"
-        case .checking:
-            "正在执行只读的 CLI 版本检测。"
-        case let .available(version):
-            "检测到 CodeBuddy CLI \(version)；这不代表账户或积分授权。"
-        case let .unavailable(message):
-            "\(message)。未读取登录状态或账户数据。"
-        }
-    }
-
+extension WorkBuddyConnectionState {
     var cardText: String {
         switch self {
         case .unchecked:
@@ -368,13 +337,18 @@ private struct PopupWorkspaceSettingsView: View {
         case .dsh:
             DSHChatSettingsView(
                 model: dshChatModel,
+                displayDetail: model.preferences.conversationDisplayDetail(for: .dsh),
                 showsComposer: Binding(
                     get: { model.preferences.dshChatEnabled },
                     set: { enabled in updatePreferences { $0.setDSHChatEnabled(enabled) } }
                 )
             )
         case .muse:
-            MuseSettingsView(model: museChatModel, showsComposer: preferenceBinding(\.museComposerEnabled))
+            MuseSettingsView(
+                model: museChatModel,
+                displayDetail: model.preferences.conversationDisplayDetail(for: .muse),
+                showsComposer: preferenceBinding(\.museComposerEnabled)
+            )
         case .navi:
             NaviSettingsView(
                 preferences: model.preferences,
@@ -469,17 +443,19 @@ private struct PopupWorkspaceSettingsView: View {
     }
 
     private var workBuddySettingsSection: some View {
-        GroupBox(PopupWorkspaceSettingsSection.workBuddy.rawValue) {
-            VStack(alignment: .leading, spacing: 12) {
-                workBuddyConnection
-                Divider()
-                Toggle("在工作台显示 CodeBuddy 对话", isOn: preferenceBinding(\.workBuddyStatusEnabled))
-                if NexusEdition.current == .beta && !model.preferences.workBuddyStatusEnabled {
-                    Text("启用后，Nexus 会检测本机 CodeBuddy CLI 并读取模型列表。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Divider()
+        AIPlatformSettings(
+            title: "在工作台显示 CodeBuddy 对话",
+            displayDetail: model.preferences.conversationDisplayDetail(for: .workBuddy),
+            isDisplayed: preferenceBinding(\.workBuddyStatusEnabled),
+            connection: model.workBuddyConnectionState.settingsSummary
+        ) {
+            Button("测试并刷新", action: onTestWorkBuddyConnection)
+                .buttonStyle(.borderedProminent)
+                .disabled(model.workBuddyConnectionState == .checking)
+                .accessibilityLabel("测试并刷新 CodeBuddy CLI 版本")
+                .help("仅执行 codebuddy --version，不读取积分、账号、Cookie 或登录态。")
+        } options: {
+            SettingsListGroup(title: "对话设置") {
                 WorkspaceDefaultModelPicker(
                     platform: PopupWorkspaceSettingsSection.workBuddy.rawValue,
                     selection: preferenceBinding(\.workBuddyDefaultModel),
@@ -488,8 +464,6 @@ private struct PopupWorkspaceSettingsView: View {
                     try await WorkBuddyModelCatalog().fetch()
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
         }
     }
 
@@ -585,30 +559,6 @@ private struct PopupWorkspaceSettingsView: View {
         }
     }
 
-    private var workBuddyConnection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("CodeBuddy 本机状态")
-                        .font(.headline)
-                    Text(model.workBuddyConnectionState.detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text(model.workBuddyConnectionState.title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(workBuddyConnectionStatusColor)
-            }
-            Button("测试并刷新", action: onTestWorkBuddyConnection)
-                .buttonStyle(.borderedProminent)
-                .disabled(!canTestWorkBuddyConnection)
-            Text("仅执行 codebuddy --version；不会读取积分、账号、Cookie 或登录态。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-
     private var supportSection: some View {
         VStack(alignment: .leading, spacing: 22) {
             NexusUpdateSettingsView()
@@ -620,11 +570,6 @@ private struct PopupWorkspaceSettingsView: View {
         }
     }
 
-    private var canTestWorkBuddyConnection: Bool {
-        if case .checking = model.workBuddyConnectionState { return false }
-        return true
-    }
-
     private var tickTickConnectionStatusColor: Color {
         switch model.tickTickConnectionState {
         case .connected:
@@ -632,17 +577,6 @@ private struct PopupWorkspaceSettingsView: View {
         case .checking:
             .secondary
         case .unconfigured, .reconnectRequired:
-            .orange
-        }
-    }
-
-    private var workBuddyConnectionStatusColor: Color {
-        switch model.workBuddyConnectionState {
-        case .available:
-            .green
-        case .unchecked, .checking:
-            .secondary
-        case .unavailable:
             .orange
         }
     }

@@ -8,26 +8,18 @@ struct CodexSettingsView: View {
     let selectDirectory: () -> Void
     @State private var showsDirectory = false
 
-    private var displayDetail: String? {
-        guard !preferences.codexUsageEnabled else { return nil }
-        if NexusEdition.current == .beta {
-            return "已保留设置。启用后将通过本机 Codex CLI 读取额度和模型列表。"
-        }
-        return "Codex 已隐藏，保留输入框、模型和工作目录设置。"
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            SettingsPrimaryControl(title: "在工作台显示 Codex", detail: displayDetail) {
-                Toggle("在工作台显示 Codex", isOn: $preferences.codexUsageEnabled)
-                    .labelsHidden().toggleStyle(.switch)
-                    .accessibilityHint("关闭后保留输入框、模型和工作目录设置")
-            }
-
-            SettingsListGroup(title: "本地连接") {
-                connectionRow
-            }
-
+        AIPlatformSettings(
+            title: "在工作台显示 Codex", displayDetail: preferences.conversationDisplayDetail(for: .codex),
+            isDisplayed: $preferences.codexUsageEnabled, connection: connection.settingsSummary,
+            displayHint: "关闭后保留输入框、模型和工作目录设置"
+        ) {
+            Button("测试并刷新", action: testConnection)
+                .buttonStyle(.borderedProminent)
+                .disabled(!preferences.codexUsageEnabled || !connection.canTest)
+                .accessibilityLabel("测试并刷新 Codex 本地连接")
+                .help("仅读取本机额度，不会重启 Codex 或中断任务。")
+        } options: {
             SettingsListGroup(title: "对话与任务") {
                 SettingsControlRow(
                     symbol: "text.bubble", title: "对话输入框",
@@ -43,8 +35,7 @@ struct CodexSettingsView: View {
                 WorkspaceDefaultModelPicker(
                     platform: "Codex",
                     selection: $preferences.codexDefaultModel,
-                    autoLoad: NexusEdition.current.allowsAutomaticDiscovery(isEnabled: preferences.codexUsageEnabled),
-                    showsSettingsRow: true
+                    autoLoad: NexusEdition.current.allowsAutomaticDiscovery(isEnabled: preferences.codexUsageEnabled)
                 ) {
                     try await CodexModelCatalog().fetch()
                 }
@@ -84,43 +75,5 @@ struct CodexSettingsView: View {
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var connectionRow: some View {
-        HStack(spacing: 12) {
-            connectionIcon
-                .frame(width: 32, height: 32)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(connection.title).fontWeight(.medium)
-                Text(connection.detail)
-                    .font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .accessibilityElement(children: .combine)
-            Spacer(minLength: 0)
-            Button("测试并刷新", action: testConnection)
-                .buttonStyle(.borderedProminent)
-                .fixedSize()
-                .disabled(!preferences.codexUsageEnabled || !connection.canTest)
-                .accessibilityLabel("测试并刷新 Codex 本地连接")
-                .help("仅读取本机额度，不会重启 Codex 或中断任务。")
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-    }
-
-    @ViewBuilder
-    private var connectionIcon: some View {
-        switch connection {
-        case .disabled:
-            SettingsRowIcon(symbol: "minus.circle", active: false)
-        case .checking:
-            ProgressView().controlSize(.small)
-        case .connected:
-            Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
-        case .unavailable:
-            Image(systemName: "exclamationmark.triangle.fill").font(.title2).foregroundStyle(.orange)
-        }
     }
 }

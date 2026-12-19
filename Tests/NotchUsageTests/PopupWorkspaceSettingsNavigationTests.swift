@@ -103,6 +103,118 @@ enum PopupWorkspaceSettingsNavigationTests {
             TestCase.expectEqual(automatic.isUnavailable, false)
             TestCase.expectEqual(automatic.status(isLoading: false, failed: false), "暂无模型")
         }
+        TestCase.run("Codex 额度检测与 CodeBuddy 版本检查展示不同的连接依据") {
+            TestCase.expectEqual(CodexConnectionState.connected.settingsSummary.indicator, .connected)
+            TestCase.expectEqual(CodexConnectionState.disabled.settingsSummary.indicator, .idle)
+            let states: [WorkBuddyConnectionState] = [
+                .unchecked, .checking, .available("1.2.3"), .unavailable("未找到 CodeBuddy CLI")
+            ]
+            let summaries = states.map(\.settingsSummary)
+            TestCase.expectEqual(summaries.map(\.indicator), [.idle, .checking, .available, .warning])
+            TestCase.expectEqual(summaries[2].title, "CLI 可用")
+            TestCase.expectEqual(summaries[2].detail.contains("1.2.3"), true)
+            TestCase.expectEqual(summaries[2].detail.contains("未验证账号"), true)
+            TestCase.expectEqual(summaries[3].detail.contains("未找到 CodeBuddy CLI"), true)
+        }
+        TestCase.run("Muse 区分连接、等待重试及授权，保留诊断信息和 CLI 版本") {
+            let states: [MuseChatModel.State] = [
+                .disconnected, .opening, .connected, .reconnecting, .waitingToRetry, .authorizationRequired, .unavailable
+            ]
+            let summaries = states.map { $0.settingsSummary(issue: nil, version: nil) }
+            TestCase.expectEqual(summaries.map(\.indicator), [
+                .idle, .checking, .connected, .checking, .warning, .warning, .warning
+            ])
+            TestCase.expectEqual(summaries[5].title.contains("未授权"), true)
+            let retry = MuseChatModel.State.waitingToRetry.settingsSummary(issue: "60 秒后自动重连", version: "1.0")
+            TestCase.expectEqual(retry.detail.contains("60 秒后自动重连"), true)
+            TestCase.expectEqual(retry.detail.contains("muse-cli 1.0"), true)
+        }
+        TestCase.run("Navi 在输入框检查成功后才显示已连接，权限变化优先于旧结果") {
+            TestCase.expectEqual(NaviConnectionCheck.unchecked.hasResult, false)
+            TestCase.expectEqual(NaviConnectionCheck.checking.hasResult, false)
+            TestCase.expectEqual(NaviConnectionCheck.connected.hasResult, true)
+            TestCase.expectEqual(NaviConnectionCheck.failed("检查失败").hasResult, true)
+            TestCase.expectEqual(NaviConnectionCheck.unchecked.summary(for: .ready).indicator, .available)
+            TestCase.expectEqual(NaviConnectionCheck.checking.summary(for: .ready).indicator, .checking)
+            TestCase.expectEqual(NaviConnectionCheck.connected.summary(for: .ready).indicator, .connected)
+            TestCase.expectEqual(NaviConnectionCheck.failed("找不到聊天窗口").summary(for: .ready).detail, "找不到聊天窗口")
+            TestCase.expectEqual(NaviConnectionCheck.connected.summary(for: .authorizationRequired).title, "需要授权")
+            TestCase.expectEqual(NaviConnectionCheck.connected.summary(for: .notRunning).indicator, .warning)
+            TestCase.expectEqual(NaviConnectionCheck.connected.summary(for: .notInstalled).indicator, .warning)
+            TestCase.expectEqual(NaviConnectionCheck.connected.summary(for: .unchecked).indicator, .idle)
+        }
+        TestCase.run("DSH 的 CLI 可用与已收到模型回复分开展示，凭证和出错摘要不回显敏感内容") {
+            let checks: [DSHConnectionCheck] = [.unchecked, .missingCLI, .available, .checking, .connected, .failed("timeout")]
+            TestCase.expectEqual(checks.map { $0.summary.indicator }, [
+                .idle, .warning, .available, .checking, .connected, .warning
+            ])
+            TestCase.expectEqual(DSHConnectionCheck.available.summary.detail.contains("尚未验证"), true)
+            TestCase.expectEqual(DSHConnectionCheck.connected.summary.detail.contains("已收到"), true)
+            TestCase.expectEqual(DSHConnectionCheck.failed("timeout").summary.detail.contains("超时"), true)
+            let failure = DSHConnectionCheck.failed("401 API Key: fixture-private-value").summary
+            TestCase.expectEqual(failure.detail.contains("访问凭证"), true)
+            TestCase.expectEqual(failure.detail.contains("fixture-private-value"), false)
+            let other = DSHConnectionCheck.failed("unexpected fixture-private-value").summary
+            TestCase.expectEqual(other.detail.contains("fixture-private-value"), false)
+            var configuration = DSHConfiguration(apiKeyFile: "/fixture/private-path")
+            TestCase.expectEqual(configuration.credentialSummary.contains("private-path"), false)
+            TestCase.expectEqual(configuration.credentialSummary.contains("本机"), true)
+            configuration.apiKeyFile = ""
+            TestCase.expectEqual(configuration.credentialSummary.contains("Harness"), true)
+        }
+        TestCase.run("DSH 详情只更新所选项，重新打开时回填已保存路径并清空凭证输入") {
+            let original = DSHConfiguration(
+                executablePath: "/fixture/dsh", profile: "existing",
+                workingDirectory: "/fixture/work", apiKeyFile: "/fixture/external", extraArguments: "existing-args"
+            )
+            let keyFile = "/fixture/local-key"
+            let executable = DSHSetting.executable.draft(in: original, input: " /fixture/new-dsh ", localKeyFile: keyFile)
+            var expected = original
+            expected.executablePath = "/fixture/new-dsh"
+            TestCase.expectEqual(executable, expected)
+            TestCase.expectEqual(DSHSetting.executable.initialValue(in: executable), expected.executablePath)
+            let directory = DSHSetting.directory.draft(in: executable, input: " ", localKeyFile: keyFile)
+            expected.workingDirectory = ""
+            TestCase.expectEqual(directory, expected)
+            TestCase.expectEqual(DSHSetting.directory.initialValue(in: directory), "")
+            TestCase.expectEqual(DSHSetting.credential.draft(in: directory, input: "", localKeyFile: keyFile), directory)
+            let credential = DSHSetting.credential.draft(in: directory, input: "fixture-value", localKeyFile: keyFile)
+            expected.apiKeyFile = keyFile
+            let encoded = try JSONEncoder().encode(credential)
+            TestCase.expectEqual(String(decoding: encoded, as: UTF8.self).contains("fixture-value"), false)
+            let restored = try JSONDecoder().decode(DSHConfiguration.self, from: encoded)
+            TestCase.expectEqual(restored, expected)
+            TestCase.expectEqual(DSHSetting.credential.initialValue(in: restored), "")
+        }
+        TestCase.run("AI 显示摘要跟随前三位限制，关闭再开启 CodeBuddy 保留独立模型和原有顺序") {
+            var preferences = PopupWorkspacePreferences(
+                museComposerEnabled: true, codexDefaultModel: "codex-model", workBuddyDefaultModel: "buddy-model"
+            )
+            TestCase.expectEqual(preferences.visibleConversationSources, [.codex, .workBuddy, .muse])
+            TestCase.expectNil(preferences.conversationDisplayDetail(for: .muse))
+            preferences.setDSHChatEnabled(true)
+            TestCase.expectEqual(preferences.visibleConversationSources, [.codex, .workBuddy, .dsh])
+            TestCase.expectEqual(preferences.conversationDisplayDetail(for: .muse)?.contains("前 3 位"), true)
+            preferences.setNaviComposerEnabled(true)
+            TestCase.expectEqual(preferences.visibleConversationSources, [.codex, .workBuddy, .navi])
+            TestCase.expectEqual(preferences.conversationDisplayDetail(for: .dsh)?.contains("AI 对话顺序"), true)
+            preferences.moveConversation(.workBuddy, by: Int.max)
+            let order = preferences.conversationOrder
+            TestCase.expectEqual(preferences.conversationDisplayDetail(for: .workBuddy)?.contains("前 3 位"), true)
+            preferences.workBuddyStatusEnabled = false
+            TestCase.expectEqual(preferences.conversationDisplayDetail(for: .workBuddy, edition: .beta)?.contains("启用后"), true)
+            var restored = try JSONDecoder().decode(
+                PopupWorkspacePreferences.self, from: JSONEncoder().encode(preferences)
+            )
+            restored.workBuddyStatusEnabled = true
+            TestCase.expectEqual(restored.conversationOrder, order)
+            TestCase.expectEqual(restored.visibleConversationSources, [.codex, .navi, .dsh])
+            TestCase.expectEqual(restored.workBuddyDefaultModel, "buddy-model")
+            TestCase.expectEqual(restored.codexDefaultModel, "codex-model")
+            restored.codexComposerEnabled = false
+            TestCase.expectNil(restored.conversationDisplayDetail(for: .codex))
+            TestCase.expectEqual(restored.showsCodexSummary, true)
+        }
         TestCase.run("笔记只显示一个入口，新名称和三个旧名称均可跳转并且只匹配该页") {
             let notes = PopupWorkspaceSettingsSection.notes
             TestCase.expectEqual(notes.rawValue, "笔记")

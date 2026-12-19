@@ -214,32 +214,32 @@ struct NaviSettingsView: View {
     let onChange: (Bool) -> Void
     let openPermissions: () -> Void
     @State private var availability: NaviDesktopAvailability = .unchecked
-    @State private var connectionResult: String?
-    @State private var checking = false
+    @State private var check: NaviConnectionCheck = .unchecked
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Toggle("在刘海浮层显示 Navi", isOn: Binding(get: { preferences.naviComposerEnabled }, set: { onChange($0) }))
-            Text(availability.message ?? "通过本机已登录的 Navi 收发消息。")
-                .foregroundStyle(.secondary)
-            if preferences.naviComposerEnabled && !preferences.visibleConversationSources.contains(.navi) {
-                Text("在「显示 → 应用顺序」中将 Navi 移到前面。")
-                    .foregroundStyle(.secondary)
-            }
-            if availability == .authorizationRequired {
-                Button("打开应用权限", action: openPermissions)
-            }
-            Button(checking ? "正在检查连接…" : "检查连接") {
+        AIPlatformSettings(
+            title: "在工作台显示 Navi", displayDetail: preferences.conversationDisplayDetail(for: .navi),
+            isDisplayed: Binding(get: { preferences.naviComposerEnabled }, set: onChange),
+            connection: check.summary(for: availability),
+            resultIdentifier: check.hasResult ? "nexus-navi-connection-result" : nil
+        ) {
+            Button("检查连接") {
                 Task { await checkConnection() }
             }
-            .disabled(checking)
-            if let connectionResult {
-                Text(connectionResult)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("nexus-navi-connection-result")
+            .buttonStyle(.borderedProminent)
+            .disabled(check == .checking)
+        } options: {
+            if availability == .authorizationRequired {
+                SettingsListGroup(title: "应用权限") {
+                    SettingsControlRow(
+                        symbol: "hand.raised", title: "辅助功能",
+                        detail: "允许 Nexus 访问 Navi 聊天窗口", active: false
+                    ) {
+                        Button("打开应用权限", action: openPermissions)
+                    }
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: preferences.naviComposerEnabled) {
             refreshAvailability()
         }
@@ -253,23 +253,23 @@ struct NaviSettingsView: View {
         let current: NaviDesktopAvailability = shouldCheck ? NaviDesktopBridge.availability() : .unchecked
         if current != availability {
             availability = current
-            connectionResult = nil
+            check = .unchecked
         }
     }
 
     private func checkConnection() async {
+        guard check != .checking else { return }
         availability = NaviDesktopBridge.availability()
         guard availability == .ready else {
-            connectionResult = availability.message
+            check = .failed(availability.message ?? "请检查本机 Navi。")
             return
         }
-        checking = true
-        defer { checking = false }
+        check = .checking
         do {
             try await NaviDesktopBridge().checkConnection()
-            connectionResult = "已连接本机 Navi，聊天输入框可用。"
+            if check == .checking { check = .connected }
         } catch {
-            connectionResult = error.localizedDescription
+            if check == .checking { check = .failed(error.localizedDescription) }
         }
     }
 }

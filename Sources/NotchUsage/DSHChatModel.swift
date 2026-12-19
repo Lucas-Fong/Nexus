@@ -8,7 +8,8 @@ final class DSHChatModel: ObservableObject {
     @Published private(set) var configuration = DSHConfigurationStore.load(fallback: DSHConfiguration(apiKeyFile: ""))
     @Published private(set) var resolvedExecutable: String?
     @Published private(set) var connectionState: WorkspaceStatus = .unconfigured
-    @Published private(set) var connectionDetail = "尚未检查本机 DSH。测试连接会发送一条测试消息。"
+    @Published private(set) var connectionCheck: DSHConnectionCheck = .unchecked
+    var connectionDetail: String { connectionCheck.summary.detail }
     @Published private(set) var replyStatus: String?
     @Published private(set) var isTesting = false
     @Published private(set) var sessionID: String?
@@ -48,7 +49,7 @@ final class DSHChatModel: ObservableObject {
         let available = resolvedExecutable != nil
         conversation.modelName = available ? "DSH" : nil
         connectionState = available && NexusEdition.current == .local ? .ready : .unconfigured
-        connectionDetail = available ? "可以发送消息，尚未验证模型回复" : "尚未找到可执行的 DSH CLI"
+        connectionCheck = available ? .available : .missingCLI
     }
 
     func send(_ prompt: String, attachments: [URL]) -> Bool {
@@ -125,7 +126,7 @@ final class DSHChatModel: ObservableObject {
                 if NexusEdition.current == .beta, !isTesting,
                    !conversation.turns[index].reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     connectionState = .ready
-                    connectionDetail = "连接成功，已收到 DSH 模型回复"
+                    connectionCheck = .connected
                 }
             } else {
                 conversation.errorMessage = DSHErrorPresentation.message(for: error)
@@ -198,7 +199,7 @@ final class DSHChatModel: ObservableObject {
         guard resolvedExecutable != nil else { return }
         isTesting = true
         connectionState = .busy
-        connectionDetail = "正在等待 DSH 回复…"
+        connectionCheck = .checking
         var testConfiguration = configuration
 
         do {
@@ -218,7 +219,7 @@ final class DSHChatModel: ObservableObject {
                     if case let .final(text, ok, error) = event {
                         let replied = ok && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         self.connectionState = replied ? .ready : .error
-                        self.connectionDetail = replied ? "连接成功，已收到 DSH 模型回复" : DSHErrorPresentation.message(for: error)
+                        self.connectionCheck = replied ? .connected : .failed(DSHErrorPresentation.message(for: error))
                         self.finishConnectionTest()
                     }
                 }
@@ -227,12 +228,12 @@ final class DSHChatModel: ObservableObject {
                 try? await Task.sleep(for: .seconds(45))
                 guard !Task.isCancelled, let self else { return }
                 connectionState = .error
-                connectionDetail = "等待 DSH 回复超时"
+                connectionCheck = .failed("等待 DSH 回复超时")
                 finishConnectionTest()
             }
         } catch {
             connectionState = .error
-            connectionDetail = DSHErrorPresentation.message(for: error.localizedDescription)
+            connectionCheck = .failed(DSHErrorPresentation.message(for: error.localizedDescription))
             finishConnectionTest()
         }
     }

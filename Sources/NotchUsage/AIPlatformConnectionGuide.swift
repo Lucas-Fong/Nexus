@@ -7,16 +7,29 @@ struct AIPlatformConnectionGuide: View {
     @State private var expanded = false
 
     var body: some View {
-        GroupBox {
-            DisclosureGroup("连接指引", isExpanded: $expanded) {
-                VStack(alignment: .leading, spacing: 8) {
-                    instructions
+        if platform.sidebarGroup == .aiPlatforms {
+            disclosure
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .background(.background, in: RoundedRectangle(cornerRadius: 12))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12)
+                        .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.5)
+                        .allowsHitTesting(false)
                 }
-                .font(.callout)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 8)
+        } else {
+            GroupBox { disclosure.padding(.vertical, 4) }
+        }
+    }
+
+    private var disclosure: some View {
+        DisclosureGroup("连接指引", isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 8) {
+                instructions
             }
-            .padding(.vertical, 4)
+            .font(.callout)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 8)
         }
     }
 
@@ -29,7 +42,7 @@ struct AIPlatformConnectionGuide: View {
             Text("执行以下命令，在浏览器中登录 ChatGPT 账号。")
             TerminalCommand(command: "codex login")
             Text("回到 Nexus，开启「在工作台显示 Codex」，点击「测试并刷新」。")
-            HStack(spacing: 16) {
+            GuideLinks {
                 Link("下载 Node.js", destination: URL(string: "https://nodejs.org/en/download")!)
                 Link("Codex CLI 安装说明", destination: URL(string: "https://learn.chatgpt.com/docs/codex/cli")!)
             }
@@ -48,7 +61,7 @@ struct AIPlatformConnectionGuide: View {
             Text("首次运行下面的命令，按终端提示选择登录方式。")
             TerminalCommand(command: "codebuddy")
             Text("登录后回到 Nexus，点击「测试并刷新」检查 CLI，再开启工作台对话。")
-            HStack(spacing: 16) {
+            GuideLinks {
                 Link("下载 Node.js", destination: URL(string: "https://nodejs.org/en/download")!)
                 Link("CodeBuddy CLI 安装与登录", destination: URL(string: "https://www.codebuddy.cn/docs/cli/quickstart")!)
             }
@@ -58,7 +71,7 @@ struct AIPlatformConnectionGuide: View {
             Text("用 Firefox 登录 Muse 网页版，再执行下面的命令，让社区 CLI 使用本机网页登录会话。")
             TerminalCommand(command: "muse-cli auth export")
             Text("回到 Nexus，点击「连接 Muse CLI」。网页会话失效时，重新登录并授权。")
-            HStack(spacing: 16) {
+            GuideLinks {
                 Link("安装 uv", destination: URL(string: "https://docs.astral.sh/uv/getting-started/installation/")!)
                 Link("打开 Muse", destination: URL(string: "https://muse.ai/")!)
                 Link("Muse CLI 授权说明", destination: URL(string: "https://pypi.org/project/muse-cli/0.3.16/#log-in-once")!)
@@ -67,17 +80,28 @@ struct AIPlatformConnectionGuide: View {
             Text("安装 DeepSeek Harness 桌面版，在 Harness 的模型设置中配置官方 API 通道。")
             Text("点击「测试连接」时，Nexus 会查找内置的 dsh。需要把命令添加到终端时，在 Harness 菜单中选择「Manage dsh Command… → Install」。")
             TerminalCommand(command: "dsh --version")
-            Text("如需手动指定 CLI 路径或在 Nexus 中填写 API Key，先点「保存」，再点「测试连接」。")
-            HStack(spacing: 16) {
+            Text("如需指定 CLI 路径、工作目录或 API Key，在「运行设置」中打开对应项目，修改并保存，再点「测试连接」。测试会发送一条消息。")
+            GuideLinks {
                 Link("下载 DeepSeek Harness", destination: URL(string: "https://deepseek.com/en/harness/")!)
                 Link("获取 DeepSeek API Key", destination: URL(string: "https://platform.deepseek.com/api_keys")!)
             }
         case .navi:
             Text("从团队的 Navi 分发渠道安装 macOS 桌面版。打开并登录 Navi，保持聊天主窗口打开。")
             Text("在 Nexus「公共设置 → 应用权限 → 辅助功能」中为 Nexus 授权。")
-            Text("回到此页点击「检查连接」，再开启「在刘海浮层显示 Navi」。")
+            Text("回到此页点击「检查连接」，再开启「在工作台显示 Navi」。")
         default:
             EmptyView()
+        }
+    }
+}
+
+private struct GuideLinks<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16) { content }
+            VStack(alignment: .leading, spacing: 8) { content }
         }
     }
 }
@@ -91,12 +115,14 @@ private struct TerminalCommand: View {
             Text(command)
                 .font(.system(.callout, design: .monospaced))
                 .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Button(copied ? "已复制" : "复制命令") {
                 let pasteboard = NSPasteboard.general
                 pasteboard.clearContents()
                 copied = pasteboard.setString(command, forType: .string)
             }
+            .fixedSize()
             .accessibilityLabel(copied ? "已复制 \(command)" : "复制命令 \(command)")
         }
         .padding(.horizontal, 8)
