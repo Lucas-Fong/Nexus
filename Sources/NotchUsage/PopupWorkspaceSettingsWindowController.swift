@@ -267,6 +267,7 @@ private struct PopupWorkspaceSettingsView: View {
     let onDisconnect: () -> Void
     let errorLog: NexusErrorLog
     let onDownloadErrorLog: () -> Void
+    @State private var confirmsTickTickDisconnect = false
 
     private var paletteColors: WorkspacePaletteColors? {
         model.preferences.palette.colors(for: colorScheme)
@@ -468,37 +469,69 @@ private struct PopupWorkspaceSettingsView: View {
     }
 
     private var tickTickSettingsSection: some View {
-        GroupBox("滴答清单") {
-            VStack(alignment: .leading, spacing: 12) {
-                tickTickConnection
-                Divider()
+        let isDisplayed = model.preferences.tickTickTasksEnabled
+        let connection = model.tickTickConnectionState
+
+        return VStack(alignment: .leading, spacing: 22) {
+            SettingsPrimaryControl(
+                title: "在工作台显示滴答任务",
+                detail: isDisplayed ? nil : "滴答任务已隐藏，日期范围、逾期任务和快速添加的设置会保留。"
+            ) {
                 Toggle("在工作台显示滴答任务", isOn: preferenceBinding(\.tickTickTasksEnabled))
-                Picker("待办日期范围", selection: Binding(
-                    get: { model.preferences.tickTickTaskRange },
-                    set: { range in updatePreferences { $0.tickTickTaskRange = range } }
-                )) {
-                    ForEach(TickTickTaskRange.allCases, id: \.self) { range in
-                        Text(range.title).tag(range)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+            }
+
+            SettingsListGroup(title: "连接") {
+                SettingsDetailRow(symbol: "link", title: "配置 Token 与默认清单", detail: connection.detail,
+                                  status: connection.title, active: connection == .connected,
+                                  statusColor: tickTickConnectionStatusColor, detailLineLimit: 2,
+                                  action: onConfigureTickTick)
+                if connection != .unconfigured {
+                    SettingsRowDivider()
+                    SettingsControlRow(symbol: "link.badge.minus", title: "断开连接",
+                                       detail: "从本机移除 Token 和默认清单设置。", active: false, detailLineLimit: 2) {
+                        Button("断开", role: .destructive) { confirmsTickTickDisconnect = true }
+                            .accessibilityLabel("断开滴答清单")
                     }
                 }
-                .pickerStyle(.menu)
-                .disabled(!model.preferences.tickTickTasksEnabled)
-                Text("近几天从今天算起，按任务日期从近到远排列。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Toggle("显示逾期任务", isOn: preferenceBinding(\.tickTickIncludesOverdue))
-                    .disabled(!model.preferences.tickTickTasksEnabled)
-                Toggle("快速添加任务", isOn: preferenceBinding(\.quickAddEnabled))
-                    .disabled(!model.preferences.tickTickTasksEnabled)
-                    .opacity(model.preferences.tickTickTasksEnabled ? 1 : 0.55)
-                if !model.preferences.tickTickTasksEnabled {
-                    Text("启用滴答任务后会恢复此前的快速添加选择。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            }
+
+            SettingsListGroup(title: "工作台任务") {
+                SettingsControlRow(symbol: "calendar", title: "待办日期范围",
+                                   detail: "从今天算起，按日期从近到远排列。", active: isDisplayed, detailLineLimit: 2) {
+                    Picker("待办日期范围", selection: preferenceBinding(\.tickTickTaskRange)) {
+                        ForEach(TickTickTaskRange.allCases, id: \.self) { range in
+                            Text(range.title).tag(range)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .disabled(!isDisplayed)
+                }
+                SettingsRowDivider()
+                SettingsControlRow(symbol: "clock.badge.exclamationmark", title: "显示逾期任务",
+                                   detail: "将日期早于今天的未完成任务纳入列表。", active: isDisplayed, detailLineLimit: 2) {
+                    Toggle("显示逾期任务", isOn: preferenceBinding(\.tickTickIncludesOverdue))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .disabled(!isDisplayed)
+                }
+                SettingsRowDivider()
+                SettingsControlRow(symbol: "plus.circle", title: "快速添加任务",
+                                   detail: "在工作台显示快速添加入口。", active: isDisplayed, detailLineLimit: 2) {
+                    Toggle("快速添加任务", isOn: preferenceBinding(\.quickAddEnabled))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .disabled(!isDisplayed)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
+        }
+        .alert("断开滴答清单？", isPresented: $confirmsTickTickDisconnect) {
+            Button("取消", role: .cancel) {}
+            Button("断开连接", role: .destructive, action: onDisconnect)
+        } message: {
+            Text("Nexus 将移除本机的 Token 和默认清单设置。滴答清单中的任务会保留。")
         }
     }
 
@@ -529,33 +562,6 @@ private struct PopupWorkspaceSettingsView: View {
         case .cubox:
             guard let target = try? collectionConfigurationStore.load() else { return nil }
             return target.folder ?? "默认收藏夹"
-        }
-    }
-
-    private var tickTickConnection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("滴答清单 Open API")
-                        .font(.headline)
-                    Text(model.tickTickConnectionState.detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text(model.tickTickConnectionState.title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(tickTickConnectionStatusColor)
-            }
-            HStack(spacing: 10) {
-                Button("配置 Token 与默认清单", action: onConfigureTickTick)
-                    .buttonStyle(.borderedProminent)
-                Button("断开滴答清单", role: .destructive, action: onDisconnect)
-                    .disabled(model.tickTickConnectionState == .unconfigured)
-            }
-            Text("Token 仅存于本机应用设置，不会访问钥匙串，也不会在这里显示。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 

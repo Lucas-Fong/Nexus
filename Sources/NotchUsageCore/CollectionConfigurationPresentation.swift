@@ -12,11 +12,14 @@ public struct CollectionConfigurationPresentation: Sendable {
     /// Only current, unsaved input is kept here. Stored endpoints are never copied back into it.
     public var apiURL = ""
     public var folder = ""
+    /// `nil` means unconfigured; an empty string means the configured destination is the inbox.
+    public private(set) var savedFolder: String?
     public private(set) var status: CollectionConfigurationStatus
 
     public init(store: any CollectionConfigurationStoring) {
         if let configuration = try? store.load() {
             folder = configuration.folder ?? ""
+            savedFolder = folder
             status = .configured
         } else {
             status = .unconfigured
@@ -49,7 +52,9 @@ public struct CollectionConfigurationPresentation: Sendable {
             return status
         }
         do {
-            try store.save(.init(apiURL: apiURL, folder: folder))
+            let configuration = CollectionConfiguration(apiURL: apiURL, folder: folder)
+            try store.save(configuration)
+            savedFolder = configuration.folder ?? ""
             apiURL = ""
             status = .saved
         } catch {
@@ -64,6 +69,7 @@ public struct CollectionConfigurationPresentation: Sendable {
             try store.clear()
             apiURL = ""
             folder = ""
+            savedFolder = nil
             status = .unconfigured
         } catch {
             status = .saveFailed

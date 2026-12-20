@@ -10,12 +10,14 @@ struct FeishuConfigurationView: View {
     @State private var appID: String
     @State private var appSecret = ""
     @State private var accountAuthorized = false
+    @State private var checkedAppID: String?
     @State private var listing: FeishuPersonalFolderListing?
     @State private var operation: Task<Void, Never>?
     @State private var deviceAuthorization: FeishuDeviceAuthorization?
     @State private var message = ""
     @State private var hasError = false
     @State private var confirmsDisconnect = false
+    @State private var detail: Detail?
 
     private let client = FeishuClient()
     private let userAuthorization = FeishuUserAuthorization.shared
@@ -29,86 +31,121 @@ struct FeishuConfigurationView: View {
     }
 
     var body: some View {
-        GroupBox("飞书连接") {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text(saved == nil ? "尚未保存连接" : "已保存连接")
-                        .font(.subheadline.weight(.semibold))
-                    if !draft.hasCredentials {
-                        Spacer()
-                        Link("飞书开放平台", destination: FeishuPermissionSetup.appsURL)
+        VStack(alignment: .leading, spacing: 22) {
+            SettingsListGroup(title: "连接") {
+                SettingsDetailRow(symbol: "person.crop.circle", title: "飞书应用与账号", detail: connectionSummary,
+                                  status: connectionStatus, active: hasAuthorizationForDraft && saved?.appID == draft.appID,
+                                  detailLineLimit: 2) {
+                    detail = .account
+                }
+            }
+
+            SettingsListGroup(title: "保存去向") {
+                ForEach(FeishuDocumentDestination.allCases, id: \.self) { destination in
+                    if destination != .collection { SettingsRowDivider() }
+                    let folder = savedFolderName(for: destination)
+                    SettingsDetailRow(symbol: destinationSymbol(destination), title: destination.title,
+                                      detail: folder ?? "尚未选择文件夹", status: folder == nil ? "未设置" : "已选择",
+                                      active: folder != nil, detailLineLimit: 2) {
+                        detail = .folder(destination)
                     }
                 }
-
-                if saved == nil || draft.appID.isEmpty {
-                    Text("在飞书开放平台创建企业自建应用，从「凭证与基础信息」复制 App ID 和 App Secret。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                LabeledContent("App ID") {
-                    TextField("cli_…", text: $appID)
-                        .accessibilityLabel("飞书 App ID")
-                        .disabled(operation != nil)
-                }
-                LabeledContent("App Secret") {
-                    SecureField(saved == nil ? "输入应用密钥" : "留空沿用已保存的密钥", text: $appSecret)
-                        .accessibilityLabel("飞书 App Secret")
-                        .disabled(operation != nil)
-                }
-                accountActions
-                feedback
             }
-            .textFieldStyle(.roundedBorder)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
         }
         .task(id: draft.appID) {
             let configuration = draft
             listing = nil
             let hasSession = await userAuthorization.hasSession(for: configuration.appID)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, configuration.appID == draft.appID else { return }
+            checkedAppID = configuration.appID
             accountAuthorized = hasSession
-            if configuration.hasCredentials, accountAuthorized {
+            if configuration.hasCredentials, hasSession {
                 refreshFolders()
             }
         }
         .onDisappear { operation?.cancel() }
-
-        GroupBox("保存去向") {
-            VStack(alignment: .leading, spacing: 8) {
-                if let listing {
-                    Text("个人云空间 · \(listing.folders.count) 个文件夹")
-                        .font(.subheadline.weight(.semibold))
-                    if listing.inaccessibleBranches > 0 {
-                        Text("\(listing.inaccessibleBranches) 个文件夹无法读取子目录。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                VStack(spacing: 0) {
-                    ForEach(FeishuDocumentDestination.allCases, id: \.self) { destination in
-                        if destination != .collection { Divider() }
-                        folderSettings(destination)
-                    }
+        .sheet(item: $detail) { detail in
+            switch detail {
+            case .account:
+                SettingsDetailSheet(title: "飞书应用与账号", doneShortcut: .cancelAction) { connectionSettings }
+            case let .folder(destination):
+                SettingsDetailSheet(title: "\(destination.title)保存去向", doneShortcut: .cancelAction) {
+                    folderSettings(destination)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
 
-        Button("断开连接", role: .destructive) { confirmsDisconnect = true }
-            .disabled(operation != nil || (saved == nil && !accountAuthorized))
-            .confirmationDialog("断开飞书连接？", isPresented: $confirmsDisconnect) {
-                Button("断开连接", role: .destructive, action: disconnect)
-            } message: {
-                Text("从本机清除应用凭证、账号授权和保存位置。")
+    private var hasAuthorizationForDraft: Bool {
+        accountAuthorized && checkedAppID == draft.appID
+    }
+
+    private var hasCredentialChanges: Bool {
+        draft.appID != (saved?.appID ?? "") || !appSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var connectionStatus: String {
+        if deviceAuthorization != nil { return "授权中" }
+        if operation != nil { return "处理中" }
+        if hasCredentialChanges { return "有未保存更改" }
+        guard saved?.hasCredentials == true else { return "未配置" }
+        if checkedAppID != draft.appID { return "正在检查" }
+        return hasAuthorizationForDraft ? "已有授权" : "待授权"
+    }
+
+    private var connectionSummary: String {
+        if deviceAuthorization != nil { return "请在飞书网页确认授权。" }
+        if hasCredentialChanges { return "打开详情完成飞书账号授权并保存更改。" }
+        guard saved?.hasCredentials == true else { return "设置应用凭证，再授权读取个人云空间的文件夹。" }
+        if checkedAppID != draft.appID { return "正在检查本机保存的账号授权。" }
+        guard hasAuthorizationForDraft else { return "应用凭证已保存，请完成飞书账号授权。" }
+        if hasError { return "请打开详情查看反馈或重试。" }
+        if let listing { return "个人云空间 · \(listing.folders.count) 个文件夹" }
+        return "管理应用凭证、账号授权和文件夹列表。"
+    }
+
+    private var connectionSettings: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !draft.hasCredentials {
+                Link("飞书开放平台", destination: FeishuPermissionSetup.appsURL)
             }
+            if saved == nil || draft.appID.isEmpty {
+                Text("在飞书开放平台创建企业自建应用，从「凭证与基础信息」复制 App ID 和 App Secret。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            LabeledContent("App ID") {
+                TextField("cli_…", text: $appID)
+                    .accessibilityLabel("飞书 App ID")
+                    .disabled(operation != nil)
+            }
+            LabeledContent("App Secret") {
+                SecureField(draft.appID == saved?.appID ? "留空沿用已保存的密钥" : "输入应用密钥", text: $appSecret)
+                    .accessibilityLabel("飞书 App Secret")
+                    .disabled(operation != nil)
+            }
+            accountActions
+            feedback
 
+            if saved != nil || hasAuthorizationForDraft {
+                Divider()
+                Button("断开连接", role: .destructive) { confirmsDisconnect = true }
+                    .disabled(operation != nil)
+            }
+        }
+        .textFieldStyle(.roundedBorder)
+        .alert("断开飞书连接？", isPresented: $confirmsDisconnect) {
+            Button("取消", role: .cancel) {}
+            Button("断开连接", role: .destructive, action: disconnect)
+        } message: {
+            Text("从本机清除应用凭证、账号授权和保存位置。")
+        }
     }
 
     private var accountActions: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                if accountAuthorized {
+                if hasAuthorizationForDraft {
                     Button("刷新文件夹", action: refreshFolders)
                         .disabled(!draft.hasCredentials || operation != nil)
                     if hasError || !appSecret.isEmpty {
@@ -132,12 +169,12 @@ struct FeishuConfigurationView: View {
                         .font(.caption.monospaced())
                         .textSelection(.enabled)
                 }
-            } else if !accountAuthorized {
+            } else if !hasAuthorizationForDraft {
                 Text("授权后可查看个人云空间的文件夹。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            if !accountAuthorized || deviceAuthorization != nil {
+            if !hasAuthorizationForDraft || deviceAuthorization != nil {
                 Text("飞书网页若显示「新增需授予的权限」，请保留勾选。「一并开通并授权」是额外选项，可取消。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -156,40 +193,69 @@ struct FeishuConfigurationView: View {
         }
     }
 
+    private func savedFolderName(for destination: FeishuDocumentDestination) -> String? {
+        guard let saved, let url = saved.documentFolderURL(for: destination),
+              let id = FeishuFolderLink(url)?.token else { return nil }
+        if saved.appID == checkedAppID, saved.appID == draft.appID,
+           let current = listing?.folders.first(where: { $0.id == id }) {
+            return current.path
+        }
+        return saved.personalFolderName(for: destination) ?? "已选择文件夹"
+    }
+
+    private func destinationSymbol(_ destination: FeishuDocumentDestination) -> String {
+        switch destination {
+        case .collection: "bookmark"
+        case .note: "note.text"
+        case .meetingRecord: "calendar"
+        case .quickCapture: "square.and.pencil"
+        }
+    }
+
     private func folderSettings(_ destination: FeishuDocumentDestination) -> some View {
         let configuration = draft
         let savedURL = configuration.documentFolderURL(for: destination)
         let currentID = savedURL.flatMap(FeishuFolderLink.init)?.token
-        let current = listing?.folders.first(where: { $0.id == currentID })
-        let name = current?.path ?? configuration.personalFolderName(for: destination)
+        let currentName = listing?.folders.first(where: { $0.id == currentID })?.path
+            ?? configuration.personalFolderName(for: destination)
             ?? (currentID == nil ? "选择文件夹" : "已选择文件夹")
-        return HStack(spacing: 12) {
-            Text(destination.title)
-                .font(.subheadline.weight(.medium))
-            Spacer()
+        let canChooseFolder = configuration.hasCredentials && hasAuthorizationForDraft
+        return VStack(alignment: .leading, spacing: 12) {
+            if !canChooseFolder {
+                Text("请先在「飞书应用与账号」完成授权并保存凭证。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            LabeledContent("个人云空间文件夹") {
+                SearchableDestinationPicker(
+                    title: destination.title,
+                    resourceName: "文件夹",
+                    currentName: currentName,
+                    currentID: currentID,
+                    options: listing?.folders ?? [],
+                    optionName: { $0.path },
+                    isLoading: operation != nil,
+                    message: folderListMessage,
+                    onLoad: { force in
+                        if force || listing == nil { refreshFolders() }
+                    },
+                    onSave: { try select($0, destination: destination) },
+                    onClear: nil
+                )
+                .frame(maxWidth: 260, alignment: .trailing)
+                .disabled(!canChooseFolder)
+            }
             if let savedURL, currentID != nil, let url = URL(string: savedURL) {
                 Link("打开文件夹", destination: url)
                     .accessibilityLabel("打开\(destination.title)文件夹")
             }
-            SearchableDestinationPicker(
-                title: destination.title,
-                resourceName: "文件夹",
-                currentName: name,
-                currentID: currentID,
-                options: listing?.folders ?? [],
-                optionName: { $0.path },
-                isLoading: operation != nil,
-                message: folderListMessage,
-                onLoad: { force in
-                    if force || listing == nil { refreshFolders() }
-                },
-                onSave: { try select($0, destination: destination) },
-                onClear: nil
-            )
-            .disabled(!accountAuthorized || !configuration.hasCredentials)
+            if let listing, listing.inaccessibleBranches > 0, canChooseFolder {
+                Text("\(listing.inaccessibleBranches) 个文件夹无法读取子目录。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            feedback
         }
-        .padding(.vertical, 9)
-        .padding(.horizontal, 4)
     }
 
     private var folderListMessage: String? {
@@ -244,6 +310,7 @@ struct FeishuConfigurationView: View {
             openURL(authorization.verificationURL)
             try await userAuthorization.complete(authorization, for: configuration)
             deviceAuthorization = nil
+            checkedAppID = configuration.appID
             accountAuthorized = true
             listing = nil
             saved = configuration
@@ -275,7 +342,7 @@ struct FeishuConfigurationView: View {
     }
 
     private func select(_ folder: FeishuPersonalFolder, destination: FeishuDocumentDestination) throws {
-        guard accountAuthorized, operation == nil, listing?.folders.contains(folder) == true else {
+        guard hasAuthorizationForDraft, operation == nil, listing?.folders.contains(folder) == true else {
             throw FeishuUserAuthorizationError.required
         }
         let configuration = draft.selectingPersonalFolder(folder, for: destination)
@@ -297,5 +364,12 @@ struct FeishuConfigurationView: View {
             message = "已断开飞书连接。"
             onConfigurationChanged()
         }
+    }
+
+    private enum Detail: Hashable, Identifiable {
+        case account
+        case folder(FeishuDocumentDestination)
+
+        var id: Self { self }
     }
 }

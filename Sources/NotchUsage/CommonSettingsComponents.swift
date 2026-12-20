@@ -70,6 +70,7 @@ struct SettingsControlRow<Control: View>: View {
     let title: String
     let detail: String
     var active = true
+    var detailLineLimit: Int? = 1
     @ViewBuilder let control: Control
 
     var body: some View {
@@ -77,7 +78,10 @@ struct SettingsControlRow<Control: View>: View {
             SettingsRowIcon(symbol: symbol, active: active)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).fontWeight(.medium)
-                Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                Text(detail)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(detailLineLimit)
             }
             Spacer(minLength: 0)
             control.fixedSize()
@@ -95,13 +99,16 @@ struct SettingsDetailRow: View {
     let detail: String
     let status: String
     var active = true
+    var statusColor: Color? = nil
+    var detailLineLimit: Int? = 1
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            SettingsControlRow(symbol: symbol, title: title, detail: detail, active: active) {
+            SettingsControlRow(symbol: symbol, title: title, detail: detail, active: active,
+                               detailLineLimit: detailLineLimit) {
                 Text(status).font(.callout.weight(.medium))
-                    .foregroundStyle(active ? accent : .secondary)
+                    .foregroundStyle(statusColor ?? (active ? accent : .secondary))
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
@@ -121,6 +128,7 @@ struct SettingsDetailRow: View {
 struct SettingsDetailSheet<Content: View>: View {
     @Environment(\.dismiss) private var dismiss
     let title: String
+    var doneShortcut: KeyboardShortcut = .defaultAction
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -128,7 +136,7 @@ struct SettingsDetailSheet<Content: View>: View {
             HStack {
                 Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
+                Button("完成") { dismiss() }.keyboardShortcut(doneShortcut)
             }
             content
         }

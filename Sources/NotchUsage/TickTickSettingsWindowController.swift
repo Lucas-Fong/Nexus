@@ -16,12 +16,6 @@ final class TickTickSettingsWindowController: NSWindowController {
         onTestConnection: @escaping (String) async -> TickTickConnectionTestOutcome,
         onSaveAndConnect: @escaping (String, String?) -> Void
     ) {
-        let view = TickTickSettingsView(
-            projects: projects.filter(\.isWritable),
-            selectedProjectID: selectedProjectID,
-            onTestConnection: onTestConnection,
-            onSaveAndConnect: onSaveAndConnect
-        )
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 440, height: 370),
             styleMask: [.titled, .closable],
@@ -30,6 +24,13 @@ final class TickTickSettingsWindowController: NSWindowController {
         )
         window.title = "配置滴答清单 Open API"
         window.isReleasedWhenClosed = false
+        let view = TickTickSettingsView(
+            projects: projects.filter(\.isWritable),
+            selectedProjectID: selectedProjectID,
+            onTestConnection: onTestConnection,
+            onSaveAndConnect: onSaveAndConnect,
+            onCancel: { [weak window] in window?.close() }
+        )
         window.contentView = NSHostingView(rootView: view)
         super.init(window: window)
         WorkspaceAppearanceApplier.apply(appearance, to: window)
@@ -55,17 +56,20 @@ private struct TickTickSettingsView: View {
     private let projects: [TickTickProject]
     private let onTestConnection: (String) async -> TickTickConnectionTestOutcome
     private let onSaveAndConnect: (String, String?) -> Void
+    private let onCancel: () -> Void
 
     init(
         projects: [TickTickProject],
         selectedProjectID: String?,
         onTestConnection: @escaping (String) async -> TickTickConnectionTestOutcome,
-        onSaveAndConnect: @escaping (String, String?) -> Void
+        onSaveAndConnect: @escaping (String, String?) -> Void,
+        onCancel: @escaping () -> Void
     ) {
         _selectedProjectID = State(initialValue: selectedProjectID)
         self.projects = projects
         self.onTestConnection = onTestConnection
         self.onSaveAndConnect = onSaveAndConnect
+        self.onCancel = onCancel
     }
 
     var body: some View {
@@ -104,6 +108,11 @@ private struct TickTickSettingsView: View {
             }
             HStack {
                 Spacer()
+                Button("取消") {
+                    clearToken()
+                    onCancel()
+                }
+                .keyboardShortcut(.cancelAction)
                 Button("测试连接", action: testConnection)
                     .disabled(isTesting)
                 Button("保存并连接", action: saveAndConnect)

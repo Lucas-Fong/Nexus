@@ -48,10 +48,35 @@ enum CollectionConfigurationPresentationTests {
             var form = CollectionConfigurationPresentation(store: fixture.store)
             form.apiURL = "https://collection.test/api"
             _ = form.save(to: fixture.store)
+            TestCase.expectEqual(form.savedFolder, "")
             TestCase.expectEqual(form.disconnect(using: fixture.store), .unconfigured)
             TestCase.expectNil(try fixture.store.load())
+            TestCase.expectNil(form.savedFolder)
             TestCase.expectEqual(FileManager.default.fileExists(atPath: unrelated.path), true)
             TestCase.expectEqual(form.folder, "")
+        }
+
+        TestCase.run("收藏配置摘要：失败的替换保留原有收藏夹") {
+            let fixture = try CollectionConfigurationPresentationFixture()
+            defer { fixture.cleanup() }
+            let original = CollectionConfiguration(apiURL: "https://collection.test/api", folder: "稍后阅读")
+            try fixture.store.save(original)
+            var form = CollectionConfigurationPresentation(store: fixture.store)
+            form.folder = "新收藏夹"
+            form.apiURL = "http://collection.test/replacement"
+            TestCase.expectEqual(form.save(to: fixture.store), .invalidAPIURL)
+            TestCase.expectEqual(form.savedFolder, "稍后阅读")
+            TestCase.expectEqual(try fixture.store.load(), original)
+
+            form.apiURL = "https://collection.test/replacement"
+            TestCase.expectEqual(form.save(to: FailingCollectionConfigurationStore()), .saveFailed)
+            TestCase.expectEqual(form.savedFolder, "稍后阅读")
+            TestCase.expectEqual(form.disconnect(using: FailingCollectionConfigurationStore()), .saveFailed)
+            TestCase.expectEqual(form.savedFolder, "稍后阅读")
+
+            form.folder = " 新收藏夹 "
+            TestCase.expectEqual(form.save(to: fixture.store), .saved)
+            TestCase.expectEqual(form.savedFolder, "新收藏夹")
         }
 
         TestCase.run("收藏配置表单：保存失败使用不含链接的错误文案") {

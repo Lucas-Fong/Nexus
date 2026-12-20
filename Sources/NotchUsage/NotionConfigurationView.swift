@@ -16,6 +16,8 @@ struct NotionConfigurationView: View {
     @State private var connectionMessage: String?
     @State private var collectionFields: NotionCollectionConfigurationPresentation
     @State private var collectionMessage: String?
+    @State private var detail: Detail?
+    @State private var confirmsClearAuthorization = false
 
     init(
         notesStore: any NotionMeetingNotesConfigurationStoring,
@@ -39,37 +41,73 @@ struct NotionConfigurationView: View {
     }
 
     var body: some View {
-        GroupBox("账号连接") {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(fallbackToken.isEmpty ? "尚未授权 Notion" : "Notion 已授权")
-                        .font(.subheadline.weight(.medium))
-                    if let connectionMessage {
-                        Text(connectionMessage)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 22) {
+            SettingsListGroup(title: "连接") {
+                SettingsDetailRow(symbol: "person.crop.circle", title: "Notion 账号", detail: authorizationSummary,
+                                  status: authorizationStatus, active: !fallbackToken.isEmpty, detailLineLimit: 2) {
+                    detail = .account
+                }
+            }
+
+            SettingsListGroup(title: "保存去向") {
+                ForEach(Use.allCases) { use in
+                    if use != .note { SettingsRowDivider() }
+                    let database = selectedDatabaseName(for: use)
+                    SettingsDetailRow(symbol: use.symbol, title: use.title, detail: database ?? "尚未选择数据库",
+                                      status: database == nil ? "未设置" : "已选择", active: database != nil,
+                                      detailLineLimit: 2) {
+                        detail = .destination(use)
                     }
                 }
-                Spacer()
-                if isAuthorizing { ProgressView().controlSize(.small) }
-                Button(fallbackToken.isEmpty ? "授权 Notion" : "重新授权", action: authorize)
-                    .disabled(isAuthorizing)
-                if !connectionToken.isEmpty {
-                    Button("清除共享授权", action: clearAuthorization)
-                        .help("各保存去向保留自己的授权。")
-                        .disabled(isAuthorizing)
-                }
             }
-            .padding(.vertical, 4)
         }
-
-        GroupBox("保存去向") {
-            VStack(spacing: 0) {
-                ForEach(Use.allCases) { use in
-                    if use != .note { Divider() }
-                    destinationRow(use)
+        .sheet(item: $detail) { detail in
+            switch detail {
+            case .account:
+                SettingsDetailSheet(title: "Notion 账号", doneShortcut: .cancelAction) { accountSettings }
+            case let .destination(use):
+                SettingsDetailSheet(title: "\(use.title)保存去向", doneShortcut: .cancelAction) {
+                    destinationSettings(use)
                 }
             }
+        }
+    }
+
+    private var authorizationSummary: String {
+        if let connectionMessage { return connectionMessage }
+        if !connectionToken.isEmpty { return "此授权可用于选择各功能的数据库。" }
+        if !fallbackToken.isEmpty { return "可继续使用各保存去向已有的授权。" }
+        return "授权后可查找并选择 Notion 数据库。"
+    }
+
+    private var authorizationStatus: String {
+        if isAuthorizing { return "授权中" }
+        if !connectionToken.isEmpty { return "已保存授权" }
+        return fallbackToken.isEmpty ? "未授权" : "有去向授权"
+    }
+
+    private var accountSettings: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(authorizationSummary)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                if isAuthorizing { ProgressView().controlSize(.small) }
+                Spacer()
+                if !connectionToken.isEmpty {
+                    Button("清除共享授权", role: .destructive) { confirmsClearAuthorization = true }
+                }
+                Button(fallbackToken.isEmpty ? "授权 Notion" : "重新授权", action: authorize)
+                    .buttonStyle(.borderedProminent)
+            }
+            .disabled(isAuthorizing)
+        }
+        .alert("清除 Notion 共享授权？", isPresented: $confirmsClearAuthorization) {
+            Button("取消", role: .cancel) {}
+            Button("清除共享授权", role: .destructive, action: clearAuthorization)
+        } message: {
+            Text("各保存去向会保留各自的数据库和授权。")
         }
     }
 
@@ -90,30 +128,37 @@ struct NotionConfigurationView: View {
         }
     }
 
-    private func destinationRow(_ use: Use) -> some View {
+    private func databaseID(for use: Use) -> String? {
+        use.destination.flatMap { noteConfigurations[$0]?.dataSourceID.nonEmpty } ?? collectionID(for: use)
+    }
+
+    private func selectedDatabaseName(for use: Use) -> String? {
+        guard let id = databaseID(for: use) else { return nil }
+        return catalogs[token(for: use)]?.choices.first(where: { $0.id == id })?.title
+            ?? savedTitle(for: use) ?? "已选择数据库"
+    }
+
+    private func destinationSettings(_ use: Use) -> some View {
         let token = token(for: use)
         let catalog = catalogs[token]
         let choices = (catalog?.choices ?? []).filter { use != .collection || $0.collectionChoice != nil }
-        let id = use.destination.flatMap { noteConfigurations[$0]?.dataSourceID.nonEmpty } ?? collectionID(for: use)
+        let id = databaseID(for: use)
         let hasSavedSettings = use.destination.map { noteConfigurations[$0]?.isPersistable == true } ?? (collection != nil)
-        let name = id.flatMap { selected in choices.first(where: { $0.id == selected })?.title }
-            ?? savedTitle(for: use)
-            ?? (id == nil ? "选择数据库" : "已选择数据库")
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(use.title)
-                        .font(.subheadline.weight(.medium))
-                    if let templateHint = use.templateHint {
-                        Text(templateHint)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
+        return VStack(alignment: .leading, spacing: 12) {
+            if token.isEmpty {
+                Text("请先在 Notion 设置页授权，再选择数据库。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            if let templateHint = use.templateHint {
+                Text(templateHint)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            LabeledContent("数据库") {
                 SearchableDestinationPicker(
                     title: use.title,
-                    currentName: name,
+                    currentName: selectedDatabaseName(for: use) ?? "选择数据库",
                     currentID: id,
                     options: choices,
                     optionName: { $0.title },
@@ -124,14 +169,13 @@ struct NotionConfigurationView: View {
                     onSave: { try save($0, for: use, token: token) },
                     onClear: hasSavedSettings ? { try clear(use) } : nil
                 )
+                .frame(maxWidth: 260, alignment: .trailing)
                 .disabled(isAuthorizing || (token.isEmpty && !hasSavedSettings))
             }
             if use == .collection, id != nil {
                 collectionFieldSettings
             }
         }
-        .padding(.vertical, 9)
-        .padding(.horizontal, 4)
     }
 
     private func collectionID(for use: Use) -> String? {
@@ -268,6 +312,13 @@ struct NotionConfigurationView: View {
         }
     }
 
+    private enum Detail: Hashable, Identifiable {
+        case account
+        case destination(Use)
+
+        var id: Self { self }
+    }
+
     private enum Use: String, CaseIterable, Identifiable {
         case note = "笔记"
         case meeting = "会议纪要"
@@ -276,6 +327,15 @@ struct NotionConfigurationView: View {
 
         var id: Self { self }
         var title: String { rawValue }
+
+        var symbol: String {
+            switch self {
+            case .note: "note.text"
+            case .meeting: "calendar"
+            case .capture: "square.and.pencil"
+            case .collection: "bookmark"
+            }
+        }
 
         var templateHint: String? {
             switch self {
