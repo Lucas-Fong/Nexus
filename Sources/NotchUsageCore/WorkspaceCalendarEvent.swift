@@ -90,6 +90,45 @@ public struct WorkspaceCalendarAgenda: Sendable {
     public var today: [WorkspaceCalendarEvent] { days.first(where: \.isToday)?.events ?? [] }
     public var later: [WorkspaceCalendarEvent] { days.filter { !$0.isToday }.flatMap(\.events) }
     public var count: Int { days.reduce(0) { $0 + $1.events.count } }
+    public var isEmpty: Bool { days.isEmpty }
+
+    /// The three-row viewport is shared by all dates. Reserve room for outstanding
+    /// invitations across the week, retaining the remaining rows for scrolling.
+    package func daysForDisplay(visibleRows: Int) -> [Day] {
+        guard visibleRows > 0, count > visibleRows else { return days }
+        let orderedDays = days.map { day in
+            Day(date: day.date, isToday: day.isToday,
+                events: WorkspaceCalendarEvent.balancedForDisplay(day.events, visibleRows: visibleRows))
+        }
+        let rows = orderedDays.flatMap(\.events)
+        // An explicit invitation takes precedence over ordinary WeCom entries
+        // with no response information at all. Keep the existing order on ties.
+        let prioritized = rows.sorted { $0.displayPriority > $1.displayPriority }
+        var represented = Set<WorkspaceCalendarProvider?>()
+        var first = Set<WorkspaceCalendarEvent>()
+        for event in prioritized where event.displayPriority > 0 {
+            if represented.insert(event.sourceProvider).inserted { first.insert(event) }
+            if first.count == visibleRows { break }
+        }
+        for event in prioritized {
+            if first.count == visibleRows { break }
+            first.insert(event)
+        }
+        guard !rows.prefix(visibleRows).allSatisfy(first.contains) else { return orderedDays }
+        var result: [Day] = []
+        for inFirstRows in [true, false] {
+            for day in orderedDays {
+                let events = day.events.filter { first.contains($0) == inFirstRows }
+                guard !events.isEmpty else { continue }
+                if let last = result.last, last.date == day.date {
+                    result[result.count - 1] = Day(date: day.date, isToday: day.isToday, events: last.events + events)
+                } else {
+                    result.append(Day(date: day.date, isToday: day.isToday, events: events))
+                }
+            }
+        }
+        return result
+    }
 
     public init(events: [WorkspaceCalendarEvent], now: Date = .now, calendar: Calendar = .current) {
         let today = calendar.startOfDay(for: now)
@@ -133,6 +172,15 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         let recurrenceID: String?
     }
 
+    // Identification for display is independent of permission to reply. A
+    // recurring master or an invitation without our ATTENDEE can still be synced.
+    struct CalDAVOccurrence: Hashable, Codable, Sendable {
+        let uid: String
+        let originalStart: Date
+        let fromInbox: Bool
+        let recurring: Bool?
+    }
+
     public let title: String
     public let start: Date
     public let end: Date
@@ -146,6 +194,8 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
     public let attendees: [String]
     public package(set) var participationStatus: ParticipationStatus?
     package private(set) var calDAVInvitation: CalDAVInvitation?
+    private(set) var calDAVOccurrence: CalDAVOccurrence?
+    package var isFromCalDAVInbox: Bool { calDAVOccurrence?.fromInbox == true }
     package var calDAVSourceID: String?
     package var sourceProvider: WorkspaceCalendarProvider?
 
@@ -186,8 +236,8 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
             < (rhs.calendarName ?? "", rhs.sourceProvider?.rawValue ?? "", rhs.calDAVSourceID ?? "")
     }
 
-    /// Every event the user has not explicitly declined stays visible: no response,
-    /// a pending invitation, accepted and tentative are all included.
+    /// Only a definite decline from the user hides an event. A missing, empty,
+    /// unrecognised or conflicting response stays visible as pending.
     public var isVisibleInWorkspaceAgenda: Bool {
         participationStatus != .declined
     }
@@ -203,7 +253,7 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
 
     /// Spread providers across the first visible rows: a busy local calendar must not
     /// push another enabled provider entirely below the popup's scroll viewport.
-    /// Ordering within each provider stays chronological.
+    /// Within each provider, keep pending invitations first, then order by time.
     public static func balancedForDisplay(_ events: [Self], visibleRows: Int) -> [Self] {
         guard visibleRows > 0, events.count > visibleRows else { return events }
         var buckets: [WorkspaceCalendarProvider?: [Self]] = [:]
@@ -212,9 +262,7 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         // instead of being buried under later rows once the viewport scrolls.
         for key in buckets.keys {
             buckets[key]?.sort { lhs, rhs in
-                let lhsPending = lhs.participationStatus == .needsAction
-                let rhsPending = rhs.participationStatus == .needsAction
-                if lhsPending != rhsPending { return lhsPending }
+                if lhs.displayPriority != rhs.displayPriority { return lhs.displayPriority > rhs.displayPriority }
                 return ordered(lhs, rhs)
             }
         }
@@ -236,15 +284,26 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         return result
     }
 
+    fileprivate var displayPriority: Int {
+        if participationStatus == .needsAction { return isAllDay ? 3 : 5 }
+        // WeCom can omit the user's attendee response entirely until they reply.
+        guard participationStatus == nil, sourceProvider == .weCom || sourceProvider == .weComCLI else { return 0 }
+        if !isAllDay, isFromCalDAVInbox || calDAVOccurrence?.recurring == true { return 4 }
+        if isAllDay { return 1 }
+        return attendees.isEmpty ? 2 : 3
+    }
+
     // Color is derived display data from EventKit. Keep persistence and equality
     // identical to the pre-color model so cached WeCom snapshots and dedup are unaffected.
     private enum CodingKeys: String, CodingKey {
         case title, start, end, isAllDay, url, location, notes, calendarName, calendarItemID
-        case attendees, participationStatus, calDAVInvitation, calDAVSourceID, sourceProvider
+        case attendees, participationStatus, calDAVInvitation, calDAVOccurrence, calDAVSourceID, sourceProvider
     }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        let participationStatus = try values.decodeIfPresent(String.self, forKey: .participationStatus)
+            .map { Self.normalizedParticipationStatus($0) }
         self.init(
             title: try values.decode(String.self, forKey: .title),
             start: try values.decode(Date.self, forKey: .start),
@@ -256,9 +315,10 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
             calendarName: try values.decodeIfPresent(String.self, forKey: .calendarName),
             calendarItemID: try values.decodeIfPresent(String.self, forKey: .calendarItemID),
             attendees: try values.decodeIfPresent([String].self, forKey: .attendees) ?? [],
-            participationStatus: try values.decodeIfPresent(ParticipationStatus.self, forKey: .participationStatus)
+            participationStatus: participationStatus
         )
         calDAVInvitation = try values.decodeIfPresent(CalDAVInvitation.self, forKey: .calDAVInvitation)
+        calDAVOccurrence = try values.decodeIfPresent(CalDAVOccurrence.self, forKey: .calDAVOccurrence)
         calDAVSourceID = try values.decodeIfPresent(String.self, forKey: .calDAVSourceID)
         sourceProvider = try values.decodeIfPresent(WorkspaceCalendarProvider.self, forKey: .sourceProvider)
     }
@@ -277,6 +337,7 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         try container.encode(attendees, forKey: .attendees)
         try container.encodeIfPresent(participationStatus, forKey: .participationStatus)
         try container.encodeIfPresent(calDAVInvitation, forKey: .calDAVInvitation)
+        try container.encodeIfPresent(calDAVOccurrence, forKey: .calDAVOccurrence)
         try container.encodeIfPresent(calDAVSourceID, forKey: .calDAVSourceID)
         try container.encodeIfPresent(sourceProvider, forKey: .sourceProvider)
     }
@@ -288,7 +349,7 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
             && lhs.calendarName == rhs.calendarName && lhs.calendarItemID == rhs.calendarItemID
             && lhs.attendees == rhs.attendees && lhs.participationStatus == rhs.participationStatus
             && lhs.calDAVInvitation == rhs.calDAVInvitation && lhs.calDAVSourceID == rhs.calDAVSourceID
-            && lhs.sourceProvider == rhs.sourceProvider
+            && lhs.calDAVOccurrence == rhs.calDAVOccurrence && lhs.sourceProvider == rhs.sourceProvider
     }
 
     public func hash(into hasher: inout Hasher) {
@@ -304,6 +365,7 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         hasher.combine(attendees)
         hasher.combine(participationStatus)
         hasher.combine(calDAVInvitation)
+        hasher.combine(calDAVOccurrence)
         hasher.combine(calDAVSourceID)
         hasher.combine(sourceProvider)
     }
@@ -327,10 +389,15 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
     }
 
     package static func parseCalDAV(
-        _ documents: [(text: String, resourceURL: URL?)], in range: Range<Date>, timeZone: TimeZone, attendeeAccount: String?
+        _ documents: [(text: String, resourceURL: URL?)], in range: Range<Date>, timeZone: TimeZone, attendeeAccount: String?,
+        inbox: [(text: String, resourceURL: URL?)] = []
     ) -> [Self] {
-        let records = documents.flatMap { components($0.text, resourceURL: $0.resourceURL) }
         let account = nonempty(attendeeAccount)?.lowercased()
+        var records = documents.flatMap { components($0.text, resourceURL: $0.resourceURL) }
+        if !inbox.isEmpty {
+            let messages = inbox.flatMap { components($0.text, resourceURL: $0.resourceURL, fromInbox: true) }
+            records = mergingInbox(messages, into: records, timeZone: timeZone, account: account)
+        }
         var overrides: [String: Set<Date>] = [:]
         for record in records {
             guard let uid = record.fields["UID"]?.1,
@@ -361,6 +428,10 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
                                       attendees: event.attendees, participationStatus: event.participationStatus,
                                       calendarColor: event.calendarColor)
                 occurrence.calDAVInvitation = event.calDAVInvitation
+                if let identity = event.calDAVOccurrence {
+                    occurrence.calDAVOccurrence = .init(uid: identity.uid, originalStart: start,
+                                                        fromInbox: identity.fromInbox, recurring: identity.recurring)
+                }
                 return occurrence
             }
         }.filter { $0.start < range.upperBound && $0.end >= range.lowerBound }
@@ -370,6 +441,8 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
 
     private struct Component {
         var resourceURL: URL?
+        var fromInbox = false
+        var cancelled = false
         var fields: [String: Property] = [:]
         var excludedDates: [Property] = []
         var addedDates: [Property] = []
@@ -377,7 +450,51 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         var attendeeLines: [Range<Int>] = []
     }
 
-    private static func components(_ text: String, resourceURL: URL?) -> [Component] {
+    private struct ComponentKey: Hashable {
+        let uid: String
+        let recurrenceID: Date?
+    }
+
+    private static func mergingInbox(
+        _ messages: [Component], into calendar: [Component], timeZone: TimeZone, account: String?
+    ) -> [Component] {
+        func key(_ record: Component) -> ComponentKey? {
+            guard let uid = nonempty(record.fields["UID"]?.1) else { return nil }
+            let original = record.fields["RECURRENCE-ID"].flatMap { date(from: $0, defaultZone: timeZone) }
+            return ComponentKey(uid: uid, recurrenceID: original)
+        }
+        func response(_ record: Component) -> ParticipationStatus? {
+            guard let account else { return nil }
+            let attendees = record.attendees.compactMap(attendee(from:)).filter { $0.address == account }
+            return ownParticipationStatus(attendees.map(\.participationStatus))
+        }
+        var result = calendar
+        var indices: [ComponentKey: Int] = [:]
+        for (index, record) in calendar.enumerated() {
+            if let id = key(record) { indices[id] = index }
+        }
+        for message in messages {
+            guard let id = key(message) else { continue }
+            guard let index = indices[id] else {
+                indices[id] = result.count
+                result.append(message)
+                continue
+            }
+            let existing = result[index]
+            let sequence = Int(message.fields["SEQUENCE"]?.1 ?? "") ?? 0
+            let current = Int(existing.fields["SEQUENCE"]?.1 ?? "") ?? 0
+            // A stale REQUEST cannot reset a reply already recorded in the calendar.
+            if sequence > current || (sequence == current && message.cancelled && !existing.cancelled) {
+                result[index] = message
+            } else if sequence == current, !existing.cancelled, response(message) == .declined,
+                      response(existing) == nil || response(existing) == .needsAction {
+                result[index] = message
+            }
+        }
+        return result
+    }
+
+    private static func components(_ text: String, resourceURL: URL?, fromInbox: Bool = false) -> [Component] {
         var lines: [(text: String, range: Range<Int>)] = []
         for (index, line) in text.components(separatedBy: "\n").enumerated() {
             let value = line.trimmingCharacters(in: CharacterSet(charactersIn: "\r"))
@@ -391,13 +508,22 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         var records: [Component] = []
         var component: Component?
         var nestedComponents = 0
+        var method: String?
         for (rawLine, lineRange) in lines {
             let line = normalizeAttendeeLine(rawLine)
-            if line == "BEGIN:VEVENT" {
-                component = Component(resourceURL: resourceURL)
+            if line == "BEGIN:VCALENDAR" {
+                method = nil
+            } else if component == nil, line.uppercased().hasPrefix("METHOD:") {
+                method = line.dropFirst(7).trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            } else if line == "BEGIN:VEVENT" {
+                component = Component(resourceURL: resourceURL, fromInbox: fromInbox, cancelled: method == "CANCEL")
                 nestedComponents = 0
-            } else if let record = component, line == "END:VEVENT" {
-                records.append(record)
+            } else if var record = component, line == "END:VEVENT" {
+                let status = record.fields["STATUS"]?.1.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                record.cancelled = record.cancelled || status == "CANCELLED" || status == "CANCELED"
+                if !fromInbox || method == nil || method == "REQUEST" || method == "CANCEL" {
+                    records.append(record)
+                }
                 component = nil
             } else if component != nil, line.hasPrefix("BEGIN:") {
                 nestedComponents += 1
@@ -442,7 +568,7 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
     private struct Attendee {
         let name: String?
         let address: String?
-        let participationStatus: ParticipationStatus?
+        let participationStatus: ParticipationStatus
     }
 
     private static func parameters(in header: String) -> [String: String] {
@@ -463,15 +589,15 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         default: break
         }
         let address = attendeeDisplayName(name: nil, address: URL(string: field.1))
-        let status = (parameters["PARTSTAT"] ?? ParticipationStatus.needsAction.rawValue).uppercased()
+        let status = parameters["PARTSTAT"].map { normalizedParticipationStatus($0) } ?? .needsAction
         return Attendee(name: nonempty(parameters["CN"]) ?? address, address: address?.lowercased(),
-                        participationStatus: ParticipationStatus(rawValue: status))
+                        participationStatus: status)
     }
 
     private static func invitation(
         for record: Component, attendeeAccount: String, ownAttendees: [Attendee]
     ) -> CalDAVInvitation? {
-        guard ownAttendees.count == 1, let resourceURL = record.resourceURL,
+        guard ownAttendees.count == 1, let resourceURL = record.resourceURL, resourceURL.pathExtension.lowercased() == "ics",
               let uid = nonempty(record.fields["UID"]?.1),
               let organizer = record.fields["ORGANIZER"],
               let organizerAddress = attendeeDisplayName(name: nil, address: URL(string: organizer.1)),
@@ -492,15 +618,14 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
             record.fields["UID"]?.1 == target.uid && record.fields["RECURRENCE-ID"]?.1 == target.recurrenceID
                 && record.fields["DTSTART"].flatMap { date(from: $0, defaultZone: timeZone) } == event.start
         }
-        guard matches.count == 1, let record = matches.first,
-              record.fields["STATUS"]?.1.uppercased() != "CANCELLED" else { return nil }
+        guard matches.count == 1, let record = matches.first, !record.cancelled else { return nil }
         let own = record.attendees.enumerated().compactMap { index, property -> (Int, Attendee)? in
             guard let value = attendee(from: property), value.address == account else { return nil }
             return (index, value)
         }
         guard invitation(for: record, attendeeAccount: account, ownAttendees: own.map(\.1)) == target,
-              let (index, attendee) = own.first, let status = attendee.participationStatus else { return nil }
-        return (record.attendees[index], record.attendeeLines[index], status)
+              let (index, attendee) = own.first else { return nil }
+        return (record.attendees[index], record.attendeeLines[index], attendee.participationStatus)
     }
 
     package static func calDAVReplyStatus(
@@ -608,6 +733,20 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         return result
     }
 
+    /// WeCom invitations can omit, blank or use an unfamiliar response value before
+    /// the user replies. Only a recognised explicit decline may hide the event.
+    static func normalizedParticipationStatus(_ raw: String) -> ParticipationStatus {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .needsAction }
+        let normalized = trimmed.uppercased().replacingOccurrences(of: "_", with: "-")
+        return ParticipationStatus(rawValue: normalized) ?? .needsAction
+    }
+
+    static func ownParticipationStatus(_ responses: [ParticipationStatus]) -> ParticipationStatus? {
+        guard let first = responses.first, responses.allSatisfy({ $0 == first }) else { return nil }
+        return first
+    }
+
     private static let weekdays = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"]
 
     private static func recurrences(of origin: Date, rule: String, in range: Range<Date>, calendar: Calendar) -> [Date] {
@@ -615,6 +754,14 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         for part in rule.uppercased().split(separator: ";") {
             let field = part.split(separator: "=", maxSplits: 1)
             if field.count == 2 { parts[String(field[0])] = String(field[1]) }
+        }
+        // Some weekly series repeat the start time in the rule. Such constraints
+        // are redundant for a single slot and must not discard the entire week.
+        let timeParts: [(String, Calendar.Component)] = [("BYHOUR", .hour), ("BYMINUTE", .minute), ("BYSECOND", .second)]
+        for (key, component) in timeParts {
+            if let value = parts.removeValue(forKey: key), Int(value) != calendar.component(component, from: origin) {
+                return []
+            }
         }
         guard Set(parts.keys).isSubset(of: ["FREQ", "INTERVAL", "UNTIL", "COUNT", "BYDAY", "WKST"]),
               let frequency = parts["FREQ"], ["DAILY", "WEEKLY"].contains(frequency) else { return [] }
@@ -660,7 +807,7 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
 
     private static func makeEvent(_ record: Component, timeZone: TimeZone, attendeeAccount: String? = nil) -> Self? {
         let fields = record.fields
-        guard fields["STATUS"]?.1.uppercased() != "CANCELLED",
+        guard !record.cancelled,
               let start = fields["DTSTART"], let startDate = date(from: start, defaultZone: timeZone) else { return nil }
         let allDay = start.1.count == 8
         var calendar = Calendar(identifier: .gregorian)
@@ -670,14 +817,20 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         let title = fields["SUMMARY"].map { unescapeText($0.1).replacingOccurrences(of: "\n", with: " ") } ?? ""
         let attendees = record.attendees.compactMap(attendee(from:))
         let ownAttendees = attendees.filter { attendeeAccount != nil && $0.address == attendeeAccount }
-        let replies = Set(ownAttendees.map(\.participationStatus))
+        let response = ownParticipationStatus(ownAttendees.map(\.participationStatus))
         var event = Self(title: title, start: startDate, end: endDate, isAllDay: allDay,
                          url: fields["URL"].flatMap { URL(string: $0.1) },
                          location: fields["LOCATION"].map { unescapeText($0.1) },
                          notes: fields["DESCRIPTION"].map { unescapeText($0.1) },
-                         attendees: attendees.compactMap(\.name), participationStatus: replies.count == 1 ? replies.first ?? nil : nil)
+                         attendees: attendees.compactMap(\.name), participationStatus: response)
         if let attendeeAccount {
             event.calDAVInvitation = invitation(for: record, attendeeAccount: attendeeAccount, ownAttendees: ownAttendees)
+            if let uid = nonempty(fields["UID"]?.1) {
+                let original = fields["RECURRENCE-ID"].flatMap { date(from: $0, defaultZone: timeZone) } ?? startDate
+                let recurring = fields["RRULE"] != nil || fields["RECURRENCE-ID"] != nil || !record.addedDates.isEmpty
+                event.calDAVOccurrence = .init(uid: uid, originalStart: original, fromInbox: record.fromInbox,
+                                              recurring: recurring)
+            }
         }
         return event
     }

@@ -264,7 +264,13 @@ final class WeComCalendarModel: ObservableObject {
         }
         do {
             try Task.checkCancellation()
-            let events = try await client.events(credential: credential, sourceID: sourceID, now: now, onFirstDay: onFirstDay)
+            let hasCachedInbox = snapshots[sourceID]?.events.contains(where: { $0.isFromCalDAVInbox && $0.end > now }) == true
+            let events = try await client.events(
+                credential: credential, sourceID: sourceID, now: now,
+                includeUnassignedInbox: sourceID == currentSourceIDs.min(), hasCachedInbox: hasCachedInbox,
+                previousEvents: snapshots[sourceID]?.events ?? [],
+                onFirstDay: onFirstDay
+            )
             return (sourceID, .success(events))
         } catch {
             return (sourceID, .failure(error))

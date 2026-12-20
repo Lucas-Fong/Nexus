@@ -74,6 +74,94 @@ enum WeComCLICalendarTests {
             TestCase.expectEqual(calendar.component(.day, from: events[2].start), 11)
         }
 
+        TestCase.run("企微 CLI 未回复邀请未归属日历时仍随所选日历展示") {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+            let now = try Date("2026-12-09T06:00:00Z", strategy: .iso8601)
+            let payload = Data(#"""
+                {"schedule_list_count":4,"schedule_list":[
+                  {"schedule_id":"selected","cal_id":"selected","calendar_name":"工作日历","subject":"已选日历会议","begin_time":"2026-12-10 10:00:00","end_time":"2026-12-10 11:00:00"},
+                  {"schedule_id":"pending","calendar_name":"工作日历","subject":"未回复邀请","begin_time":"2026-12-10 13:00:00","end_time":"2026-12-10 14:00:00","attendees":[{"name":"我"}]},
+                  {"schedule_id":"past","calendar_name":"工作日历","subject":"已结束邀请","begin_time":"2026-12-09 10:00:00","end_time":"2026-12-09 11:00:00"},
+                  {"schedule_id":"other","cal_id":"other","calendar_name":"其他日历","subject":"未选日历会议","begin_time":"2026-12-10 15:00:00","end_time":"2026-12-10 16:00:00"}
+                ]}
+                """#.utf8)
+            let agenda = try WeComCLICalendarAgenda(data: payload, now: now, calendar: calendar)
+            TestCase.expectEqual(agenda.sources.map(\.id), ["other", "selected"])
+            let events = try agenda.events(sourceID: "selected")
+            TestCase.expectEqual(events.map(\.title), ["已选日历会议", "未回复邀请"])
+            TestCase.expectEqual(events.map(\.participationStatus), [nil, nil])
+        }
+
+        TestCase.run("企微 CLI 按本人回复和归属日历筛选，缓存恢复后两场未回复周会仍在之后") {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+            let now = try Date("2026-12-20T14:36:00Z", strategy: .iso8601)
+            let payload = Data(#"""
+                {"schedule_list":[
+                  {"cal_id":"work","calendar_name":"工作","subject":"接受","begin_time":"2026-12-21 10:00:00","end_time":"2026-12-21 12:00:00","response_status":"ACCEPTED"},
+                  {"cal_id":"work","subject":"待定","begin_time":"2026-12-21 13:30:00","end_time":"2026-12-21 17:30:00","attendees":[{"is_self":true,"response_status":"tentative"}]},
+                  {"cal_id":"work","subject":"第一场周会","begin_time":"2026-12-22 14:00:00","end_time":"2026-12-22 15:00:00","attendees":[{"is_self":false,"response_status":"DECLINED"},{"is_self":true}]},
+                  {"calendar_name":"工作","subject":"第二场周会","begin_time":"2026-12-22 17:00:00","end_time":"2026-12-22 18:00:00","attendees":[{"name":"其他人","response_status":"DECLINED"}]},
+                  {"cal_id":"work","subject":"拒绝","begin_time":"2026-12-22 19:00:00","end_time":"2026-12-22 20:00:00","attendees":[{"is_self":true,"response_status":"DECLINED"},{"is_self":false,"response_status":"NEEDS-ACTION"}]},
+                  {"cal_id":"work","subject":"取消","status":"CANCELLED","begin_time":"2026-12-22 20:00:00","end_time":"2026-12-22 21:00:00"},
+                  {"cal_id":"other","calendar_name":"项目","subject":"未选中","begin_time":"2026-12-22 08:00:00","end_time":"2026-12-22 09:00:00"},
+                  {"calendar_name":"项目","subject":"未选中且缺少 ID","begin_time":"2026-12-22 12:00:00","end_time":"2026-12-22 13:00:00"}
+                ]}
+                """#.utf8)
+            let response = try WeComCLICalendarAgenda(data: payload, now: now, calendar: calendar)
+            let events = try response.events(sourceID: "work")
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = FileWeComCalendarCredentialStore(applicationSupportRoot: root, connection: .cli)
+            try store.saveAgenda(events, for: "fixture", sourceID: "work", fetchedAt: now)
+            let restored = try FileWeComCalendarCredentialStore(applicationSupportRoot: root, connection: .cli)
+                .loadAgenda(for: "fixture", sourceID: "work")
+            let agenda = WorkspaceCalendarAgenda(eventsByProvider: [.weComCLI: restored?.events ?? []],
+                                                 activeProviders: [.weComCLI], now: now + 1, calendar: calendar)
+            TestCase.expectEqual(agenda.later.map(\.title), ["接受", "待定", "第一场周会", "第二场周会"])
+            TestCase.expectEqual(agenda.later.map(\.participationStatus), [.accepted, .tentative, .needsAction, nil])
+            let rows = agenda.daysForDisplay(visibleRows: 3).flatMap(\.events)
+            TestCase.expectEqual(rows.map(\.title), ["接受", "第一场周会", "第二场周会", "待定"])
+        }
+
+        TestCase.run("企微 CLI 本人状态冲突或未知继续显示，明确拒绝、取消和已结束不进入浮层") {
+            let now = try Date("2026-12-20T14:36:00Z", strategy: .iso8601)
+            let data = Data(#"""
+                {"schedule_list":[
+                  {"cal_id":"work","subject":"冲突","begin_time":"2026-12-20T15:00:00Z","end_time":"2026-12-20T15:30:00Z","attendees":[{"is_current_user":true,"status":"DECLINED"},{"is_current_user":true,"status":"NEEDS-ACTION"}]},
+                  {"cal_id":"work","subject":"未知","begin_time":"2026-12-20T16:00:00Z","end_time":"2026-12-20T16:30:00Z","response_status":"unknown"},
+                  {"cal_id":"work","subject":"拒绝","begin_time":"2026-12-20T17:00:00Z","end_time":"2026-12-20T17:30:00Z","response_status":"declined"},
+                  {"cal_id":"work","subject":"已取消","is_canceled":true},
+                  {"cal_id":"work","subject":"已结束","begin_time":"2026-12-20T13:00:00Z","end_time":"2026-12-20T14:36:00Z"}
+                ]}
+                """#.utf8)
+            let events = try WeComCLICalendarAgenda(data: data, now: now).events(sourceID: "work")
+            let agenda = WorkspaceCalendarAgenda(events: events, now: now)
+            TestCase.expectEqual(agenda.days.flatMap(\.events).map(\.title), ["冲突", "未知"])
+        }
+
+        TestCase.run("企微 CLI 用已保存的日历名称识别未分配邀请，同名日历不跨本匹配") {
+            let now = try Date("2026-12-20T14:36:00Z", strategy: .iso8601)
+            let data = Data(#"""
+                {"schedule_list":[
+                  {"calendar_name":"工作","subject":"待回复","begin_time":"2026-12-22T06:00:00Z","end_time":"2026-12-22T07:00:00Z","attendees":[{"is_self":1,"response_status":0},{"is_self":0,"response_status":3}]},
+                  {"cal_id":"selected","subject":"接受","begin_time":"2026-12-22T07:00:00Z","end_time":"2026-12-22T08:00:00Z","response_status":2},
+                  {"cal_id":"selected","subject":"待定","begin_time":"2026-12-22T08:00:00Z","end_time":"2026-12-22T09:00:00Z","response_status":1},
+                  {"cal_id":"selected","subject":"拒绝","begin_time":"2026-12-22T09:00:00Z","end_time":"2026-12-22T10:00:00Z","response_status":3}
+                ]}
+                """#.utf8)
+            let page = try WeComCLICalendarAgenda(data: data, now: now)
+            let work = WeComCalendarSource(id: "selected", title: "工作")
+            let other = WeComCalendarSource(id: "other", title: "工作")
+            let events = try page.events(sourceID: work.id, knownSources: [work])
+            TestCase.expectEqual(WorkspaceCalendarAgenda(events: events, now: now).later.map(\.participationStatus),
+                                 [.needsAction, .accepted, .tentative])
+            let ambiguous = try page.events(sourceID: other.id, knownSources: [work, other])
+            TestCase.expectEqual(WorkspaceCalendarAgenda(events: ambiguous, now: now).isEmpty, true)
+        }
+
         TestCase.run("企微 CLI 不把失败、截断或选中日历损坏当成清空日程") {
             let samples = [
                 #"{"error":{"code":853004}}"#,
@@ -113,6 +201,147 @@ enum WeComCLICalendarTests {
             TestCase.expectEqual(query["begin_time"], "2026-12-09 00:00:00")
             TestCase.expectEqual(query["end_time"], "2026-12-15 23:59:59")
         }
+
+        await TestCase.run("CalDAV 普通周查询仅返回周日、周一和周四时，补查两场周二例会并在刷新后保留") {
+            let client = WeComCalendarClient { request in
+                guard request.httpMethod == "REPORT", let url = request.url,
+                      url.absoluteString == CalendarInboxDAVServer.workURL else { throw URLError(.unsupportedURL) }
+                let query = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+                let supplemental = query.contains("prop-filter name=\"RRULE\"") && query.contains("<c:expand ")
+                let entries: [(String, String, String)] = supplemental ? [
+                    ("周会甲", "20261201T060000Z", "20261201T070000Z"),
+                    ("周会乙", "20261222T090000Z", "20261222T100000Z")
+                ] : [
+                    ("全天", "20261220", "20261223"),
+                    ("周一安排", "20261221T020000Z", "20261221T040000Z"),
+                    ("周四安排", "20261224T070000Z", "20261224T080000Z")
+                ]
+                let xml = entries.enumerated().map { index, entry in
+                    let id = "\(supplemental ? "repeat" : "normal")-\(index)"
+                    var lines = ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:\(id)", "SUMMARY:\(entry.0)",
+                                 "DTSTART:\(entry.1)", "DTEND:\(entry.2)", "ATTENDEE;PARTSTAT=DECLINED:mailto:other@example.test"]
+                    if supplemental {
+                        if index == 0 {
+                            lines += ["RRULE:FREQ=WEEKLY;BYDAY=TU", "ATTENDEE:mailto:owner@example.test"]
+                        } else {
+                            lines.append("RECURRENCE-ID:20261222T090000Z")
+                        }
+                    }
+                    lines += ["END:VEVENT", "END:VCALENDAR"]
+                    return """
+                        <d:response><d:href>/calendars/fixture/work/\(id).ics</d:href>
+                        <d:propstat><d:prop><c:calendar-data>\(lines.joined(separator: "\n"))</c:calendar-data></d:prop>
+                        <d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+                        """
+                }.joined()
+                let body = "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\">\(xml)</d:multistatus>"
+                return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 207, httpVersion: nil, headerFields: nil)!)
+            }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+            let now = try Date("2026-12-20T15:34:00Z", strategy: .iso8601)
+            let credential = WeComCalendarCredential(account: "owner@example.test", password: "fixture")
+            for time in [now, now + 60] {
+                let events = try await client.events(credential: credential, sourceID: CalendarInboxDAVServer.workURL,
+                                                     now: time, calendar: calendar)
+                let restored = try JSONDecoder().decode([WorkspaceCalendarEvent].self, from: JSONEncoder().encode(events))
+                let agenda = WorkspaceCalendarAgenda(eventsByProvider: [.weCom: restored], activeProviders: [.weCom],
+                                                     now: time, calendar: calendar)
+                TestCase.expectEqual(agenda.days.map { calendar.component(.day, from: $0.date) }, [20, 21, 22, 24])
+                let rows = agenda.daysForDisplay(visibleRows: 3).flatMap(\.events)
+                TestCase.expectEqual(rows.count, 5)
+                let meetings = rows.prefix(3).filter { $0.title.hasPrefix("周会") }
+                TestCase.expectEqual(meetings.map { calendar.component(.hour, from: $0.start) }, [14, 17])
+                TestCase.expectEqual(meetings.map(\.participationStatus), [.needsAction, nil])
+                let failing = WeComCalendarClient { request in
+                    guard let url = request.url else { throw URLError(.badURL) }
+                    let body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+                    let status = body.contains("RRULE") ? 503 : 207
+                    return (Data(#"<d:multistatus xmlns:d="DAV:"/>"#.utf8),
+                            HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+                }
+                do {
+                    _ = try await failing.events(credential: credential, sourceID: CalendarInboxDAVServer.workURL,
+                                                 now: time, calendar: calendar, previousEvents: restored)
+                    TestCase.expectEqual("覆盖缓存", "应保留周会快照")
+                } catch WeComCalendarError.invalidResponse {}
+            }
+        }
+
+        await TestCase.run("企微 CalDAV 未回复邀请从日程收件箱合并展示") {
+            let server = CalendarInboxDAVServer()
+            let client = WeComCalendarClient { try await server.respond(to: $0) }
+            let now = try Date("2032-01-15T00:00:00Z", strategy: .iso8601)
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+            let credential = WeComCalendarCredential(account: "owner@example.test", password: "fixture")
+            let events = try await client.events(
+                credential: credential, sourceID: CalendarInboxDAVServer.workURL, now: now, calendar: calendar
+            )
+            TestCase.expectEqual(events.map(\.title), ["已接受会议", "未回复邀请"])
+            TestCase.expectEqual(events.first(where: { $0.title == "未回复邀请" })?.participationStatus, .needsAction)
+            let agenda = WorkspaceCalendarAgenda(
+                eventsByProvider: [.weCom: events], activeProviders: [.weCom], now: now, calendar: calendar
+            )
+            TestCase.expectEqual(agenda.days.flatMap(\.events).map(\.title), ["已接受会议", "未回复邀请"])
+        }
+
+        await TestCase.run("收件箱按默认日历读取无后缀邀请，无 ETag 时重新读取，失败不清空快照") {
+            let server = CalendarInboxDAVServer()
+            await server.setInboxState(.pending)
+            let client = WeComCalendarClient { try await server.respond(to: $0) }
+            let now = try Date("2032-01-15T00:00:00Z", strategy: .iso8601)
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .gmt
+            let credential = WeComCalendarCredential(account: "owner@example.test", password: "fixture")
+            let sourceID = CalendarInboxDAVServer.workURL
+            let other = try await client.events(credential: credential, sourceID: CalendarInboxDAVServer.otherURL,
+                                                now: now, calendar: calendar)
+            TestCase.expectEqual(other.isEmpty, true)
+            let events = try await client.events(credential: credential, sourceID: sourceID, now: now,
+                                                 calendar: calendar, includeUnassignedInbox: false)
+            TestCase.expectEqual(events.map(\.title), ["已接受会议", "未回复邀请"])
+            let snapshot = WeComCalendarAgendaSnapshot(events: events, fetchedAt: now)
+            let restored = try JSONDecoder().decode(WeComCalendarAgendaSnapshot.self, from: JSONEncoder().encode(snapshot))
+            let cachedInbox = restored.events.contains(where: \.isFromCalDAVInbox)
+            TestCase.expectEqual(cachedInbox, true)
+            let sameWeek = try await client.events(credential: credential, sourceID: sourceID, now: now + 5,
+                                                   calendar: calendar, hasCachedInbox: cachedInbox)
+            TestCase.expectEqual(sameWeek, restored.events)
+            await server.setInboxState(.unavailable)
+            do {
+                _ = try await client.events(credential: credential, sourceID: sourceID, now: now + 10,
+                                            calendar: calendar, hasCachedInbox: cachedInbox)
+                TestCase.expectEqual("意外覆盖快照", "应报告同步失败")
+            } catch WeComCalendarError.invalidResponse {}
+            let retained = WeComCalendarAgendaSnapshot.mergedEvents(
+                from: [sourceID: restored.events], selected: [sourceID], sources: [], now: now + 10
+            )
+            TestCase.expectEqual(WorkspaceCalendarAgenda(events: retained, now: now + 10).count, 2)
+            await server.setInboxState(.declined)
+            let refreshed = try await client.events(credential: credential, sourceID: sourceID, now: now + 20,
+                                                    calendar: calendar, hasCachedInbox: cachedInbox)
+            TestCase.expectEqual(refreshed.map(\.participationStatus), [.accepted, .declined])
+            TestCase.expectEqual(WorkspaceCalendarAgenda(events: refreshed, now: now + 20).count, 1)
+        }
+
+        await TestCase.run("首次读收件箱时单条损坏不影响其他邀请，后续刷新不以部分结果覆盖缓存") {
+            let server = CalendarInboxDAVServer()
+            await server.setInboxState(.partial)
+            let client = WeComCalendarClient { try await server.respond(to: $0) }
+            let now = try Date("2032-01-15T00:00:00Z", strategy: .iso8601)
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .gmt
+            let credential = WeComCalendarCredential(account: "owner@example.test", password: "fixture")
+            let sourceID = CalendarInboxDAVServer.workURL
+            let initial = try await client.events(credential: credential, sourceID: sourceID, now: now, calendar: calendar)
+            TestCase.expectEqual(initial.map(\.title), ["已接受会议", "未回复邀请"])
+            do {
+                _ = try await client.events(credential: credential, sourceID: sourceID, now: now + 10,
+                                            calendar: calendar, hasCachedInbox: true)
+                TestCase.expectEqual("刷新成功", "应报告同步不完整")
+            } catch WeComCalendarError.invalidResponse {}
+        }
     }
 
     private static func authorizationFixture() throws -> (URL, WeComCLICalendarClient) {
@@ -144,4 +373,110 @@ private actor QRCodeCapture {
     private(set) var wasShown = false
 
     func record(_ data: Data) { wasShown = !data.isEmpty }
+}
+
+private actor CalendarInboxDAVServer {
+    static let workURL = "https://caldav.wecom.work/calendars/fixture/work/"
+    static let otherURL = "https://caldav.wecom.work/calendars/fixture/other/"
+    enum InboxState: Sendable { case standard, pending, partial, unavailable, declined }
+    private var state = InboxState.standard
+
+    func setInboxState(_ newState: InboxState) { state = newState }
+
+    func respond(to request: URLRequest) throws -> (Data, HTTPURLResponse) {
+        guard let url = request.url else { throw URLError(.badURL) }
+        func reply(_ status: Int, _ body: String = "") -> (Data, HTTPURLResponse) {
+            (Data(body.utf8), HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!)
+        }
+        let method = request.httpMethod ?? ""
+        let path = url.path.count > 1 && url.path.hasSuffix("/") ? String(url.path.dropLast()) : url.path
+        switch (method, path) {
+        case ("PROPFIND", "/calendar"):
+            return reply(207, """
+                <d:multistatus xmlns:d="DAV:"><d:response><d:href>/calendar/</d:href>
+                  <d:propstat><d:prop><d:current-user-principal><d:href>/principal/</d:href></d:current-user-principal></d:prop>
+                  <d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+                </d:response></d:multistatus>
+                """)
+        case ("PROPFIND", "/principal"):
+            return reply(207, """
+                <d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+                  <d:response><d:href>/principal/</d:href>
+                    <d:propstat><d:prop><c:schedule-inbox-URL><d:href>/calendars/fixture/inbox/</d:href></c:schedule-inbox-URL></d:prop>
+                    <d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+                  </d:response>
+                </d:multistatus>
+                """)
+        case ("REPORT", "/calendars/fixture/other"):
+            return reply(207, #"<d:multistatus xmlns:d="DAV:"/>"#)
+        case ("REPORT", "/calendars/fixture/work"):
+            return reply(207, """
+                <d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+                  <d:response><d:href>/calendars/fixture/work/accepted.ics</d:href>
+                    <d:propstat><d:prop><c:calendar-data>\(Self.acceptedICS)</c:calendar-data></d:prop>
+                    <d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+                  </d:response>
+                </d:multistatus>
+                """)
+        case ("PROPFIND", "/calendars/fixture/inbox"):
+            if state == .unavailable { return reply(503) }
+            if state != .standard {
+                let broken = state == .partial ? "<d:response><d:href>/calendars/fixture/inbox/broken</d:href></d:response>" : ""
+                return reply(207, """
+                    <d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+                      <d:response><d:href>/calendars/fixture/inbox/</d:href>
+                        <d:propstat><d:prop><c:schedule-default-calendar-URL>
+                          <d:href>/calendars/fixture/work/</d:href>
+                        </c:schedule-default-calendar-URL></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+                      </d:response>
+                      <d:response><d:href>/calendars/fixture/inbox/invitation</d:href></d:response>
+                      \(broken)
+                    </d:multistatus>
+                    """)
+            }
+            return reply(207, """
+                <d:multistatus xmlns:d="DAV:"><d:response><d:href>/calendars/fixture/inbox/pending.ics</d:href>
+                  <d:propstat><d:prop><d:getetag>"pending-1"</d:getetag></d:prop>
+                  <d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+                </d:response></d:multistatus>
+                """)
+        case ("GET", "/calendars/fixture/inbox/pending.ics"):
+            return reply(200, Self.pendingICS)
+        case ("GET", "/calendars/fixture/inbox/invitation"):
+            let response = state == .declined ? "DECLINED" : "NEEDS-ACTION"
+            return reply(200, Self.pendingICS.replacingOccurrences(of: "NEEDS-ACTION", with: response))
+        case ("GET", "/calendars/fixture/inbox/broken"):
+            return reply(200, "invalid")
+        default:
+            throw URLError(.unsupportedURL)
+        }
+    }
+
+    private static let acceptedICS = """
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        BEGIN:VEVENT
+        UID:accepted-1
+        SUMMARY:已接受会议
+        DTSTART:20320115T010000Z
+        DTEND:20320115T020000Z
+        ORGANIZER:mailto:host@example.test
+        ATTENDEE;PARTSTAT=ACCEPTED:mailto:owner@example.test
+        END:VEVENT
+        END:VCALENDAR
+        """
+
+    private static let pendingICS = """
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        BEGIN:VEVENT
+        UID:pending-1
+        SUMMARY:未回复邀请
+        DTSTART:20320115T030000Z
+        DTEND:20320115T040000Z
+        ORGANIZER:mailto:host@example.test
+        ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:owner@example.test
+        END:VEVENT
+        END:VCALENDAR
+        """
 }

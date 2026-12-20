@@ -43,7 +43,56 @@ public struct WeComCLICalendarAgenda: Sendable {
     private struct Schedule: Decodable, Sendable {
         struct Meeting: Decodable, Sendable { let meetingLink: String? }
         struct Room: Decodable, Sendable { let meetingRoomName: String? }
-        struct Attendee: Decodable, Sendable { let name: String? }
+        // Status values can vary by CLI version. An unfamiliar field must not
+        // invalidate the entire week, or be interpreted as an explicit decline.
+        struct Value: Decodable, Sendable {
+            let text: String
+
+            init(from decoder: Decoder) throws {
+                let value = try decoder.singleValueContainer()
+                if let string = try? value.decode(String.self) {
+                    text = string.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                } else if let number = try? value.decode(Int.self) {
+                    text = String(number)
+                } else {
+                    text = (try? value.decode(Bool.self)) == true ? "TRUE" : ""
+                }
+            }
+
+            var isTrue: Bool { text == "TRUE" || text == "1" }
+            var isCancelled: Bool { text == "CANCELLED" || text == "CANCELED" }
+            var participation: WorkspaceCalendarEvent.ParticipationStatus {
+                WorkspaceCalendarEvent.normalizedParticipationStatus(text)
+            }
+
+            // Only response_status uses the WeCom attendee response codes.
+            var response: WorkspaceCalendarEvent.ParticipationStatus {
+                switch text {
+                case "0": .needsAction
+                case "1": .tentative
+                case "2": .accepted
+                case "3": .declined
+                default: participation
+                }
+            }
+        }
+
+        struct Attendee: Decodable, Sendable {
+            let name: String?
+            let isSelf: Value?
+            let isCurrentUser: Value?
+            let isMe: Value?
+            let responseStatus: Value?
+            let participationStatus: Value?
+            let partstat: Value?
+            let status: Value?
+
+            var ownResponse: WorkspaceCalendarEvent.ParticipationStatus? {
+                guard isSelf?.isTrue == true || isCurrentUser?.isTrue == true || isMe?.isTrue == true else { return nil }
+                let response = responseStatus?.response ?? participationStatus?.participation
+                return response ?? partstat?.participation ?? status?.participation ?? .needsAction
+            }
+        }
         struct Zone: Decodable, Sendable {
             let timezoneId: String?
             let timezoneOffset: Int?
@@ -66,6 +115,26 @@ public struct WeComCLICalendarAgenda: Sendable {
         let location: String?
         let attendees: [Attendee]?
         let timezone: Zone?
+        let responseStatus: Value?
+        let participationStatus: Value?
+        let partstat: Value?
+        let status: Value?
+        let scheduleStatus: Value?
+        let isCanceled: Value?
+        let isCancelled: Value?
+
+        var cancelled: Bool {
+            isCanceled?.isTrue == true || isCancelled?.isTrue == true
+                || status?.isCancelled == true || scheduleStatus?.isCancelled == true
+        }
+
+        var ownResponse: WorkspaceCalendarEvent.ParticipationStatus? {
+            var replies = attendees?.compactMap(\.ownResponse) ?? []
+            if let response = responseStatus?.response ?? participationStatus?.participation ?? partstat?.participation {
+                replies.append(response)
+            }
+            return WorkspaceCalendarEvent.ownParticipationStatus(replies)
+        }
     }
 
     private let schedules: [Schedule]
@@ -98,7 +167,7 @@ public struct WeComCLICalendarAgenda: Sendable {
     public var sources: [WeComCalendarSource] {
         var names: [String: String] = [:]
         for schedule in schedules {
-            if let id = schedule.calId, !id.isEmpty,
+            if let id = schedule.calId?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty,
                let name = schedule.calendarName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
                 names[id] = name
             }
@@ -107,13 +176,26 @@ public struct WeComCLICalendarAgenda: Sendable {
             .sorted { ($0.title, $0.id) < ($1.title, $1.id) }
     }
 
-    public func events(sourceID: String) throws -> [WorkspaceCalendarEvent] {
+    public func events(sourceID: String, knownSources: [WeComCalendarSource] = []) throws -> [WorkspaceCalendarEvent] {
+        guard !sourceID.isEmpty else { return [] }
+        let calendars = Dictionary((knownSources + sources).map { ($0.id, $0.title) },
+                                   uniquingKeysWith: { _, latest in latest })
         let formatter = WeComCLICalendarClient.localFormatter(calendar.timeZone)
         let iso = ISO8601DateFormatter()
         let isoFractional = ISO8601DateFormatter()
         isoFractional.formatOptions.insert(.withFractionalSeconds)
         let end = WeComCLICalendarClient.exclusiveEnd(now: now, calendar: calendar)
-        let events = try schedules.filter { $0.calId == sourceID }.compactMap { schedule -> WorkspaceCalendarEvent? in
+        let events = try schedules.filter { schedule in
+            guard !schedule.cancelled else { return false }
+            let calendarID = schedule.calId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !calendarID.isEmpty { return calendarID == sourceID }
+            // Some pending invitations only carry a calendar name. A matching
+            // name must identify the selected calendar unambiguously.
+            guard let name = schedule.calendarName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
+                return calendars.keys.allSatisfy { $0 == sourceID }
+            }
+            return calendars[sourceID] == name && !calendars.contains { $0.key != sourceID && $0.value == name }
+        }.compactMap { schedule -> WorkspaceCalendarEvent? in
             formatter.timeZone = schedule.timezone?.value ?? calendar.timeZone
             func date(_ value: String?) -> Date? {
                 guard let value else { return nil }
@@ -127,7 +209,7 @@ public struct WeComCLICalendarAgenda: Sendable {
                 title: schedule.subject ?? "", start: start, end: finish, isAllDay: schedule.isAllDay ?? false,
                 url: schedule.meeting?.meetingLink.flatMap { URL(string: $0) }, location: schedule.meetingRoom?.meetingRoomName ?? schedule.location,
                 notes: schedule.description, calendarName: schedule.calendarName,
-                attendees: schedule.attendees?.compactMap(\.name) ?? []
+                attendees: schedule.attendees?.compactMap(\.name) ?? [], participationStatus: schedule.ownResponse
             )
         }
         return WorkspaceCalendarEvent.upcoming(in: events, now: now)

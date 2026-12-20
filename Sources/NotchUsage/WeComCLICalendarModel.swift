@@ -142,7 +142,7 @@ final class WeComCLICalendarModel: ObservableObject {
                 self.profile = savedProfile
                 try? self.store.saveSources(self.sources, for: savedProfile, fetchedAt: fetchedAt)
                 if let sourceID {
-                    let upcoming = try response.events(sourceID: sourceID)
+                    let upcoming = try response.events(sourceID: sourceID, knownSources: self.sources)
                     self.events = WorkspaceCalendarEvent.upcoming(in: upcoming, now: fetchedAt)
                     self.lastSyncedAt = fetchedAt
                     try? self.store.saveAgenda(upcoming, for: savedProfile, sourceID: sourceID, fetchedAt: fetchedAt)

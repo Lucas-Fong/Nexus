@@ -33,7 +33,7 @@ public struct WeComCalendarAgendaSnapshot: Codable, Sendable {
         sources: [WeComCalendarSource], now: Date = .now
     ) -> [WorkspaceCalendarEvent] {
         let titles = Dictionary(sources.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
-        let allEvents = selected.flatMap { sourceID in
+        let allEvents = selected.sorted().flatMap { sourceID in
             (eventsBySource[sourceID] ?? []).map { event in
                 var event = event
                 event.calDAVSourceID = sourceID
@@ -41,7 +41,41 @@ public struct WeComCalendarAgendaSnapshot: Codable, Sendable {
                 return event
             }
         }
-        return WorkspaceCalendarEvent.upcoming(in: allEvents, now: now)
+        var merged: [WorkspaceCalendarEvent] = []
+        struct OccurrenceKey: Hashable {
+            let uid: String
+            let originalStart: Date
+        }
+        var invitationIndex: [OccurrenceKey: Int] = [:]
+        for event in allEvents {
+            // Backward-compatible with snapshots that only recorded replyable invitations.
+            guard let uid = event.calDAVOccurrence?.uid ?? event.calDAVInvitation?.uid else {
+                merged.append(event)
+                continue
+            }
+            let key = OccurrenceKey(uid: uid, originalStart: event.calDAVOccurrence?.originalStart ?? event.start)
+            guard let index = invitationIndex[key] else {
+                invitationIndex[key] = merged.count
+                merged.append(event)
+                continue
+            }
+            let existing = merged[index]
+            if existing.participationStatus == .declined { continue }
+            if event.participationStatus == .declined {
+                merged[index] = event
+                continue
+            }
+            if existing.isFromCalDAVInbox != event.isFromCalDAVInbox {
+                if existing.isFromCalDAVInbox { merged[index] = event }
+                continue
+            }
+            if (existing.participationStatus == nil && event.participationStatus != nil)
+                || (existing.participationStatus == .needsAction
+                    && (event.participationStatus == .accepted || event.participationStatus == .tentative)) {
+                merged[index] = event
+            }
+        }
+        return WorkspaceCalendarEvent.upcoming(in: merged, now: now)
     }
 }
 

@@ -137,6 +137,181 @@ enum WeComCalendarTests {
             TestCase.expectEqual(agenda.days.flatMap(\.events).map(\.title), samples.map(\.0).filter { $0 != "拒绝" })
         }
 
+        TestCase.run("CalDAV 缺失、空白、未知或冲突回复的本人邀请仍按待回复展示") {
+            let account = "owner@example.test"
+            let zone = TimeZone(secondsFromGMT: 0)!
+            let start = ISO8601DateFormatter().date(from: "2032-01-15T00:00:00Z")!
+            let range = start..<start.addingTimeInterval(24 * 3_600)
+            let samples: [(title: String, attendees: String, status: String?)] = [
+                ("缺少状态", "ATTENDEE:mailto:owner@example.test", "NEEDS-ACTION"),
+                ("空白状态", "ATTENDEE;PARTSTAT=:mailto:owner@example.test", "NEEDS-ACTION"),
+                ("未知状态", "ATTENDEE;PARTSTAT=DELEGATED:mailto:owner@example.test", "NEEDS-ACTION"),
+                ("小写下划线", "ATTENDEE;partstat=\"needs_action\":mailto:owner@example.test", "NEEDS-ACTION"),
+                ("他人拒绝", "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:owner@example.test\r\n"
+                    + "ATTENDEE;PARTSTAT=DECLINED:mailto:other@example.test", "NEEDS-ACTION"),
+                ("无本人参会人", "ATTENDEE;PARTSTAT=DECLINED:mailto:other@example.test", nil),
+                ("重复冲突", "ATTENDEE;PARTSTAT=DECLINED:mailto:owner@example.test\r\n"
+                    + "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:owner@example.test", nil),
+                ("重复都拒绝", "ATTENDEE;PARTSTAT=DECLINED:mailto:owner@example.test\r\n"
+                    + "ATTENDEE;PARTSTAT=DECLINED:mailto:owner@example.test", "DECLINED")
+            ]
+            let documents = samples.enumerated().map { index, sample in
+                """
+                BEGIN:VCALENDAR
+                BEGIN:VEVENT
+                UID:edge-\(index)
+                SUMMARY:\(sample.title)
+                DTSTART:20320115T\(String(format: "%02d", index + 1))0000Z
+                DTEND:20320115T\(String(format: "%02d", index + 2))0000Z
+                \(sample.attendees)
+                END:VEVENT
+                END:VCALENDAR
+                """
+            }
+            let events = WorkspaceCalendarEvent.parse(documents, in: range, timeZone: zone, attendeeAccount: account)
+            TestCase.expectEqual(events.map(\.participationStatus?.rawValue), samples.map(\.status))
+            TestCase.expectEqual(events.map(\.isVisibleInWorkspaceAgenda),
+                                 samples.map { $0.title != "重复都拒绝" })
+            let agenda = WorkspaceCalendarAgenda(events: events, now: start)
+            TestCase.expectEqual(agenda.days.flatMap(\.events).map(\.title),
+                                 samples.map(\.title).filter { $0 != "重复都拒绝" })
+
+            let encoded = try JSONEncoder().encode(events)
+            let legacy = String(decoding: encoded, as: UTF8.self)
+                .replacingOccurrences(of: #""NEEDS-ACTION""#, with: #""""#)
+                .replacingOccurrences(of: #""DECLINED""#, with: #""unknown""#)
+            let decoded = try JSONDecoder().decode([WorkspaceCalendarEvent].self, from: Data(legacy.utf8))
+            TestCase.expectEqual(decoded.map(\.participationStatus),
+                                 events.map { $0.participationStatus == .declined ? .needsAction : $0.participationStatus })
+        }
+
+        TestCase.run("周日晚刷新后，两场未回复的周二例会从多日历缓存恢复并进入浮层前三行") {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+            let now = try Date("2026-12-20T14:36:00Z", strategy: .iso8601)
+            let range = WorkspaceCalendarAgenda.localQueryRange(now: now, calendar: calendar)
+            let account = "owner@example.test"
+            let meetings = """
+                BEGIN:VCALENDAR
+                BEGIN:VEVENT
+                UID:weekly-1
+                SUMMARY:第一场周会
+                DTSTART;TZID=TZ08:20261201T140000
+                DTEND;TZID=TZ08:20261201T150000
+                RRULE:FREQ=WEEKLY;BYDAY=TU;BYHOUR=14;BYMINUTE=0;BYSECOND=0
+                ATTENDEE;PARTSTAT=DECLINED:mailto:other@example.test
+                ATTENDEE:mailto:owner@example.test
+                END:VEVENT
+                BEGIN:VEVENT
+                UID:weekly-2
+                SUMMARY:第二场周会
+                DTSTART;TZID=Asia/Shanghai:20261208T170000
+                DTEND;TZID=Asia/Shanghai:20261208T180000
+                RRULE:FREQ=WEEKLY;BYDAY=TU
+                ATTENDEE;PARTSTAT=DECLINED:mailto:other@example.test
+                END:VEVENT
+                END:VCALENDAR
+                """
+            let weekly = WorkspaceCalendarEvent.parse([meetings], in: range, timeZone: calendar.timeZone,
+                                                       attendeeAccount: account)
+            TestCase.expectEqual(weekly.map(\.participationStatus), [.needsAction, nil])
+            TestCase.expectEqual(weekly.map { calendar.component(.hour, from: $0.start) }, [14, 17])
+            let local = (1...3).map { index in
+                let start = now.addingTimeInterval(Double(index) * 100)
+                return WorkspaceCalendarEvent(title: "本地\(index)", start: start, end: start + 60,
+                                              isAllDay: false, url: nil)
+            }
+            let monday = WorkspaceCalendarEvent(title: "已接受", start: now + 43200, end: now + 46800,
+                                                isAllDay: false, url: nil, participationStatus: .accepted)
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = FileWeComCalendarCredentialStore(applicationSupportRoot: root)
+            try store.saveAgendas([
+                "work": .init(events: weekly, fetchedAt: now),
+                "shared": .init(events: [monday], fetchedAt: now),
+                "off": .init(events: [local[0]], fetchedAt: now)
+            ], for: account)
+            let restored = try FileWeComCalendarCredentialStore(applicationSupportRoot: root).loadAgendas(for: account)
+            let events = WeComCalendarAgendaSnapshot.mergedEvents(
+                from: restored.mapValues(\.events), selected: ["work", "shared"], sources: [], now: now + 1
+            )
+            let agenda = WorkspaceCalendarAgenda(eventsByProvider: [.local: local, .weCom: events],
+                                                 activeProviders: [.local, .weCom], now: now + 1, calendar: calendar)
+            TestCase.expectEqual(agenda.later.map(\.title), ["已接受", "第一场周会", "第二场周会"])
+            let groups = agenda.daysForDisplay(visibleRows: NotchCardLayout.maximumVisibleCalendarRows)
+            let rows = groups.flatMap(\.events)
+            TestCase.expectEqual(rows.prefix(3).map(\.title), ["本地1", "第一场周会", "第二场周会"])
+            TestCase.expectEqual(groups.first { $0.events.first?.title == "第一场周会" }?.date,
+                                 calendar.date(byAdding: .day, value: 2, to: range.lowerBound))
+            TestCase.expectEqual(rows.count, 6)
+            TestCase.expectEqual(Set(rows), Set(agenda.days.flatMap(\.events)))
+
+            let cli = WorkspaceCalendarEvent(title: "另一来源未回复", start: now + 172800, end: now + 176400,
+                                             isAllDay: false, url: nil)
+            let mixed = WorkspaceCalendarAgenda(
+                eventsByProvider: [.local: local, .weCom: events, .weComCLI: [cli]],
+                activeProviders: [.local, .weCom, .weComCLI], now: now + 1, calendar: calendar
+            )
+            let displayed = mixed.daysForDisplay(visibleRows: 3).flatMap(\.events)
+            TestCase.expectEqual(displayed.prefix(3).map(\.title), ["第一场周会", "第二场周会", "另一来源未回复"])
+            TestCase.expectEqual(displayed.count, mixed.count)
+            TestCase.expectEqual(Set(displayed), Set(mixed.days.flatMap(\.events)))
+        }
+
+        TestCase.run("收件箱旧邀请不会复活已拒绝或已取消场次，其他人的回复不会覆盖周会") {
+            let now = try Date("2026-12-20T14:36:00Z", strategy: .iso8601)
+            let range = now..<(now + 7 * 86400)
+            let account = "owner@example.test"
+            func message(_ uid: String, _ method: String, _ fields: String) -> (text: String, resourceURL: URL?) {
+                let text = """
+                    BEGIN:VCALENDAR
+                    METHOD:\(method)
+                    BEGIN:VEVENT
+                    UID:\(uid)
+                    SUMMARY:\(uid)
+                    DTSTART:20261222T060000Z
+                    DTEND:20261222T070000Z
+                    \(fields)
+                    END:VEVENT
+                    END:VCALENDAR
+                    """
+                return (text, nil)
+            }
+            let calendar = [
+                message("拒绝", "REQUEST", "ATTENDEE;PARTSTAT=DECLINED:mailto:owner@example.test"),
+                message("取消", "REQUEST", "STATUS:CANCELLED")
+            ]
+            let pending = "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:owner@example.test"
+            let inbox = [
+                message("拒绝", "REQUEST", pending),
+                message("取消", "REQUEST", pending),
+                message("撤回", "CANCEL", "SEQUENCE:2"),
+                message("撤回", "REQUEST", "SEQUENCE:1\n" + pending),
+                message("他人回执", "REPLY", "ATTENDEE;PARTSTAT=DECLINED:mailto:other@example.test"),
+                message("周会", "REQUEST", "RRULE:FREQ=DAILY;COUNT=2\nATTENDEE:mailto:owner@example.test"),
+                message("周会", "CANCEL", "RECURRENCE-ID:20261223T060000Z"),
+                message("周会", "REPLY", "RECURRENCE-ID:20261222T060000Z\nATTENDEE;PARTSTAT=DECLINED:mailto:other@example.test")
+            ]
+            let events = WorkspaceCalendarEvent.parseCalDAV(calendar, in: range, timeZone: .gmt,
+                                                           attendeeAccount: account, inbox: inbox)
+            let agenda = WorkspaceCalendarAgenda(events: events, now: now)
+            TestCase.expectEqual(agenda.later.map(\.title), ["周会"])
+            TestCase.expectEqual(agenda.later.first?.start, try Date("2026-12-22T06:00:00Z", strategy: .iso8601))
+            TestCase.expectEqual(agenda.later.first?.participationStatus, .needsAction)
+            TestCase.expectNil(agenda.later.first?.calDAVInvitation)
+            let mirrored = WorkspaceCalendarEvent.parseCalDAV(
+                [message("周会", "REQUEST", "ATTENDEE;PARTSTAT=DECLINED:mailto:other@example.test")],
+                in: range, timeZone: .gmt, attendeeAccount: account
+            )
+            let merged = WeComCalendarAgendaSnapshot.mergedEvents(
+                from: ["a": events, "b": mirrored], selected: ["a", "b"], sources: [], now: now
+            )
+            let displayed = WorkspaceCalendarAgenda(events: merged, now: now).later
+            TestCase.expectEqual(displayed.map(\.title), ["周会"])
+            TestCase.expectEqual(displayed.first?.calDAVSourceID, "b")
+        }
+
         TestCase.run("CalDAV 回复只改本人待回复的邀请，保留同一资源里的其他场次和参与人") {
             let account = "owner@example.test"
             let zone = TimeZone(secondsFromGMT: 0)!
@@ -691,6 +866,28 @@ enum WeComCalendarTests {
             TestCase.expectEqual(rows.map(\.title), ["本地1", "本地2", "已接受", "未回复邀请"])
             let displayed = WorkspaceCalendarEvent.balancedForDisplay(rows, visibleRows: 3)
             TestCase.expectEqual(displayed.map(\.title), ["本地1", "未回复邀请", "本地2", "已接受"])
+        }
+
+        TestCase.run("未提供回复状态的企微日程在可见行优先展示") {
+            let now = Date(timeIntervalSince1970: 2_000_000_250)
+            func event(_ title: String, offset: TimeInterval,
+                       status: WorkspaceCalendarEvent.ParticipationStatus? = nil) -> WorkspaceCalendarEvent {
+                WorkspaceCalendarEvent(title: title, start: now.addingTimeInterval(offset),
+                                       end: now.addingTimeInterval(offset + 600), isAllDay: false, url: nil,
+                                       participationStatus: status)
+            }
+            let local = [event("本地1", offset: 60), event("本地2", offset: 120)]
+            let invitations = [
+                event("已接受", offset: 180, status: .accepted),
+                event("未提供状态", offset: 300),
+                event("已拒绝", offset: 360, status: .declined)
+            ]
+            let agenda = WorkspaceCalendarAgenda(eventsByProvider: [.local: local, .weCom: invitations],
+                                                 activeProviders: [.local, .weCom], now: now)
+            let rows = agenda.days.flatMap(\.events)
+            TestCase.expectEqual(rows.map(\.title), ["本地1", "本地2", "已接受", "未提供状态"])
+            let displayed = WorkspaceCalendarEvent.balancedForDisplay(rows, visibleRows: 3)
+            TestCase.expectEqual(displayed.map(\.title), ["本地1", "未提供状态", "本地2", "已接受"])
         }
 
         TestCase.run("企微日程只有明确拒绝才隐藏，未选、待回复、接受、待定都显示") {

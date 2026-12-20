@@ -74,9 +74,17 @@ public actor WeComCalendarClient {
     private struct CalendarDocuments {
         let inline: [String]
         let resources: [CalendarResource: String]
+
+        var records: [(text: String, resourceURL: URL?)] {
+            resources.map { (text: $0.value, resourceURL: Optional($0.key.url)) }
+                + inline.map { (text: $0, resourceURL: Optional<URL>.none) }
+        }
     }
     private var resourceCache: [String: [CalendarResource: String]] = [:]
+    private var inboxResourceCache: [CalendarResource: String] = [:]
     private var cachedAccount: String?
+    private var scheduleInboxURL: URL?
+    private var inboxDiscoveryAccount: String?
 
     package typealias Transport = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
     private let transport: Transport?
@@ -100,8 +108,13 @@ public actor WeComCalendarClient {
         """)
         let principalURL = try resolve(principal, path: "//*[local-name()='current-user-principal']/*[local-name()='href']")
         let home = try await request(session, credential, url: principalURL, verb: "PROPFIND", depth: "0", body: """
-        <d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><c:calendar-home-set/></d:prop></d:propfind>
+        <d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><c:calendar-home-set/><c:schedule-inbox-URL/></d:prop></d:propfind>
         """)
+        prepareCache(for: credential.account)
+        rememberScheduleInbox(from: home, relativeTo: principalURL)
+        // If the combined query omitted this optional property, try a dedicated
+        // discovery once before concluding that the server has no scheduling inbox.
+        inboxDiscoveryAccount = scheduleInboxURL == nil ? nil : credential.account
         let homeURL = try resolve(home, path: "//*[local-name()='calendar-home-set']/*[local-name()='href']")
         let (data, response) = try await response(session, credential, url: homeURL, verb: "PROPFIND",
                                                   depth: "1", body: Self.collectionProperties)
@@ -250,6 +263,9 @@ public actor WeComCalendarClient {
         sourceID: String,
         now: Date = .now,
         calendar: Calendar = .current,
+        includeUnassignedInbox: Bool = true,
+        hasCachedInbox: Bool = false,
+        previousEvents: [WorkspaceCalendarEvent] = [],
         onFirstDay: (@Sendable ([WorkspaceCalendarEvent]) async -> Void)? = nil
     ) async throws -> [WorkspaceCalendarEvent] {
         guard let url = URL(string: sourceID), Self.isServiceURL(url) else { throw WeComCalendarError.invalidResponse }
@@ -260,10 +276,7 @@ public actor WeComCalendarClient {
         let end = calendar.date(byAdding: .day, value: 7, to: today) ?? now.addingTimeInterval(7 * 86400)
         // WeCom can omit today's events when the report starts partway through the day.
         // Keep the display filter based on the current time.
-        if cachedAccount != credential.account {
-            resourceCache.removeAll()
-            cachedAccount = credential.account
-        }
+        prepareCache(for: credential.account)
         var cached = resourceCache[sourceID] ?? [:]
         if let onFirstDay, let tomorrow = calendar.date(byAdding: .day, value: 1, to: today), now < tomorrow, tomorrow < end {
             do {
@@ -281,14 +294,71 @@ public actor WeComCalendarClient {
             }
             try Task.checkCancellation()
         }
-        let documents = try await calendarDocuments(
+        var calendarDocs = try await calendarDocuments(
             session, credential, calendarURL: url, interval: today..<end, cached: cached
         )
+        // Some servers index the original DTSTART instead of each occurrence.
+        // Ask for recurring resources separately, limiting returned instances
+        // to this week. Raw masters are still expanded locally if necessary.
+        let known = Set(calendarDocs.resources.keys.map(\.url))
+        do {
+            let series = try await calendarDocuments(
+                session, credential, calendarURL: url, interval: today..<end, cached: cached,
+                supplementalSeriesExcluding: known
+            )
+            calendarDocs = CalendarDocuments(
+                inline: calendarDocs.inline + series.inline,
+                resources: calendarDocs.resources.merging(series.resources) { current, _ in current }
+            )
+        } catch {
+            try Task.checkCancellation()
+            // Do not replace a week containing live series with a partial week
+            // after a transient failure. Unsupported expansion remains optional.
+            if !(error is UnsupportedSeriesQuery) {
+                let missing = previousEvents.filter {
+                    $0.end > now && !$0.isFromCalDAVInbox && $0.calDAVOccurrence?.recurring == true
+                }
+                if !missing.isEmpty {
+                    let returned = Self.decodeEvents(calendarDocs, in: now..<end, timeZone: calendar.timeZone,
+                                                     attendeeAccount: credential.account)
+                    let identities = Set(returned.compactMap(\.calDAVOccurrence))
+                    if missing.compactMap(\.calDAVOccurrence).contains(where: { !identities.contains($0) }) {
+                        throw WeComCalendarError.invalidResponse
+                    }
+                }
+            }
+        }
         try Task.checkCancellation()
         if cachedAccount == credential.account {
-            resourceCache[sourceID] = documents.resources.filter { $0.key.etag != nil }
+            // Expanded responses are interval-specific even when their ETag is unchanged.
+            resourceCache[sourceID] = calendarDocs.resources.filter {
+                $0.key.etag != nil && (known.contains($0.key.url) || $0.value.contains("RRULE:"))
+            }
         }
-        return Self.decodeEvents(documents, in: now..<end, timeZone: calendar.timeZone, attendeeAccount: credential.account)
+        var inbox: CalendarDocuments?
+        if let inboxURL = await resolvedScheduleInboxURL(session, credential, retryMissing: hasCachedInbox) {
+            do {
+                inbox = try await scheduleInboxDocuments(session, credential, inboxURL: inboxURL, calendarURL: url,
+                                                         includeUnassigned: includeUnassignedInbox,
+                                                         requireComplete: hasCachedInbox)
+            } catch {
+                // A partial refresh must not replace a complete snapshot. Inbox
+                // access errors alone do not invalidate the calendar credentials.
+                try Task.checkCancellation()
+                if hasCachedInbox { throw WeComCalendarError.invalidResponse }
+                let available = Self.decodeEvents(calendarDocs, in: now..<end, timeZone: calendar.timeZone,
+                                                  attendeeAccount: credential.account)
+                guard available.contains(where: \.isVisibleInWorkspaceAgenda) else {
+                    throw WeComCalendarError.invalidResponse
+                }
+                return available
+            }
+        } else if hasCachedInbox {
+            throw WeComCalendarError.invalidResponse
+        }
+        try Task.checkCancellation()
+        return Self.decodeEvents(calendarDocs, in: now..<end, timeZone: calendar.timeZone,
+                                 attendeeAccount: credential.account, inbox: inbox)
     }
 
     package func reply(
@@ -299,12 +369,19 @@ public actor WeComCalendarClient {
               let invitation = event.calDAVInvitation, let source = URL(string: sourceID),
               Self.isServiceURL(source), Self.isServiceURL(invitation.resourceURL),
               invitation.resourceURL.pathExtension.lowercased() == "ics",
-              let sourcePath = Self.collectionPath(of: source),
-              Self.collectionPath(of: invitation.resourceURL.deletingLastPathComponent()) == sourcePath
+              let sourcePath = Self.collectionPath(of: source)
         else { throw WeComCalendarReplyError.unavailable }
         let url = invitation.resourceURL
         let session = makeSession()
         defer { session.invalidateAndCancel() }
+        let invitationPath = Self.collectionPath(of: url.deletingLastPathComponent())
+        var allowedCollection = invitationPath == sourcePath
+        if !allowedCollection, let inboxURL = await resolvedScheduleInboxURL(session, credential) {
+            allowedCollection = invitationPath == Self.collectionPath(of: inboxURL)
+        }
+        guard allowedCollection else {
+            throw WeComCalendarReplyError.unavailable
+        }
         let (_, options) = try await response(session, credential, url: url, verb: "OPTIONS")
         let features = options.value(forHTTPHeaderField: "DAV")?.split(separator: ",").map {
             $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -330,11 +407,142 @@ public actor WeComCalendarClient {
                                                         timeZone: timeZone) == choice {
                 if cachedAccount == credential.account {
                     resourceCache[sourceID] = resourceCache[sourceID]?.filter { $0.key.url != url }
+                    inboxResourceCache = inboxResourceCache.filter { $0.key.url != url }
                 }
                 return
             }
         }
         throw WeComCalendarReplyError.unconfirmed
+    }
+
+    private func prepareCache(for account: String) {
+        guard cachedAccount != account else { return }
+        resourceCache.removeAll()
+        inboxResourceCache.removeAll()
+        scheduleInboxURL = nil
+        inboxDiscoveryAccount = nil
+        cachedAccount = account
+    }
+
+    private func rememberScheduleInbox(from document: XMLDocument, relativeTo baseURL: URL) {
+        scheduleInboxURL = nil
+        guard let nodes = try? document.nodes(forXPath: "//*[local-name()='schedule-inbox-URL']/*[local-name()='href']"),
+              let href = nodes.first?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !href.isEmpty,
+            let url = URL(string: href, relativeTo: baseURL)?.absoluteURL,
+            Self.isServiceURL(url) else { return }
+        scheduleInboxURL = url
+    }
+
+    private func resolvedScheduleInboxURL(
+        _ session: URLSession, _ credential: WeComCalendarCredential, retryMissing: Bool = false
+    ) async -> URL? {
+        prepareCache(for: credential.account)
+        if inboxDiscoveryAccount == credential.account, !retryMissing || scheduleInboxURL != nil { return scheduleInboxURL }
+        guard let principal = try? await request(session, credential, url: credential.endpoint, verb: "PROPFIND", depth: "0", body: """
+            <d:propfind xmlns:d="DAV:"><d:prop><d:current-user-principal/></d:prop></d:propfind>
+            """),
+            let principalURL = try? resolve(principal, path: "//*[local-name()='current-user-principal']/*[local-name()='href']"),
+            let inbox = try? await request(session, credential, url: principalURL, verb: "PROPFIND", depth: "0", body: """
+                <d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><c:schedule-inbox-URL/></d:prop></d:propfind>
+                """)
+        else { return nil }
+        guard cachedAccount == credential.account else { return nil }
+        rememberScheduleInbox(from: inbox, relativeTo: principalURL)
+        inboxDiscoveryAccount = credential.account
+        return scheduleInboxURL
+    }
+
+    private func scheduleInboxDocuments(
+        _ session: URLSession, _ credential: WeComCalendarCredential, inboxURL: URL, calendarURL: URL,
+        includeUnassigned: Bool, requireComplete: Bool
+    ) async throws -> CalendarDocuments? {
+        let body = """
+        <d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+          <d:prop><d:getetag/><c:schedule-default-calendar-URL/></d:prop>
+        </d:propfind>
+        """
+        let (data, result) = try await response(session, credential, url: inboxURL, verb: "PROPFIND", depth: "1", body: body)
+        let document: XMLDocument
+        if [400, 405, 422, 501].contains(result.statusCode) {
+            // Older collections may reject the optional default-calendar property.
+            document = try await request(session, credential, url: inboxURL, verb: "PROPFIND", depth: "1", body: """
+                <d:propfind xmlns:d="DAV:"><d:prop><d:getetag/></d:prop></d:propfind>
+                """)
+        } else {
+            guard (200..<300).contains(result.statusCode) else { throw WeComCalendarError.invalidResponse }
+            document = try XMLDocument(data: data, options: [.nodeLoadExternalEntitiesNever])
+        }
+        guard document.rootElement()?.localName == "multistatus", cachedAccount == credential.account else {
+            throw WeComCalendarError.invalidResponse
+        }
+        // The scheduling inbox is account-wide, not a separate copy for each
+        // calendar. Honor its advertised destination before fetching messages.
+        let defaults = try document.nodes(forXPath: "//*[local-name()='schedule-default-calendar-URL']/*[local-name()='href']")
+        if let href = defaults.first?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !href.isEmpty {
+            guard let destination = URL(string: href, relativeTo: inboxURL)?.absoluteURL, Self.isServiceURL(destination),
+                  Self.collectionPath(of: destination) == Self.collectionPath(of: calendarURL) else { return nil }
+        } else if !includeUnassigned {
+            return nil
+        }
+        let entries = try document.nodes(forXPath: "/*[local-name()='multistatus']/*[local-name()='response']")
+        var resources: [CalendarResource] = []
+        for entry in entries {
+            guard let href = try entry.nodes(forXPath: "./*[local-name()='href']").first?.stringValue?
+                        .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !href.isEmpty,
+                  let url = Self.memberURL(href, in: inboxURL) else { continue }
+            let etag = (try? entry.nodes(forXPath: ".//*[local-name()='getetag']"))?.first?.stringValue
+            resources.append(.init(url: url, etag: etag.flatMap { $0.isEmpty ? nil : $0 }))
+        }
+        var readings = inboxResourceCache
+        let missing = resources.filter { $0.etag == nil || inboxResourceCache[$0] == nil }
+        if !missing.isEmpty {
+            try await withThrowingTaskGroup(of: (CalendarResource, String?).self) { group in
+                var pending = missing.makeIterator()
+                func enqueueNext() {
+                    guard let resource = pending.next() else { return }
+                    group.addTask {
+                        do {
+                            let data = try await self.send(session, credential, url: resource.url, verb: "GET")
+                            guard let text = String(data: data, encoding: .utf8), text.contains("BEGIN:VCALENDAR"),
+                                  text.contains("END:VCALENDAR") else { throw WeComCalendarError.invalidResponse }
+                            return (resource, text)
+                        } catch {
+                            try Task.checkCancellation()
+                            // On a first sync, one unreadable message must not
+                            // discard other invitations that downloaded correctly.
+                            if requireComplete { throw error }
+                            return (resource, nil)
+                        }
+                    }
+                }
+                for _ in 0..<min(Self.concurrentDownloads, missing.count) { enqueueNext() }
+                while let (resource, data) = try await group.next() {
+                    readings[resource] = data
+                    enqueueNext()
+                }
+            }
+        }
+        var requested: [CalendarResource: String] = [:]
+        for resource in resources {
+            if let data = readings[resource] { requested[resource] = data }
+        }
+        if !resources.isEmpty && requested.isEmpty { throw WeComCalendarError.invalidResponse }
+        if cachedAccount == credential.account {
+            inboxResourceCache = requested.filter { $0.key.etag != nil }
+        }
+        return CalendarDocuments(inline: [], resources: requested)
+    }
+
+    // DAV resource names are opaque. A server can return a valid invitation
+    // without a .ics suffix. Never GET the collection itself or a sibling.
+    private static func memberURL(_ href: String, in collection: URL) -> URL? {
+        let base = collection.hasDirectoryPath ? collection : collection.appendingPathComponent("", isDirectory: true)
+        guard let url = URL(string: href, relativeTo: base)?.absoluteURL, isServiceURL(url),
+              !url.hasDirectoryPath, collectionPath(of: url) != collectionPath(of: collection),
+              collectionPath(of: url.deletingLastPathComponent()) == collectionPath(of: collection) else { return nil }
+        return url
     }
 
     private static func collectionPath(of url: URL) -> String? {
@@ -343,47 +551,70 @@ public actor WeComCalendarClient {
     }
 
     private static func decodeEvents(
-        _ documents: CalendarDocuments, in interval: Range<Date>, timeZone: TimeZone, attendeeAccount: String
+        _ documents: CalendarDocuments, in interval: Range<Date>, timeZone: TimeZone, attendeeAccount: String,
+        inbox: CalendarDocuments? = nil
     ) -> [WorkspaceCalendarEvent] {
-        let resources = documents.resources.map { (text: $0.value, resourceURL: Optional($0.key.url)) }
-        let inline = documents.inline.map { (text: $0, resourceURL: Optional<URL>.none) }
-        let events = WorkspaceCalendarEvent.parseCalDAV(resources + inline, in: interval, timeZone: timeZone,
-                                                       attendeeAccount: attendeeAccount)
+        let events = WorkspaceCalendarEvent.parseCalDAV(documents.records, in: interval, timeZone: timeZone,
+                                                       attendeeAccount: attendeeAccount, inbox: inbox?.records ?? [])
         return WorkspaceCalendarEvent.upcoming(in: events.filter { $0.start < interval.upperBound }, now: interval.lowerBound)
     }
 
+    private struct UnsupportedSeriesQuery: Error {}
+
     private func calendarDocuments(
         _ session: URLSession, _ credential: WeComCalendarCredential, calendarURL url: URL,
-        interval: Range<Date>, cached: [CalendarResource: String]
+        interval: Range<Date>, cached: [CalendarResource: String],
+        supplementalSeriesExcluding known: Set<URL>? = nil
     ) async throws -> CalendarDocuments {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
         let range = "start=\"\(formatter.string(from: interval.lowerBound))\" end=\"\(formatter.string(from: interval.upperBound))\""
+        let dataRequest = known == nil ? "<c:calendar-data/>" : "<c:calendar-data><c:expand \(range)/></c:calendar-data>"
+        let filter = known == nil ? "<c:time-range \(range)/>" : "<c:prop-filter name=\"RRULE\"/>"
         let query = """
         <c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
-          <d:prop><d:getetag/><c:calendar-data/></d:prop>
+          <d:prop><d:getetag/>\(dataRequest)</d:prop>
           <c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">
-            <c:time-range \(range)/>
+            \(filter)
           </c:comp-filter></c:comp-filter></c:filter>
         </c:calendar-query>
         """
-        let document = try await request(session, credential, url: url, verb: "REPORT", depth: "1", body: query)
+        let document: XMLDocument
+        if known != nil {
+            let (data, reply) = try await response(session, credential, url: url, verb: "REPORT", depth: "1", body: query)
+            if [400, 422, 501].contains(reply.statusCode) {
+                let rawQuery = query.replacingOccurrences(of: dataRequest, with: "<c:calendar-data/>")
+                let (raw, fallback) = try await response(session, credential, url: url, verb: "REPORT", depth: "1", body: rawQuery)
+                if [400, 403, 405, 422, 501].contains(fallback.statusCode) { throw UnsupportedSeriesQuery() }
+                guard (200..<300).contains(fallback.statusCode) else { throw WeComCalendarError.invalidResponse }
+                document = try XMLDocument(data: raw, options: [.nodeLoadExternalEntitiesNever])
+            } else {
+                if [403, 405].contains(reply.statusCode) { throw UnsupportedSeriesQuery() }
+                guard (200..<300).contains(reply.statusCode) else { throw WeComCalendarError.invalidResponse }
+                document = try XMLDocument(data: data, options: [.nodeLoadExternalEntitiesNever])
+            }
+        } else {
+            document = try await request(session, credential, url: url, verb: "REPORT", depth: "1", body: query)
+        }
+        guard document.rootElement()?.localName == "multistatus" else { throw WeComCalendarError.invalidResponse }
         let entries = try document.nodes(forXPath: "/*[local-name()='multistatus']/*[local-name()='response']")
         var eventData: [String] = []
         var resources: [CalendarResource] = []
         var inlineResources: [CalendarResource: String] = [:]
         for entry in entries {
-            let href = try entry.nodes(forXPath: "./*[local-name()='href']").first?.stringValue
-            let resource = href.flatMap { URL(string: $0, relativeTo: url)?.absoluteURL }
+            let href = try entry.nodes(forXPath: "./*[local-name()='href']").first?.stringValue?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let resource = href.flatMap { Self.memberURL($0, in: url) }
                 .flatMap { resource -> CalendarResource? in
-                    guard resource.pathExtension.lowercased() == "ics", Self.isServiceURL(resource) else { return nil }
                     let etag = (try? entry.nodes(forXPath: ".//*[local-name()='getetag']"))?.first?.stringValue
                     return .init(url: resource, etag: etag.flatMap { $0.isEmpty ? nil : $0 })
                 }
+            if let resource, known?.contains(resource.url) == true { continue }
             if let data = try entry.nodes(forXPath: ".//*[local-name()='calendar-data']").first?.stringValue,
                !data.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if known != nil && !data.contains("RRULE:") && !data.contains("RECURRENCE-ID") { continue }
                 if let resource { inlineResources[resource] = data } else { eventData.append(data) }
             } else if let resource {
                 resources.append(resource)
@@ -413,6 +644,8 @@ public actor WeComCalendarClient {
             }
         }
 
+        // Avoid an unbounded GET fan-out if a server ignores both filters and multiget.
+        if known != nil && missing.count > Self.batchSize { throw WeComCalendarError.invalidResponse }
         if !missing.isEmpty {
             try await withThrowingTaskGroup(of: (CalendarResource, String).self) { group in
                 var pending = missing.makeIterator()
@@ -436,7 +669,9 @@ public actor WeComCalendarClient {
         try Task.checkCancellation()
         var requestedReadings = inlineResources
         for resource in resources {
-            requestedReadings[resource] = readings[resource]
+            guard let text = readings[resource] else { continue }
+            if known != nil && !text.contains("RRULE:") && !text.contains("RECURRENCE-ID") { continue }
+            requestedReadings[resource] = text
         }
         return CalendarDocuments(inline: eventData, resources: requestedReadings)
     }

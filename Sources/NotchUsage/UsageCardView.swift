@@ -551,7 +551,7 @@ struct UsageCardView: View {
         let agenda = calendarAgenda
         let rowHeight = NotchCardLayout.calendarRowHeight(fontSize: calendarFontSize)
         return HStack(alignment: .top, spacing: 6) {
-            if !agenda.days.isEmpty {
+            if !agenda.isEmpty {
                 WorkspaceCalendarTimeline(agenda: agenda, now: calendarNow, fontSize: calendarFontSize,
                                           showsProvider: preferences.activeCalendarProviders.count > 1) { event in
                     guard let provider = event.sourceProvider else { return }
@@ -562,7 +562,7 @@ struct UsageCardView: View {
                 calendarEmptyRow.frame(height: rowHeight)
             }
             if showsAddButton {
-                calendarAddButton(inHeader: false, showsTitle: agenda.days.isEmpty)
+                calendarAddButton(inHeader: false, showsTitle: agenda.isEmpty)
                     .frame(height: rowHeight)
             }
         }
@@ -1615,7 +1615,7 @@ struct UsageCardView: View {
                 return .init(state: .error, detail: message)
             }
             if weComCalendarModel.lastSyncedAt != nil,
-               weComCalendarModel.events.allSatisfy({ $0.participationStatus == .declined }) {
+               WorkspaceCalendarAgenda(events: weComCalendarModel.events, now: calendarNow).isEmpty {
                 return .init(state: .ready, detail: weComCalendarEmptyMessage)
             }
         }

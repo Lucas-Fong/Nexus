@@ -18,8 +18,27 @@ struct WorkspaceCalendarTimeline: View {
 
     var body: some View {
         if agenda.count > NotchCardLayout.maximumVisibleCalendarRows {
-            ScrollView {
-                dayList
+            HStack(alignment: .top, spacing: 4) {
+                ScrollView {
+                    dayList
+                }
+                Menu {
+                    ForEach(agenda.days) { day in
+                        Section(day.date.formatted(.dateTime.month().day().weekday(.wide))) {
+                            ForEach(day.events, id: \.self) { event in
+                                Button("\(eventTime(event))  \(event.title)") { onOpenEvent(event) }
+                            }
+                        }
+                    }
+                } label: {
+                    Text("共 \(agenda.count) 条")
+                        .font(.system(size: fontSize.points(10)))
+                        .foregroundStyle(.secondary)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .padding(.top, 3)
+                .help("按日期查看全部日程，也可在左侧滚动查看")
             }
             .frame(height: NotchCardLayout.calendarViewportHeight(eventCount: agenda.count, fontSize: fontSize))
         } else {
@@ -29,11 +48,11 @@ struct WorkspaceCalendarTimeline: View {
 
     private var dayList: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(agenda.days) { day in
+            // The same date can resume below the invitations in the first three rows.
+            ForEach(agenda.daysForDisplay(visibleRows: NotchCardLayout.maximumVisibleCalendarRows),
+                    id: \.events.first) { day in
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(WorkspaceCalendarEvent.balancedForDisplay(day.events,
-                                                                       visibleRows: NotchCardLayout.maximumVisibleCalendarRows),
-                            id: \.self) { event in
+                    ForEach(day.events, id: \.self) { event in
                         eventRow(event, day: day)
                     }
                 }
