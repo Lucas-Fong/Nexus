@@ -275,14 +275,15 @@ public actor WeComCalendarClient {
 
         let today = calendar.startOfDay(for: now)
         let end = calendar.date(byAdding: .day, value: 7, to: today) ?? now.addingTimeInterval(7 * 86400)
-        // WeCom can omit today's events when the report starts partway through the day.
-        // Keep the display filter based on the current time.
+        // WeCom can list by change time (DTSTAMP), even for future meetings.
+        // Query recent changes across midnight, but only publish now..<end.
+        let lookupStart = calendar.date(byAdding: .day, value: -5, to: today) ?? today
         prepareCache(for: credential.account)
         var cached = resourceCache[sourceID] ?? [:]
         if let onFirstDay, let tomorrow = calendar.date(byAdding: .day, value: 1, to: today), now < tomorrow, tomorrow < end {
             do {
                 let first = try await calendarDocuments(
-                    session, credential, calendarURL: url, interval: today..<tomorrow, cached: cached
+                    session, credential, calendarURL: url, interval: lookupStart..<tomorrow, cached: cached
                 )
                 try Task.checkCancellation()
                 await onFirstDay(Self.decodeEvents(first, in: now..<tomorrow, timeZone: calendar.timeZone,
@@ -295,9 +296,18 @@ public actor WeComCalendarClient {
             }
             try Task.checkCancellation()
         }
+        // An unchanged invitation can age out of the change window before
+        // it takes place. Recheck its original resource instead of copying stale
+        // events forward. Never follow a cached link outside this calendar.
+        let previousURLs = Set(previousEvents.compactMap { event -> URL? in
+            guard event.end > now, event.start < end, !event.isFromCalDAVInbox,
+                  let resource = event.calDAVOccurrence?.resourceURL ?? event.calDAVInvitation?.resourceURL,
+                  resource.fragment == nil, Self.memberURL(resource.absoluteString, in: url) == resource else { return nil }
+            return resource
+        })
         var calendarDocs = try await calendarDocuments(
-            session, credential, calendarURL: url, interval: today..<end, cached: cached,
-            previewFrom: now, onAgendaPreview: onAgendaPreview, timeZone: calendar.timeZone
+            session, credential, calendarURL: url, interval: lookupStart..<end, cached: cached,
+            revalidate: previousURLs, previewFrom: now, onAgendaPreview: onAgendaPreview, timeZone: calendar.timeZone
         )
         try Task.checkCancellation()
         // Verify an empty weekly listing with shorter, non-overlapping local
@@ -628,7 +638,7 @@ public actor WeComCalendarClient {
     private func calendarDocuments(
         _ session: URLSession, _ credential: WeComCalendarCredential, calendarURL url: URL,
         interval: Range<Date>, cached: [CalendarResource: String],
-        supplementalSeriesExcluding known: Set<URL>? = nil,
+        supplementalSeriesExcluding known: Set<URL>? = nil, revalidate: Set<URL> = [],
         previewFrom: Date? = nil, onAgendaPreview: (@Sendable ([WorkspaceCalendarEvent]) async -> Void)? = nil,
         timeZone: TimeZone = .current
     ) async throws -> CalendarDocuments {
@@ -638,7 +648,7 @@ public actor WeComCalendarClient {
         formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
         let range = "start=\"\(formatter.string(from: interval.lowerBound))\" end=\"\(formatter.string(from: interval.upperBound))\""
         let dataRequest = known == nil ? "<c:calendar-data/>" : "<c:calendar-data><c:expand \(range)/></c:calendar-data>"
-        let filter = known == nil ? "<c:time-range \(range)/>" : "<c:prop-filter name=\"RRULE\"/>"
+        let filter = "<c:time-range \(range)/>" + (known == nil ? "" : "<c:prop-filter name=\"RRULE\"/>")
         let query = """
         <c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
           <d:prop><d:getetag/>\(dataRequest)</d:prop>
@@ -701,8 +711,13 @@ public actor WeComCalendarClient {
                 else { unreadableEntry = true; continue }
             }
         }
+        let unlisted = revalidate.subtracting(resources.map(\.url)).subtracting(inlineResources.keys.map(\.url))
+        resources.append(contentsOf: unlisted.map { CalendarResource(url: $0, etag: nil) })
         // WeCom's calendar-query can return resource URLs without any calendar-data.
         let resourcesToFetch = resources.filter { $0.etag == nil || cached[$0] == nil }
+        // WeCom may ignore the RRULE filter and list the entire collection.
+        // Bound the download before multiget, not just before individual GETs.
+        if known != nil && resourcesToFetch.count > Self.batchSize { throw WeComCalendarError.invalidResponse }
         var readings = cached
         var missing: [CalendarResource] = []
         var useBatch = resourcesToFetch.count > 1
@@ -725,8 +740,6 @@ public actor WeComCalendarClient {
             }
         }
 
-        // Avoid an unbounded GET fan-out if a server ignores both filters and multiget.
-        if known != nil && missing.count > Self.batchSize { throw WeComCalendarError.invalidResponse }
         if !missing.isEmpty {
             var needsFirstResult = onAgendaPreview != nil
             // A slow individual GET must not hold back inline or multiget results.
@@ -745,12 +758,21 @@ public actor WeComCalendarClient {
                     needsFirstResult = false
                 }
             }
-            try await withThrowingTaskGroup(of: (CalendarResource, String).self) { group in
+            try await withThrowingTaskGroup(of: (CalendarResource, String?).self) { group in
                 var pending = missing.makeIterator()
                 func enqueueNext() {
                     guard let resource = pending.next() else { return }
                     group.addTask {
-                        let data = try await self.send(session, credential, url: resource.url, verb: "GET")
+                        let data: Data
+                        if unlisted.contains(resource.url) {
+                            let (body, response) = try await self.response(session, credential, url: resource.url, verb: "GET")
+                            guard response.url == resource.url else { throw WeComCalendarError.invalidResponse }
+                            if [404, 410].contains(response.statusCode) { return (resource, nil) }
+                            guard response.statusCode == 200 else { throw WeComCalendarError.invalidResponse }
+                            data = body
+                        } else {
+                            data = try await self.send(session, credential, url: resource.url, verb: "GET")
+                        }
                         guard let text = String(data: data, encoding: .utf8), text.contains("BEGIN:VCALENDAR"),
                               text.contains("BEGIN:VEVENT"), text.contains("END:VEVENT") else {
                             throw WeComCalendarError.invalidResponse
@@ -762,7 +784,7 @@ public actor WeComCalendarClient {
                 while let (resource, data) = try await group.next() {
                     readings[resource] = data
                     enqueueNext()
-                    if needsFirstResult, let onAgendaPreview, let previewFrom {
+                    if let data, needsFirstResult, let onAgendaPreview, let previewFrom {
                         let first = Self.decodeEvents(CalendarDocuments(inline: [], resources: [resource: data]),
                                                       in: previewFrom..<interval.upperBound, timeZone: timeZone,
                                                       attendeeAccount: credential.account)

@@ -179,6 +179,7 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         let originalStart: Date
         let fromInbox: Bool
         let recurring: Bool?
+        let resourceURL: URL?
     }
 
     public let title: String
@@ -430,7 +431,8 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
                 occurrence.calDAVInvitation = event.calDAVInvitation
                 if let identity = event.calDAVOccurrence {
                     occurrence.calDAVOccurrence = .init(uid: identity.uid, originalStart: start,
-                                                        fromInbox: identity.fromInbox, recurring: identity.recurring)
+                                                        fromInbox: identity.fromInbox, recurring: identity.recurring,
+                                                        resourceURL: identity.resourceURL)
                 }
                 return occurrence
             }
@@ -829,7 +831,7 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
                 let original = fields["RECURRENCE-ID"].flatMap { date(from: $0, defaultZone: timeZone) } ?? startDate
                 let recurring = fields["RRULE"] != nil || fields["RECURRENCE-ID"] != nil || !record.addedDates.isEmpty
                 event.calDAVOccurrence = .init(uid: uid, originalStart: original, fromInbox: record.fromInbox,
-                                              recurring: recurring)
+                                              recurring: recurring, resourceURL: record.resourceURL)
             }
         }
         return event

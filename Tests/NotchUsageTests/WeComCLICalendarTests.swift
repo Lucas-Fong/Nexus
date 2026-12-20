@@ -202,6 +202,133 @@ enum WeComCLICalendarTests {
             TestCase.expectEqual(query["end_time"], "2026-12-15 23:59:59")
         }
 
+        await TestCase.run("企微按变更日期列出资源时，跨零点后仍能看到前几天登记的未回复邀请") {
+            let client = WeComCalendarClient { request in
+                guard request.httpMethod == "REPORT", let url = request.url,
+                      url.absoluteString == CalendarInboxDAVServer.workURL else { throw URLError(.unsupportedURL) }
+                let query = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+                let batch = query.contains("calendar-multiget")
+                var xml = """
+                    <d:response><d:href>/calendars/fixture/work/</d:href>
+                    <d:propstat><d:prop><c:calendar-data/></d:prop>
+                    <d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response>
+                    """
+                let fixtures = [("ended", "20261219T010000Z"), ("pending", "20261221T020000Z"),
+                                ("tuesday", "20261222T040000Z"), ("after", "20261227T160000Z")]
+                for (uid, start) in fixtures {
+                    let path = "/calendars/fixture/work/\(uid).ics"
+                    let changed = uid == "tuesday" ? "20261217T083000Z" : "20261220T040000Z"
+                    let lower = query.components(separatedBy: "<c:time-range start=\"").last?.prefix(16) ?? ""
+                    guard batch ? query.contains(path) : (query.contains("<c:time-range") && lower <= changed) else { continue }
+                    let document = """
+                        BEGIN:VCALENDAR
+                        BEGIN:VEVENT
+                        UID:\(uid)
+                        SUMMARY:\(uid)
+                        DTSTAMP:\(changed)
+                        DTSTART:\(start)
+                        ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:owner@example.test
+                        END:VEVENT
+                        END:VCALENDAR
+                        """
+                    let data = batch ? "<c:calendar-data>\(document)</c:calendar-data>" : "<d:getetag>v1</d:getetag>"
+                    xml += "<d:response><d:href>\(path)</d:href><d:propstat><d:prop>\(data)</d:prop></d:propstat></d:response>"
+                }
+                let body = "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\">\(xml)</d:multistatus>"
+                return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 207, httpVersion: nil, headerFields: nil)!)
+            }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+            let now = try Date("2026-12-20T16:24:00Z", strategy: .iso8601)
+            for time in [now, now + 900] {
+                let events = try await client.events(credential: .init(account: "owner@example.test", password: "fixture"),
+                                                     sourceID: CalendarInboxDAVServer.workURL, now: time, calendar: calendar)
+                TestCase.expectEqual(events.map(\.title), ["pending", "tuesday"])
+                TestCase.expectEqual(events.map(\.participationStatus), [.needsAction, .needsAction])
+            }
+        }
+
+        await TestCase.run("企微忽略重复规则过滤返回大目录时不批量下载整个日历") {
+            let trace = AgendaPreviewTrace()
+            let client = WeComCalendarClient { request in
+                guard let url = request.url else { throw URLError(.badURL) }
+                let query = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+                if query.contains("calendar-multiget") || request.httpMethod == "GET" {
+                    await trace.record("下载历史正文")
+                    throw URLError(.unsupportedURL)
+                }
+                guard request.httpMethod == "REPORT" else { throw URLError(.unsupportedURL) }
+                let entries = query.contains("RRULE") ? (0..<129).map { i in
+                    "<d:response><d:href>/calendars/fixture/work/old-\(i).ics</d:href></d:response>"
+                }.joined() : ""
+                let xml = "<d:multistatus xmlns:d=\"DAV:\">\(entries)</d:multistatus>"
+                return (Data(xml.utf8), HTTPURLResponse(url: url, statusCode: 207, httpVersion: nil, headerFields: nil)!)
+            }
+            _ = try await client.events(credential: .init(account: "owner@example.test", password: "fixture"),
+                                        sourceID: CalendarInboxDAVServer.workURL)
+            TestCase.expectEqual(await trace.steps, [])
+        }
+
+        await TestCase.run("变更窗口滑过仍未结束的周会，重启后复核原资源并移除已删除的场次") {
+            let work = CalendarInboxDAVServer.workURL
+            let account = WeComCalendarCredential(account: "owner@example.test", password: "fixture")
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .gmt
+            let now = try Date("2026-12-21T00:10:00Z", strategy: .iso8601)
+            let first = WeComCalendarClient { request in
+                guard let url = request.url, request.httpMethod == "REPORT" else { throw URLError(.unsupportedURL) }
+                let entries = ["weekly", "deleted"].map { key in
+                    """
+                    <d:response><d:href>/calendars/fixture/work/\(key).ics</d:href>
+                    <d:propstat><d:prop><c:calendar-data>BEGIN:VCALENDAR
+                    BEGIN:VEVENT
+                    UID:\(key)
+                    SUMMARY:\(key)
+                    DTSTART:20261215T030000Z
+                    DTEND:20261215T040000Z
+                    RRULE:FREQ=WEEKLY;BYDAY=TU
+                    END:VEVENT
+                    END:VCALENDAR</c:calendar-data></d:prop></d:propstat></d:response>
+                    """
+                }.joined()
+                let xml = "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\">\(entries)</d:multistatus>"
+                return (Data(xml.utf8), HTTPURLResponse(url: url, statusCode: 207, httpVersion: nil, headerFields: nil)!)
+            }
+            let events = try await first.events(credential: account, sourceID: work, now: now, calendar: calendar)
+            TestCase.expectEqual(events.count, 2)
+            let previous = try JSONDecoder().decode([WorkspaceCalendarEvent].self, from: JSONEncoder().encode(events))
+            let next = WeComCalendarClient { request in
+                guard let url = request.url else { throw URLError(.badURL) }
+                let code: Int
+                let body: String
+                switch (request.httpMethod, url.absoluteString) {
+                case ("REPORT", work):
+                    code = 207
+                    body = #"<d:multistatus xmlns:d="DAV:"/>"#
+                case ("GET", work + "weekly.ics"):
+                    code = 200
+                    body = """
+                        BEGIN:VCALENDAR
+                        BEGIN:VEVENT
+                        UID:weekly
+                        SUMMARY:周会改期
+                        DTSTART:20261222T060000Z
+                        DTEND:20261222T070000Z
+                        END:VEVENT
+                        END:VCALENDAR
+                        """
+                case ("GET", work + "deleted.ics"):
+                    code = 410
+                    body = ""
+                default: throw URLError(.unsupportedURL)
+                }
+                return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil)!)
+            }
+            let updated = try await next.events(credential: account, sourceID: work, now: now + 86400,
+                                                calendar: calendar, previousEvents: previous)
+            TestCase.expectEqual(updated.map(\.title), ["周会改期"])
+        }
+
         await TestCase.run("CalDAV 普通周查询仅返回周日、周一和周四时，补查两场周二例会并在刷新后保留") {
             let client = WeComCalendarClient { request in
                 guard request.httpMethod == "REPORT", let url = request.url,
