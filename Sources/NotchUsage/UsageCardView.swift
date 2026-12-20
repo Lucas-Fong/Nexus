@@ -1596,7 +1596,7 @@ struct UsageCardView: View {
             if let message = localCalendarModel.calendarMessage { return .init(state: .error, detail: message) }
         case .weCom:
             if weComCalendarModel.isConnecting || weComCalendarModel.isRefreshing {
-                let detail = weComCalendarModel.hasLoadedFirstDay ? "今天已读取，正在补齐其他日程…" : "正在同步日程…"
+                let detail = weComCalendarModel.hasAgendaPreview ? "正在补齐其他日程…" : "正在同步日程…"
                 return .init(state: .busy, detail: detail)
             }
             if weComCalendarModel.needsCredentials {
@@ -1609,8 +1609,8 @@ struct UsageCardView: View {
                 if weComCalendarModel.lastSyncedAt != nil {
                     return .init(state: .warning, detail: message)
                 }
-                if weComCalendarModel.hasLoadedFirstDay {
-                    return .init(state: .warning, detail: "\(message) · 已显示今天的日程")
+                if weComCalendarModel.hasAgendaPreview {
+                    return .init(state: .warning, detail: "\(message) · 已显示可用日程")
                 }
                 return .init(state: .error, detail: message)
             }

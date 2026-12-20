@@ -28,6 +28,10 @@ public struct WeComCalendarAgendaSnapshot: Codable, Sendable {
         (0..<(24 * 60 * 60)).contains(now.timeIntervalSince(fetchedAt))
     }
 
+    package func hasVisibleEvents(at now: Date) -> Bool {
+        isUsable(at: now) && !WorkspaceCalendarAgenda(events: events, now: now).isEmpty
+    }
+
     package static func mergedEvents(
         from eventsBySource: [String: [WorkspaceCalendarEvent]], selected: Set<String>,
         sources: [WeComCalendarSource], now: Date = .now

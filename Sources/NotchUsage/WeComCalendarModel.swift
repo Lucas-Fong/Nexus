@@ -7,7 +7,7 @@ final class WeComCalendarModel: ObservableObject {
     @Published private(set) var sources: [WeComCalendarSource] = []
     @Published private(set) var events: [WorkspaceCalendarEvent] = []
     @Published private(set) var lastSyncedAt: Date?
-    @Published private(set) var hasLoadedFirstDay = false
+    @Published private(set) var hasAgendaPreview = false
     @Published private(set) var isConnecting = false
     @Published private(set) var isRefreshing = false
     @Published private(set) var needsCredentials = false
@@ -22,7 +22,7 @@ final class WeComCalendarModel: ObservableObject {
     @Published private var currentSourceIDs: Set<String> = []
     private var creationConnection = UUID()
     private var snapshots: [String: WeComCalendarAgendaSnapshot] = [:]
-    private var firstDayEvents: [String: [WorkspaceCalendarEvent]] = [:]
+    private var previewEvents: [String: [WorkspaceCalendarEvent]] = [:]
     private var lastRequest: Date?
     private var refreshTask: Task<Void, Never>?
     private var refreshID = UUID()
@@ -164,7 +164,7 @@ final class WeComCalendarModel: ObservableObject {
             cancelRefresh()
             currentSourceIDs = sourceIDs
             snapshots = snapshots.filter { sourceIDs.contains($0.key) }
-            firstDayEvents = firstDayEvents.filter { sourceIDs.contains($0.key) }
+            previewEvents = previewEvents.filter { sourceIDs.contains($0.key) }
             if !sourceIDs.isEmpty { restoreAgenda() }
             updateDisplayedAgenda()
             calendarMessage = nil
@@ -204,7 +204,9 @@ final class WeComCalendarModel: ObservableObject {
         let now = Date.now
         snapshots = snapshots.filter { $0.value.isUsable(at: now) }
         updateDisplayedAgenda()
-        let previewIDs = sourceIDs.subtracting(snapshots.keys)
+        let previewIDs = sourceIDs.filter { sourceID in
+            snapshots[sourceID]?.hasVisibleEvents(at: now) != true
+        }
         let failed = await withTaskGroup(of: (String, Result<[WorkspaceCalendarEvent], Error>).self) { group in
             var remaining = sourceIDs.sorted().makeIterator()
             var failures: [Error] = []
@@ -221,7 +223,7 @@ final class WeComCalendarModel: ObservableObject {
                 switch result {
                 case .success(let events):
                     self.snapshots[sourceID] = .init(events: events, fetchedAt: .now)
-                    self.firstDayEvents.removeValue(forKey: sourceID)
+                    self.previewEvents.removeValue(forKey: sourceID)
                     self.needsCredentials = false
                     self.updateDisplayedAgenda()
                 case .failure(let error):
@@ -254,13 +256,13 @@ final class WeComCalendarModel: ObservableObject {
 
     private func fetchAgenda(_ sourceID: String, credential: WeComCalendarCredential, preview: Bool,
                              refreshID id: UUID, now: Date) async -> (String, Result<[WorkspaceCalendarEvent], Error>) {
-        let onFirstDay: (@Sendable ([WorkspaceCalendarEvent]) async -> Void)?
+        let onAgendaPreview: (@Sendable ([WorkspaceCalendarEvent]) async -> Void)?
         if preview {
-            onFirstDay = { [weak self] events in
-                await self?.showFirstDay(events, sourceID: sourceID, refreshID: id)
+            onAgendaPreview = { [weak self] events in
+                await self?.showPreview(events, sourceID: sourceID, refreshID: id)
             }
         } else {
-            onFirstDay = nil
+            onAgendaPreview = nil
         }
         do {
             try Task.checkCancellation()
@@ -269,7 +271,7 @@ final class WeComCalendarModel: ObservableObject {
                 credential: credential, sourceID: sourceID, now: now,
                 includeUnassignedInbox: sourceID == currentSourceIDs.min(), hasCachedInbox: hasCachedInbox,
                 previousEvents: snapshots[sourceID]?.events ?? [],
-                onFirstDay: onFirstDay
+                onAgendaPreview: onAgendaPreview
             )
             return (sourceID, .success(events))
         } catch {
@@ -296,9 +298,9 @@ final class WeComCalendarModel: ObservableObject {
                 snapshots[sourceID] = .init(events: events, fetchedAt: snapshot.fetchedAt)
                 try? credentialStore.saveAgendas(snapshots, for: credential.account)
             }
-            if var events = firstDayEvents[sourceID] {
+            if var events = previewEvents[sourceID] {
                 updateReply(in: &events, for: event, choice: choice)
-                firstDayEvents[sourceID] = events
+                previewEvents[sourceID] = events
             }
             updateDisplayedAgenda()
         }
@@ -348,20 +350,21 @@ final class WeComCalendarModel: ObservableObject {
 
     private func clearDisplayedAgenda() {
         snapshots.removeAll()
-        firstDayEvents.removeAll()
+        previewEvents.removeAll()
         updateDisplayedAgenda()
     }
 
     private func updateDisplayedAgenda() {
-        let bySource = snapshots.mapValues(\.events).merging(firstDayEvents) { snapshot, _ in snapshot }
+        let bySource = snapshots.mapValues(\.events).merging(previewEvents) { _, preview in preview }
         events = WeComCalendarAgendaSnapshot.mergedEvents(from: bySource, selected: currentSourceIDs, sources: sources)
-        hasLoadedFirstDay = !firstDayEvents.isEmpty
+        hasAgendaPreview = !previewEvents.isEmpty
         lastSyncedAt = snapshots.values.map(\.fetchedAt).max()
     }
 
-    private func showFirstDay(_ today: [WorkspaceCalendarEvent], sourceID: String, refreshID: UUID) {
-        guard self.refreshID == refreshID else { return }
-        firstDayEvents[sourceID] = today
+    private func showPreview(_ events: [WorkspaceCalendarEvent], sourceID: String, refreshID: UUID) {
+        guard self.refreshID == refreshID, currentSourceIDs.contains(sourceID),
+              !WorkspaceCalendarAgenda(events: events).isEmpty else { return }
+        previewEvents[sourceID] = events
         updateDisplayedAgenda()
     }
 

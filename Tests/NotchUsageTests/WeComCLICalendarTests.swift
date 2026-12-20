@@ -268,6 +268,56 @@ enum WeComCLICalendarTests {
             }
         }
 
+        await TestCase.run("跨午夜旧缓存只剩已结束日程，普通周查询和周会补查分别在下一次请求前可见") {
+            let trace = AgendaPreviewTrace()
+            let client = WeComCalendarClient { request in
+                guard let url = request.url else { throw URLError(.badURL) }
+                let query = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+                let series = query.contains("RRULE")
+                if request.httpMethod == "PROPFIND" {
+                    await trace.record("收件箱发现")
+                    throw URLError(.timedOut)
+                }
+                await trace.record(series ? "补查" : "普通查询")
+                let uid = series ? "weekly" : "future"
+                let fields = series ? "RRULE:FREQ=WEEKLY;BYDAY=TU" : "ATTENDEE:mailto:owner@example.test"
+                let start = series ? "20261215T060000Z" : "20261222T020000Z"
+                let end = series ? "20261215T070000Z" : "20261222T030000Z"
+                let body = """
+                    <d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+                    <d:response><d:href>/calendars/fixture/work/\(uid).ics</d:href>
+                    <d:propstat><d:prop><c:calendar-data>BEGIN:VCALENDAR
+                    BEGIN:VEVENT
+                    UID:\(uid)
+                    SUMMARY:\(uid)
+                    DTSTART:\(start)
+                    DTEND:\(end)
+                    \(fields)
+                    END:VEVENT
+                    END:VCALENDAR</c:calendar-data></d:prop></d:propstat></d:response></d:multistatus>
+                    """
+                return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 207, httpVersion: nil, headerFields: nil)!)
+            }
+            let now = try Date("2026-12-20T16:15:00Z", strategy: .iso8601)
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+            let past = WorkspaceCalendarEvent(title: "昨天", start: now - 3600, end: now - 900,
+                                              isAllDay: false, url: nil)
+            let cached = WeComCalendarAgendaSnapshot(events: [past], fetchedAt: now - 1800)
+            TestCase.expectEqual(cached.isUsable(at: now), true)
+            TestCase.expectEqual(cached.hasVisibleEvents(at: now), false)
+            let events = try await client.events(
+                credential: .init(account: "owner@example.test", password: "fixture"),
+                sourceID: CalendarInboxDAVServer.workURL, now: now, calendar: calendar,
+                previousEvents: [past], onAgendaPreview: { rows in
+                    await trace.record(rows.map(\.title).joined(separator: ","))
+                }
+            )
+            TestCase.expectEqual(await trace.steps, ["普通查询", "future", "补查", "future,weekly", "收件箱发现"])
+            TestCase.expectEqual(events.map(\.title), ["future", "weekly"])
+            TestCase.expectEqual(WeComCalendarAgendaSnapshot(events: events, fetchedAt: now).hasVisibleEvents(at: now), true)
+        }
+
         await TestCase.run("企微 CalDAV 未回复邀请从日程收件箱合并展示") {
             let server = CalendarInboxDAVServer()
             let client = WeComCalendarClient { try await server.respond(to: $0) }
@@ -367,6 +417,11 @@ enum WeComCLICalendarTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary.path)
         return (root, WeComCLICalendarClient(applicationSupportRoot: root, executableURL: binary))
     }
+}
+
+private actor AgendaPreviewTrace {
+    private(set) var steps: [String] = []
+    func record(_ step: String) { steps.append(step) }
 }
 
 private actor QRCodeCapture {

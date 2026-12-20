@@ -266,6 +266,7 @@ public actor WeComCalendarClient {
         includeUnassignedInbox: Bool = true,
         hasCachedInbox: Bool = false,
         previousEvents: [WorkspaceCalendarEvent] = [],
+        onAgendaPreview: (@Sendable ([WorkspaceCalendarEvent]) async -> Void)? = nil,
         onFirstDay: (@Sendable ([WorkspaceCalendarEvent]) async -> Void)? = nil
     ) async throws -> [WorkspaceCalendarEvent] {
         guard let url = URL(string: sourceID), Self.isServiceURL(url) else { throw WeComCalendarError.invalidResponse }
@@ -295,21 +296,38 @@ public actor WeComCalendarClient {
             try Task.checkCancellation()
         }
         var calendarDocs = try await calendarDocuments(
-            session, credential, calendarURL: url, interval: today..<end, cached: cached
+            session, credential, calendarURL: url, interval: today..<end, cached: cached,
+            previewFrom: now, onAgendaPreview: onAgendaPreview, timeZone: calendar.timeZone
         )
+        try Task.checkCancellation()
+        // Publish the ordinary week before either optional scheduling request.
+        // This includes future events even when today's calendar is empty.
+        if let onAgendaPreview {
+            let week = Self.decodeEvents(calendarDocs, in: now..<end, timeZone: calendar.timeZone,
+                                         attendeeAccount: credential.account)
+            if week.contains(where: \.isVisibleInWorkspaceAgenda) { await onAgendaPreview(week) }
+        }
+        let supplementalSession = makeSession(requestTimeout: 5, resourceTimeout: 8)
+        defer { supplementalSession.invalidateAndCancel() }
         // Some servers index the original DTSTART instead of each occurrence.
         // Ask for recurring resources separately, limiting returned instances
         // to this week. Raw masters are still expanded locally if necessary.
         let known = Set(calendarDocs.resources.keys.map(\.url))
         do {
             let series = try await calendarDocuments(
-                session, credential, calendarURL: url, interval: today..<end, cached: cached,
+                supplementalSession, credential, calendarURL: url, interval: today..<end, cached: cached,
                 supplementalSeriesExcluding: known
             )
             calendarDocs = CalendarDocuments(
                 inline: calendarDocs.inline + series.inline,
                 resources: calendarDocs.resources.merging(series.resources) { current, _ in current }
             )
+            if let onAgendaPreview, !series.inline.isEmpty || !series.resources.isEmpty {
+                try Task.checkCancellation()
+                let week = Self.decodeEvents(calendarDocs, in: now..<end, timeZone: calendar.timeZone,
+                                             attendeeAccount: credential.account)
+                if week.contains(where: \.isVisibleInWorkspaceAgenda) { await onAgendaPreview(week) }
+            }
         } catch {
             try Task.checkCancellation()
             // Do not replace a week containing live series with a partial week
@@ -336,9 +354,9 @@ public actor WeComCalendarClient {
             }
         }
         var inbox: CalendarDocuments?
-        if let inboxURL = await resolvedScheduleInboxURL(session, credential, retryMissing: hasCachedInbox) {
+        if let inboxURL = await resolvedScheduleInboxURL(supplementalSession, credential, retryMissing: hasCachedInbox) {
             do {
-                inbox = try await scheduleInboxDocuments(session, credential, inboxURL: inboxURL, calendarURL: url,
+                inbox = try await scheduleInboxDocuments(supplementalSession, credential, inboxURL: inboxURL, calendarURL: url,
                                                          includeUnassigned: includeUnassignedInbox,
                                                          requireComplete: hasCachedInbox)
             } catch {
@@ -564,7 +582,9 @@ public actor WeComCalendarClient {
     private func calendarDocuments(
         _ session: URLSession, _ credential: WeComCalendarCredential, calendarURL url: URL,
         interval: Range<Date>, cached: [CalendarResource: String],
-        supplementalSeriesExcluding known: Set<URL>? = nil
+        supplementalSeriesExcluding known: Set<URL>? = nil,
+        previewFrom: Date? = nil, onAgendaPreview: (@Sendable ([WorkspaceCalendarEvent]) async -> Void)? = nil,
+        timeZone: TimeZone = .current
     ) async throws -> CalendarDocuments {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -647,6 +667,23 @@ public actor WeComCalendarClient {
         // Avoid an unbounded GET fan-out if a server ignores both filters and multiget.
         if known != nil && missing.count > Self.batchSize { throw WeComCalendarError.invalidResponse }
         if !missing.isEmpty {
+            var needsFirstResult = onAgendaPreview != nil
+            // A slow individual GET must not hold back inline or multiget results.
+            if let onAgendaPreview, let previewFrom {
+                var ready = inlineResources
+                let pending = Set(missing)
+                for resource in resources where !pending.contains(resource) {
+                    ready[resource] = readings[resource]
+                }
+                let partial = Self.decodeEvents(CalendarDocuments(inline: eventData, resources: ready),
+                                                in: previewFrom..<interval.upperBound, timeZone: timeZone,
+                                                attendeeAccount: credential.account)
+                try Task.checkCancellation()
+                if partial.contains(where: \.isVisibleInWorkspaceAgenda) {
+                    await onAgendaPreview(partial)
+                    needsFirstResult = false
+                }
+            }
             try await withThrowingTaskGroup(of: (CalendarResource, String).self) { group in
                 var pending = missing.makeIterator()
                 func enqueueNext() {
@@ -663,6 +700,16 @@ public actor WeComCalendarClient {
                 while let (resource, data) = try await group.next() {
                     readings[resource] = data
                     enqueueNext()
+                    if needsFirstResult, let onAgendaPreview, let previewFrom {
+                        let first = Self.decodeEvents(CalendarDocuments(inline: [], resources: [resource: data]),
+                                                      in: previewFrom..<interval.upperBound, timeZone: timeZone,
+                                                      attendeeAccount: credential.account)
+                        if first.contains(where: \.isVisibleInWorkspaceAgenda) {
+                            try Task.checkCancellation()
+                            await onAgendaPreview(first)
+                            needsFirstResult = false
+                        }
+                    }
                 }
             }
         }
@@ -708,10 +755,10 @@ public actor WeComCalendarClient {
         return fetched
     }
 
-    private func makeSession() -> URLSession {
+    private func makeSession(requestTimeout: TimeInterval = 20, resourceTimeout: TimeInterval = 30) -> URLSession {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 20
-        config.timeoutIntervalForResource = 30
+        config.timeoutIntervalForRequest = requestTimeout
+        config.timeoutIntervalForResource = resourceTimeout
         config.httpMaximumConnectionsPerHost = Self.concurrentDownloads
         config.urlCredentialStorage = nil
         return URLSession(configuration: config, delegate: WeComCalendarRedirectPolicy(), delegateQueue: nil)
