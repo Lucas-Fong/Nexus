@@ -300,6 +300,35 @@ public actor WeComCalendarClient {
             previewFrom: now, onAgendaPreview: onAgendaPreview, timeZone: calendar.timeZone
         )
         try Task.checkCancellation()
+        // Verify an empty weekly listing with shorter, non-overlapping local
+        // date ranges before it can replace a previously populated snapshot.
+        var incompleteListing = false
+        if calendarDocs.resources.isEmpty && calendarDocs.inline.isEmpty {
+            let retrySession = makeSession(requestTimeout: 5, resourceTimeout: 8)
+            defer { retrySession.invalidateAndCancel() }
+            let boundaries = [0, 1, 2, 7].compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
+            guard boundaries.count == 4 else { throw WeComCalendarError.invalidResponse }
+            for (start, finish) in zip(boundaries, boundaries.dropFirst()) {
+                try Task.checkCancellation()
+                guard let part = try? await calendarDocuments(
+                    retrySession, credential, calendarURL: url, interval: start..<finish, cached: cached
+                ) else {
+                    try Task.checkCancellation()
+                    incompleteListing = true
+                    continue
+                }
+                cached.merge(part.resources) { _, latest in latest }
+                calendarDocs = CalendarDocuments(
+                    inline: calendarDocs.inline + part.inline.filter { !calendarDocs.inline.contains($0) },
+                    resources: calendarDocs.resources.merging(part.resources) { _, latest in latest }
+                )
+                if let onAgendaPreview, finish < end, !part.resources.isEmpty || !part.inline.isEmpty {
+                    let visible = Self.decodeEvents(calendarDocs, in: now..<end, timeZone: calendar.timeZone,
+                                                    attendeeAccount: credential.account)
+                    if visible.contains(where: \.isVisibleInWorkspaceAgenda) { await onAgendaPreview(visible) }
+                }
+            }
+        }
         // Publish the ordinary week before either optional scheduling request.
         // This includes future events even when today's calendar is empty.
         if let onAgendaPreview {
@@ -363,7 +392,7 @@ public actor WeComCalendarClient {
                 // A partial refresh must not replace a complete snapshot. Inbox
                 // access errors alone do not invalidate the calendar credentials.
                 try Task.checkCancellation()
-                if hasCachedInbox { throw WeComCalendarError.invalidResponse }
+                if hasCachedInbox || incompleteListing { throw WeComCalendarError.invalidResponse }
                 let available = Self.decodeEvents(calendarDocs, in: now..<end, timeZone: calendar.timeZone,
                                                   attendeeAccount: credential.account)
                 guard available.contains(where: \.isVisibleInWorkspaceAgenda) else {
@@ -375,8 +404,15 @@ public actor WeComCalendarClient {
             throw WeComCalendarError.invalidResponse
         }
         try Task.checkCancellation()
-        return Self.decodeEvents(calendarDocs, in: now..<end, timeZone: calendar.timeZone,
-                                 attendeeAccount: credential.account, inbox: inbox)
+        let result = Self.decodeEvents(calendarDocs, in: now..<end, timeZone: calendar.timeZone,
+                                       attendeeAccount: credential.account, inbox: inbox)
+        if incompleteListing {
+            if let onAgendaPreview, result.contains(where: \.isVisibleInWorkspaceAgenda) {
+                await onAgendaPreview(result)
+            }
+            throw WeComCalendarError.invalidResponse
+        }
+        return result
     }
 
     package func reply(
@@ -563,6 +599,16 @@ public actor WeComCalendarClient {
         return url
     }
 
+    // A selected calendar's REPORT may return canonical .ics URLs under a
+    // different DAV path. Only use those exact links for reads, never for PUT.
+    private static func reportedURL(_ href: String, in collection: URL) -> URL? {
+        if let member = memberURL(href, in: collection) { return member }
+        guard let url = URL(string: href, relativeTo: collection)?.absoluteURL,
+              isServiceURL(url), url.fragment == nil, url.pathExtension.lowercased() == "ics",
+              !url.hasDirectoryPath else { return nil }
+        return url
+    }
+
     private static func collectionPath(of url: URL) -> String? {
         URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -623,10 +669,16 @@ public actor WeComCalendarClient {
         var eventData: [String] = []
         var resources: [CalendarResource] = []
         var inlineResources: [CalendarResource: String] = [:]
+        var unreadableEntry = false
         for entry in entries {
             let href = try entry.nodes(forXPath: "./*[local-name()='href']").first?.stringValue?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            let resource = href.flatMap { Self.memberURL($0, in: url) }
+            if let status = try entry.nodes(forXPath: "./*[local-name()='status']").first?.stringValue,
+               status.split(whereSeparator: \.isWhitespace).dropFirst().first?.hasPrefix("2") != true {
+                unreadableEntry = true
+                continue
+            }
+            let resource = href.flatMap { Self.reportedURL($0, in: url) }
                 .flatMap { resource -> CalendarResource? in
                     let etag = (try? entry.nodes(forXPath: ".//*[local-name()='getetag']"))?.first?.stringValue
                     return .init(url: resource, etag: etag.flatMap { $0.isEmpty ? nil : $0 })
@@ -634,10 +686,19 @@ public actor WeComCalendarClient {
             if let resource, known?.contains(resource.url) == true { continue }
             if let data = try entry.nodes(forXPath: ".//*[local-name()='calendar-data']").first?.stringValue,
                !data.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                guard data.contains("BEGIN:VEVENT"), data.contains("END:VEVENT") else {
+                    if let resource { resources.append(resource) } else { unreadableEntry = true }
+                    continue
+                }
                 if known != nil && !data.contains("RRULE:") && !data.contains("RECURRENCE-ID") { continue }
                 if let resource { inlineResources[resource] = data } else { eventData.append(data) }
             } else if let resource {
                 resources.append(resource)
+            } else if known == nil {
+                // Never turn an unreadable listing into a successful empty snapshot.
+                guard let href, !href.isEmpty, let selfURL = URL(string: href, relativeTo: url)?.absoluteURL,
+                      Self.isServiceURL(selfURL), Self.collectionPath(of: selfURL) == Self.collectionPath(of: url)
+                else { unreadableEntry = true; continue }
             }
         }
         // WeCom's calendar-query can return resource URLs without any calendar-data.
@@ -690,7 +751,8 @@ public actor WeComCalendarClient {
                     guard let resource = pending.next() else { return }
                     group.addTask {
                         let data = try await self.send(session, credential, url: resource.url, verb: "GET")
-                        guard let text = String(data: data, encoding: .utf8), text.contains("BEGIN:VCALENDAR") else {
+                        guard let text = String(data: data, encoding: .utf8), text.contains("BEGIN:VCALENDAR"),
+                              text.contains("BEGIN:VEVENT"), text.contains("END:VEVENT") else {
                             throw WeComCalendarError.invalidResponse
                         }
                         return (resource, text)
@@ -720,7 +782,16 @@ public actor WeComCalendarClient {
             if known != nil && !text.contains("RRULE:") && !text.contains("RECURRENCE-ID") { continue }
             requestedReadings[resource] = text
         }
-        return CalendarDocuments(inline: eventData, resources: requestedReadings)
+        let documents = CalendarDocuments(inline: eventData, resources: requestedReadings)
+        if unreadableEntry {
+            if let previewFrom, let onAgendaPreview {
+                let partial = Self.decodeEvents(documents, in: previewFrom..<interval.upperBound,
+                                                timeZone: timeZone, attendeeAccount: credential.account)
+                if partial.contains(where: \.isVisibleInWorkspaceAgenda) { await onAgendaPreview(partial) }
+            }
+            throw WeComCalendarError.invalidResponse
+        }
+        return documents
     }
 
     private func calendarDataBatch(
@@ -747,9 +818,9 @@ public actor WeComCalendarClient {
         for entry in entries {
             guard let href = try entry.nodes(forXPath: "./*[local-name()='href']").first?.stringValue?
                         .trimmingCharacters(in: .whitespacesAndNewlines),
-                  let url = URL(string: href, relativeTo: calendarURL)?.absoluteURL, requested.contains(url),
+                  let url = Self.reportedURL(href, in: calendarURL), requested.contains(url),
                   let text = try entry.nodes(forXPath: ".//*[local-name()='calendar-data']").first?.stringValue,
-                  text.contains("BEGIN:VCALENDAR") else { continue }
+                  text.contains("BEGIN:VCALENDAR"), text.contains("BEGIN:VEVENT"), text.contains("END:VEVENT") else { continue }
             fetched[url] = text
         }
         return fetched

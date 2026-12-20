@@ -268,6 +268,68 @@ enum WeComCLICalendarTests {
             }
         }
 
+        await TestCase.run("企微周查询为空时按本地日期复查，读取所选日历返回的异路径 ICS，恢复周二两场邀请") {
+            let client = WeComCalendarClient { request in
+                guard let url = request.url, request.httpMethod == "REPORT",
+                      url.absoluteString == CalendarInboxDAVServer.workURL else { throw URLError(.unsupportedURL) }
+                let query = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+                let tuesday = query.contains("start=\"20261221T160000Z\" end=\"20261222T160000Z\"")
+                let batch = query.contains("calendar-multiget")
+                var entries = ""
+                if tuesday || batch {
+                    for hour in ["06", "09"] {
+                        let path = "/calendar/objects/series-\(hour).ics"
+                        if batch && !query.contains(path) { continue }
+                        let invitation = """
+                            BEGIN:VCALENDAR
+                            BEGIN:VEVENT
+                            UID:series-\(hour)
+                            SUMMARY:周会\(hour)
+                            DTSTART:20261201T\(hour)0000Z
+                            DTEND:20261201T\(hour)5900Z
+                            RRULE:FREQ=WEEKLY;BYDAY=TU
+                            ATTENDEE;PARTSTAT=DECLINED:mailto:other@example.test
+                            ATTENDEE:mailto:owner@example.test
+                            END:VEVENT
+                            END:VCALENDAR
+                            """
+                        let data = batch ? "<c:calendar-data>\(invitation)</c:calendar-data>" : "<d:getetag>v1</d:getetag>"
+                        entries += "<d:response><d:href>\(path)</d:href><d:propstat><d:prop>\(data)</d:prop></d:propstat></d:response>"
+                    }
+                }
+                let xml = "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\">\(entries)</d:multistatus>"
+                return (Data(xml.utf8), HTTPURLResponse(url: url, statusCode: 207, httpVersion: nil, headerFields: nil)!)
+            }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+            let now = try Date("2026-12-20T16:24:00Z", strategy: .iso8601)
+            var previous: [WorkspaceCalendarEvent] = []
+            for time in [now, now + 60] {
+                let rows = try await client.events(credential: .init(account: "owner@example.test", password: "fixture"),
+                                                   sourceID: CalendarInboxDAVServer.workURL, now: time, calendar: calendar,
+                                                   previousEvents: previous)
+                previous = try JSONDecoder().decode([WorkspaceCalendarEvent].self, from: JSONEncoder().encode(rows))
+                let agenda = WorkspaceCalendarAgenda(eventsByProvider: [.weCom: previous], activeProviders: [.weCom],
+                                                     now: time, calendar: calendar)
+                TestCase.expectEqual(agenda.later.map { calendar.component(.hour, from: $0.start) }, [14, 17])
+                TestCase.expectEqual(agenda.later.map(\.participationStatus), [.needsAction, .needsAction])
+                TestCase.expectEqual(agenda.count, 2)
+            }
+        }
+
+        await TestCase.run("CalDAV 只有无法读取的外站资源时不把失败当成空周") {
+            let client = WeComCalendarClient { request in
+                guard let url = request.url, url.host == WeComCalendarClient.server else { throw URLError(.badURL) }
+                let xml = #"<d:multistatus xmlns:d="DAV:"><d:response><d:href>https://other.example.test/event.ics</d:href></d:response></d:multistatus>"#
+                return (Data(xml.utf8), HTTPURLResponse(url: url, statusCode: 207, httpVersion: nil, headerFields: nil)!)
+            }
+            do {
+                _ = try await client.events(credential: .init(account: "owner@example.test", password: "fixture"),
+                                            sourceID: CalendarInboxDAVServer.workURL)
+                TestCase.expectEqual("同步为空", "应报告读取失败")
+            } catch WeComCalendarError.invalidResponse {}
+        }
+
         await TestCase.run("跨午夜旧缓存只剩已结束日程，普通周查询和周会补查分别在下一次请求前可见") {
             let trace = AgendaPreviewTrace()
             let client = WeComCalendarClient { request in

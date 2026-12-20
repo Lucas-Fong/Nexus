@@ -617,7 +617,14 @@ struct UsageCardView: View {
         if let issue = statuses.first(where: { [.busy, .error, .warning].contains($0.status.state) }) {
             return statuses.count == 1 ? issue.status.detail : "\(issue.provider.settingsTitle) · \(issue.status.detail)"
         }
-        if statuses.count == 1, statuses[0].provider == .weCom { return weComCalendarEmptyMessage }
+        if let missing = statuses.first(where: { $0.status.state == .unconfigured }) {
+            return "\(missing.provider.settingsTitle) · \(missing.status.detail)"
+        }
+        if statuses.contains(where: { $0.provider == .weCom }) {
+            guard let synced = weComCalendarModel.lastSyncedAt else { return "企微 CalDAV · 等待首次同步" }
+            let time = synced.formatted(date: .omitted, time: .shortened)
+            return "企微 CalDAV · \(time) · \(weComCalendarEmptyMessage)"
+        }
         return "所选日历未来 7 天暂无日程"
     }
 
