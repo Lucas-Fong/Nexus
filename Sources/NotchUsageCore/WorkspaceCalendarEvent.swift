@@ -85,20 +85,13 @@ public struct WorkspaceCalendarAgenda: Sendable {
         public var id: Date { date }
     }
 
+    /// One continuous group per date, ordered by start, soonest first.
     public let days: [Day]
 
     public var today: [WorkspaceCalendarEvent] { days.first(where: \.isToday)?.events ?? [] }
     public var later: [WorkspaceCalendarEvent] { days.filter { !$0.isToday }.flatMap(\.events) }
     public var count: Int { days.reduce(0) { $0 + $1.events.count } }
     public var isEmpty: Bool { days.isEmpty }
-
-    /// Keep each date together even when the list scrolls. Other consumers
-    /// (including next-event selection) retain chronological order.
-    package var daysForDisplay: [Day] {
-        days.reversed().map { day in
-            Day(date: day.date, isToday: day.isToday, events: Array(day.events.reversed()))
-        }
-    }
 
     public init(events: [WorkspaceCalendarEvent], now: Date = .now, calendar: Calendar = .current) {
         let today = calendar.startOfDay(for: now)

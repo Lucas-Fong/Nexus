@@ -28,8 +28,10 @@ struct WorkspaceCalendarTimeline: View {
     }
 
     private var dayList: some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(agenda.daysForDisplay, id: \.date) { day in
+        // Date groups have different heights. Measure all seven days so
+        // scrolling does not move when a new group becomes visible.
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(agenda.days) { day in
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(day.events, id: \.self) { event in
                         eventRow(event, day: day)

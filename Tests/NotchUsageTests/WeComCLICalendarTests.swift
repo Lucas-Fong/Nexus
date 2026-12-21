@@ -122,8 +122,6 @@ enum WeComCLICalendarTests {
                                                  activeProviders: [.weComCLI], now: now + 1, calendar: calendar)
             TestCase.expectEqual(agenda.later.map(\.title), ["接受", "待定", "第一场周会", "第二场周会"])
             TestCase.expectEqual(agenda.later.map(\.participationStatus), [.accepted, .tentative, .needsAction, nil])
-            let rows = agenda.daysForDisplay.flatMap(\.events)
-            TestCase.expectEqual(rows.map(\.title), ["第二场周会", "第一场周会", "待定", "接受"])
         }
 
         TestCase.run("企微 CLI 本人状态冲突或未知继续显示，明确拒绝、取消和已结束不进入浮层") {
@@ -248,7 +246,7 @@ enum WeComCLICalendarTests {
             }
         }
 
-        await TestCase.run("N-018 以最近变更列出的企微日历，12 月 15 日更新的周会在 22 日按时间倒序显示") {
+        await TestCase.run("N-018 以最近变更列出的企微日历，12 月 15 日更新的周会在 22 日按时间从近到远显示") {
             let sourceID = CalendarInboxDAVServer.workURL
             let account = WeComCalendarCredential(account: "owner@example.test", password: "fixture")
             var calendar = Calendar(identifier: .gregorian)
@@ -299,9 +297,9 @@ enum WeComCLICalendarTests {
                 let rows = try await reader.events(credential: account, sourceID: sourceID, now: now,
                                                    calendar: calendar, previousEvents: previous)
                 previous = try JSONDecoder().decode([WorkspaceCalendarEvent].self, from: JSONEncoder().encode(rows))
-                let display = WorkspaceCalendarAgenda(events: previous, now: now, calendar: calendar).daysForDisplay
-                TestCase.expectEqual(display.flatMap(\.events).map(\.title), ["本周四", "周二傍晚", "周二下午", "周二上午"])
-                TestCase.expectEqual(display.last?.events.map(\.participationStatus), [.needsAction, .accepted, .needsAction])
+                let display = WorkspaceCalendarAgenda(events: previous, now: now, calendar: calendar).days
+                TestCase.expectEqual(display.flatMap(\.events).map(\.title), ["周二上午", "周二下午", "周二傍晚", "本周四"])
+                TestCase.expectEqual(display.first?.events.map(\.participationStatus), [.needsAction, .accepted, .needsAction])
                 TestCase.expectEqual(previous.count, 5)
             }
         }
@@ -531,11 +529,11 @@ enum WeComCLICalendarTests {
                 let agenda = WorkspaceCalendarAgenda(eventsByProvider: [.weCom: restored], activeProviders: [.weCom],
                                                      now: time, calendar: calendar)
                 TestCase.expectEqual(agenda.days.map { calendar.component(.day, from: $0.date) }, [20, 21, 22, 24])
-                let rows = agenda.daysForDisplay.flatMap(\.events)
+                let rows = agenda.days.flatMap(\.events)
                 TestCase.expectEqual(rows.count, 5)
-                let meetings = rows.prefix(3).filter { $0.title.hasPrefix("周会") }
-                TestCase.expectEqual(meetings.map { calendar.component(.hour, from: $0.start) }, [17, 14])
-                TestCase.expectEqual(meetings.map(\.participationStatus), [nil, .needsAction])
+                let meetings = rows.filter { $0.title.hasPrefix("周会") }
+                TestCase.expectEqual(meetings.map { calendar.component(.hour, from: $0.start) }, [14, 17])
+                TestCase.expectEqual(meetings.map(\.participationStatus), [.needsAction, nil])
                 let failing = WeComCalendarClient { request in
                     guard let url = request.url else { throw URLError(.badURL) }
                     let body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
