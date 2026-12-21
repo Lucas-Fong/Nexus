@@ -18,27 +18,8 @@ struct WorkspaceCalendarTimeline: View {
 
     var body: some View {
         if agenda.count > NotchCardLayout.maximumVisibleCalendarRows {
-            HStack(alignment: .top, spacing: 4) {
-                ScrollView {
-                    dayList
-                }
-                Menu {
-                    ForEach(agenda.days) { day in
-                        Section(day.date.formatted(.dateTime.month().day().weekday(.wide))) {
-                            ForEach(day.events, id: \.self) { event in
-                                Button("\(eventTime(event))  \(event.title)") { onOpenEvent(event) }
-                            }
-                        }
-                    }
-                } label: {
-                    Text("共 \(agenda.count) 条")
-                        .font(.system(size: fontSize.points(10)))
-                        .foregroundStyle(.secondary)
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .padding(.top, 3)
-                .help("按日期查看全部日程，也可在左侧滚动查看")
+            ScrollView {
+                dayList
             }
             .frame(height: NotchCardLayout.calendarViewportHeight(eventCount: agenda.count, fontSize: fontSize))
         } else {
