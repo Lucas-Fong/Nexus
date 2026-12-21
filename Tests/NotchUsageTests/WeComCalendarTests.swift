@@ -185,7 +185,39 @@ enum WeComCalendarTests {
                                  events.map { $0.participationStatus == .declined ? .needsAction : $0.participationStatus })
         }
 
-        TestCase.run("周日晚刷新后，两场未回复的周二例会从多日历缓存恢复并进入浮层前三行") {
+        TestCase.run("浮层按日期和开始时间倒序，同一天只出现一次，跨天和未回复日程不丢失") {
+            let now = try Date("2026-12-21T05:51:00Z", strategy: .iso8601)
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+            func make(_ title: String, _ start: String, _ finish: String,
+                      _ status: WorkspaceCalendarEvent.ParticipationStatus?, allDay: Bool = false) throws -> WorkspaceCalendarEvent {
+                try WorkspaceCalendarEvent(title: title, start: Date(start, strategy: .iso8601),
+                                           end: Date(finish, strategy: .iso8601), isAllDay: allDay,
+                                           url: nil, participationStatus: status)
+            }
+            let events = try [
+                make("跨天", "2026-12-17T16:00:00Z", "2026-12-24T16:00:00Z", nil, allDay: true),
+                make("今天下午", "2026-12-21T07:00:00Z", "2026-12-21T08:00:00Z", .needsAction),
+                make("今天傍晚", "2026-12-21T09:30:00Z", "2026-12-21T10:30:00Z", .accepted),
+                make("周四", "2026-12-24T07:00:00Z", "2026-12-24T09:00:00Z", .needsAction),
+                make("周二早会", "2026-12-22T06:00:00Z", "2026-12-22T07:00:00Z", .needsAction),
+                make("周二晚会", "2026-12-22T09:00:00Z", "2026-12-22T10:00:00Z", nil),
+                make("本人拒绝", "2026-12-23T09:00:00Z", "2026-12-23T10:00:00Z", .declined)
+            ]
+            for sample in [events, Array(events.reversed())] {
+                let agenda = WorkspaceCalendarAgenda(eventsByProvider: [.weCom: sample], activeProviders: [.weCom],
+                                                     now: now, calendar: calendar)
+                let groups = agenda.daysForDisplay
+                TestCase.expectEqual(groups.map { calendar.component(.day, from: $0.date) }, [24, 22, 21])
+                TestCase.expectEqual(groups.map { $0.events.map(\.title) },
+                                     [["周四"], ["周二晚会", "周二早会"], ["今天傍晚", "今天下午", "跨天"]])
+            }
+            let short = WorkspaceCalendarAgenda(events: Array(events.prefix(3)), now: now, calendar: calendar)
+            TestCase.expectEqual(short.daysForDisplay.flatMap(\.events).map(\.title),
+                                 ["今天傍晚", "今天下午", "跨天"])
+        }
+
+        TestCase.run("周日晚刷新后，两场未回复的周二例会从多日历缓存恢复并按时间倒序展示") {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
             let now = try Date("2026-12-20T14:36:00Z", strategy: .iso8601)
@@ -239,10 +271,10 @@ enum WeComCalendarTests {
             let agenda = WorkspaceCalendarAgenda(eventsByProvider: [.local: local, .weCom: events],
                                                  activeProviders: [.local, .weCom], now: now + 1, calendar: calendar)
             TestCase.expectEqual(agenda.later.map(\.title), ["已接受", "第一场周会", "第二场周会"])
-            let groups = agenda.daysForDisplay(visibleRows: NotchCardLayout.maximumVisibleCalendarRows)
+            let groups = agenda.daysForDisplay
             let rows = groups.flatMap(\.events)
-            TestCase.expectEqual(rows.prefix(3).map(\.title), ["本地1", "第一场周会", "第二场周会"])
-            TestCase.expectEqual(groups.first { $0.events.first?.title == "第一场周会" }?.date,
+            TestCase.expectEqual(rows.prefix(3).map(\.title), ["第二场周会", "第一场周会", "已接受"])
+            TestCase.expectEqual(groups.first { $0.events.first?.title == "第二场周会" }?.date,
                                  calendar.date(byAdding: .day, value: 2, to: range.lowerBound))
             TestCase.expectEqual(rows.count, 6)
             TestCase.expectEqual(Set(rows), Set(agenda.days.flatMap(\.events)))
@@ -253,10 +285,47 @@ enum WeComCalendarTests {
                 eventsByProvider: [.local: local, .weCom: events, .weComCLI: [cli]],
                 activeProviders: [.local, .weCom, .weComCLI], now: now + 1, calendar: calendar
             )
-            let displayed = mixed.daysForDisplay(visibleRows: 3).flatMap(\.events)
-            TestCase.expectEqual(displayed.prefix(3).map(\.title), ["第一场周会", "第二场周会", "另一来源未回复"])
+            let displayed = mixed.daysForDisplay.flatMap(\.events)
+            TestCase.expectEqual(displayed.prefix(3).map(\.title), ["另一来源未回复", "第二场周会", "第一场周会"])
             TestCase.expectEqual(displayed.count, mixed.count)
             TestCase.expectEqual(Set(displayed), Set(mixed.days.flatMap(\.events)))
+        }
+
+        TestCase.run("相同场次重新邀请后，旧版的拒绝不会覆盖新版未回复，最新明确拒绝仍隐藏") {
+            let now = try Date("2026-12-21T00:00:00Z", strategy: .iso8601)
+            let account = "owner@example.test"
+            func invitation(_ sequence: Int, _ response: String) -> [WorkspaceCalendarEvent] {
+                let text = """
+                    BEGIN:VCALENDAR
+                    BEGIN:VEVENT
+                    UID:renewed
+                    SEQUENCE:\(sequence)
+                    SUMMARY:例会
+                    DTSTART:20261215T060000Z
+                    DTEND:20261215T070000Z
+                    RRULE:FREQ=WEEKLY;BYDAY=TU
+                    ATTENDEE\(response):mailto:owner@example.test
+                    END:VEVENT
+                    END:VCALENDAR
+                    """
+                return WorkspaceCalendarEvent.parse([text], in: now..<(now + 7 * 86400), timeZone: .gmt,
+                                                    attendeeAccount: account)
+            }
+            let declined = invitation(2, ";PARTSTAT=DECLINED")
+            for response in ["", ";PARTSTAT=NEEDS-ACTION"] {
+                let pending = invitation(3, response)
+                for pair in [[pending, declined], [declined, pending]] {
+                    let restored = try JSONDecoder().decode([[WorkspaceCalendarEvent]].self, from: JSONEncoder().encode(pair))
+                    let merged = WeComCalendarAgendaSnapshot.mergedEvents(
+                        from: ["a": restored[0], "b": restored[1]], selected: ["a", "b"], sources: [], now: now)
+                    let rows = WorkspaceCalendarAgenda(events: merged, now: now).daysForDisplay.flatMap(\.events)
+                    TestCase.expectEqual(rows.map(\.participationStatus), [.needsAction])
+                }
+                let laterDecline = invitation(4, ";PARTSTAT=DECLINED")
+                let merged = WeComCalendarAgendaSnapshot.mergedEvents(
+                    from: ["a": pending + laterDecline], selected: ["a"], sources: [], now: now)
+                TestCase.expectEqual(WorkspaceCalendarAgenda(events: merged, now: now).isEmpty, true)
+            }
         }
 
         TestCase.run("收件箱旧邀请不会复活已拒绝或已取消场次，其他人的回复不会覆盖周会") {
@@ -829,7 +898,7 @@ enum WeComCalendarTests {
             TestCase.expectNil(rows.first?.calendarColor)
         }
 
-        TestCase.run("多来源日程在可见行内轮流展示，企微不会被本地挤到滚动区外") {
+        TestCase.run("多来源日程展示顺序只看开始时间，不按来源轮流插队") {
             let now = Date(timeIntervalSince1970: 2_000_000_200)
             func event(_ title: String, offset: TimeInterval) -> WorkspaceCalendarEvent {
                 WorkspaceCalendarEvent(title: title, start: now.addingTimeInterval(offset),
@@ -841,12 +910,13 @@ enum WeComCalendarTests {
                                                  activeProviders: [.local, .weCom], now: now)
             let dayEvents = agenda.days[0].events
             TestCase.expectEqual(dayEvents.map(\.title), ["本地1", "本地2", "本地3", "企微"])
-            let displayed = WorkspaceCalendarEvent.balancedForDisplay(dayEvents, visibleRows: 3)
-            TestCase.expectEqual(displayed.map(\.title), ["本地1", "企微", "本地2", "本地3"])
-            TestCase.expectEqual(WorkspaceCalendarEvent.balancedForDisplay(local, visibleRows: 3), local)
+            let displayed = agenda.daysForDisplay.flatMap(\.events)
+            TestCase.expectEqual(displayed.map(\.title), ["企微", "本地3", "本地2", "本地1"])
+            let localOnly = WorkspaceCalendarAgenda(events: local, now: now)
+            TestCase.expectEqual(localOnly.daysForDisplay.flatMap(\.events), Array(local.reversed()))
         }
 
-        TestCase.run("未回复的企微邀请在可见行优先展示，已拒绝仍被隐藏") {
+        TestCase.run("未回复的企微邀请参与倒序，已拒绝仍被隐藏") {
             let now = Date(timeIntervalSince1970: 2_000_000_300)
             func event(_ title: String, offset: TimeInterval, status: WorkspaceCalendarEvent.ParticipationStatus? = nil)
                 -> WorkspaceCalendarEvent {
@@ -864,11 +934,11 @@ enum WeComCalendarTests {
                                                  activeProviders: [.local, .weCom], now: now)
             let rows = agenda.days.flatMap(\.events)
             TestCase.expectEqual(rows.map(\.title), ["本地1", "本地2", "已接受", "未回复邀请"])
-            let displayed = WorkspaceCalendarEvent.balancedForDisplay(rows, visibleRows: 3)
-            TestCase.expectEqual(displayed.map(\.title), ["本地1", "未回复邀请", "本地2", "已接受"])
+            let displayed = agenda.daysForDisplay.flatMap(\.events)
+            TestCase.expectEqual(displayed.map(\.title), ["未回复邀请", "已接受", "本地2", "本地1"])
         }
 
-        TestCase.run("未提供回复状态的企微日程在可见行优先展示") {
+        TestCase.run("未提供回复状态的企微日程也按时间倒序展示") {
             let now = Date(timeIntervalSince1970: 2_000_000_250)
             func event(_ title: String, offset: TimeInterval,
                        status: WorkspaceCalendarEvent.ParticipationStatus? = nil) -> WorkspaceCalendarEvent {
@@ -886,8 +956,8 @@ enum WeComCalendarTests {
                                                  activeProviders: [.local, .weCom], now: now)
             let rows = agenda.days.flatMap(\.events)
             TestCase.expectEqual(rows.map(\.title), ["本地1", "本地2", "已接受", "未提供状态"])
-            let displayed = WorkspaceCalendarEvent.balancedForDisplay(rows, visibleRows: 3)
-            TestCase.expectEqual(displayed.map(\.title), ["本地1", "未提供状态", "本地2", "已接受"])
+            let displayed = agenda.daysForDisplay.flatMap(\.events)
+            TestCase.expectEqual(displayed.map(\.title), ["未提供状态", "已接受", "本地2", "本地1"])
         }
 
         TestCase.run("企微日程只有明确拒绝才隐藏，未选、待回复、接受、待定都显示") {

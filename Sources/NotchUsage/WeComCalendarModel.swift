@@ -222,7 +222,7 @@ final class WeComCalendarModel: ObservableObject {
                 guard self.refreshID == id else { group.cancelAll(); break }
                 switch result {
                 case .success(let events):
-                    self.snapshots[sourceID] = .init(events: events, fetchedAt: .now)
+                    self.snapshots[sourceID] = .init(events: events, fetchedAt: .now, previous: self.snapshots[sourceID])
                     self.previewEvents.removeValue(forKey: sourceID)
                     self.needsCredentials = false
                     self.updateDisplayedAgenda()
@@ -270,7 +270,7 @@ final class WeComCalendarModel: ObservableObject {
             let events = try await client.events(
                 credential: credential, sourceID: sourceID, now: now,
                 includeUnassignedInbox: sourceID == currentSourceIDs.min(), hasCachedInbox: hasCachedInbox,
-                previousEvents: snapshots[sourceID]?.events ?? [],
+                previousEvents: snapshots[sourceID]?.events ?? [], previousSeries: snapshots[sourceID]?.seriesURLs ?? [],
                 onAgendaPreview: onAgendaPreview
             )
             return (sourceID, .success(events))
@@ -295,7 +295,7 @@ final class WeComCalendarModel: ObservableObject {
             if let snapshot = snapshots[sourceID] {
                 var events = snapshot.events
                 updateReply(in: &events, for: event, choice: choice)
-                snapshots[sourceID] = .init(events: events, fetchedAt: snapshot.fetchedAt)
+                snapshots[sourceID] = .init(events: events, fetchedAt: snapshot.fetchedAt, previous: snapshot)
                 try? credentialStore.saveAgendas(snapshots, for: credential.account)
             }
             if var events = previewEvents[sourceID] {

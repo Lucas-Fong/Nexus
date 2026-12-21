@@ -19,9 +19,26 @@ public struct WeComCalendarAgendaSnapshot: Codable, Sendable {
     public let events: [WorkspaceCalendarEvent]
     public let fetchedAt: Date
 
-    package init(events: [WorkspaceCalendarEvent], fetchedAt: Date) {
+    // A weekly meeting disappears after it ends, hours before the next
+    // occurrence enters the seven-day window. Keep only its DAV link across
+    // that gap, never the ended event. Optional for pre-existing snapshots.
+    private let seriesEndingToday: Set<URL>?
+    package var seriesURLs: Set<URL> { seriesEndingToday ?? [] }
+
+    package init(events: [WorkspaceCalendarEvent], fetchedAt: Date,
+                 previous: Self? = nil, calendar: Calendar = .current) {
         self.events = events
         self.fetchedAt = fetchedAt
+        var links: Set<URL> = []
+        if let previous {
+            if calendar.isDate(previous.fetchedAt, inSameDayAs: fetchedAt) { links = previous.seriesURLs }
+            for event in previous.events where event.end <= fetchedAt && calendar.isDate(event.end, inSameDayAs: fetchedAt) {
+                if let item = event.calDAVOccurrence, item.recurring == true, !item.fromInbox, let url = item.resourceURL {
+                    links.insert(url)
+                }
+            }
+        }
+        seriesEndingToday = links.isEmpty ? nil : links
     }
 
     public func isUsable(at now: Date) -> Bool {
@@ -64,6 +81,14 @@ public struct WeComCalendarAgendaSnapshot: Codable, Sendable {
                 continue
             }
             let existing = merged[index]
+            // A reissued invitation can require a fresh response. Compare
+            // revisions before applying the decline rule to matching copies.
+            let revision = event.calDAVOccurrence?.sequence ?? 0
+            let previous = existing.calDAVOccurrence?.sequence ?? 0
+            if revision != previous {
+                if revision > previous { merged[index] = event }
+                continue
+            }
             if existing.participationStatus == .declined { continue }
             if event.participationStatus == .declined {
                 merged[index] = event

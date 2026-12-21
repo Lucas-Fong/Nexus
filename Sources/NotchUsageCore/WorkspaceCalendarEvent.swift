@@ -92,42 +92,12 @@ public struct WorkspaceCalendarAgenda: Sendable {
     public var count: Int { days.reduce(0) { $0 + $1.events.count } }
     public var isEmpty: Bool { days.isEmpty }
 
-    /// The three-row viewport is shared by all dates. Reserve room for outstanding
-    /// invitations across the week, retaining the remaining rows for scrolling.
-    package func daysForDisplay(visibleRows: Int) -> [Day] {
-        guard visibleRows > 0, count > visibleRows else { return days }
-        let orderedDays = days.map { day in
-            Day(date: day.date, isToday: day.isToday,
-                events: WorkspaceCalendarEvent.balancedForDisplay(day.events, visibleRows: visibleRows))
+    /// Keep each date together even when the list scrolls. Other consumers
+    /// (including next-event selection) retain chronological order.
+    package var daysForDisplay: [Day] {
+        days.reversed().map { day in
+            Day(date: day.date, isToday: day.isToday, events: Array(day.events.reversed()))
         }
-        let rows = orderedDays.flatMap(\.events)
-        // An explicit invitation takes precedence over ordinary WeCom entries
-        // with no response information at all. Keep the existing order on ties.
-        let prioritized = rows.sorted { $0.displayPriority > $1.displayPriority }
-        var represented = Set<WorkspaceCalendarProvider?>()
-        var first = Set<WorkspaceCalendarEvent>()
-        for event in prioritized where event.displayPriority > 0 {
-            if represented.insert(event.sourceProvider).inserted { first.insert(event) }
-            if first.count == visibleRows { break }
-        }
-        for event in prioritized {
-            if first.count == visibleRows { break }
-            first.insert(event)
-        }
-        guard !rows.prefix(visibleRows).allSatisfy(first.contains) else { return orderedDays }
-        var result: [Day] = []
-        for inFirstRows in [true, false] {
-            for day in orderedDays {
-                let events = day.events.filter { first.contains($0) == inFirstRows }
-                guard !events.isEmpty else { continue }
-                if let last = result.last, last.date == day.date {
-                    result[result.count - 1] = Day(date: day.date, isToday: day.isToday, events: last.events + events)
-                } else {
-                    result.append(Day(date: day.date, isToday: day.isToday, events: events))
-                }
-            }
-        }
-        return result
     }
 
     public init(events: [WorkspaceCalendarEvent], now: Date = .now, calendar: Calendar = .current) {
@@ -180,6 +150,7 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
         let fromInbox: Bool
         let recurring: Bool?
         let resourceURL: URL?
+        let sequence: Int?
     }
 
     public let title: String
@@ -250,48 +221,6 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
 
     public static func upcoming(in events: [Self], now: Date = .now) -> [Self] {
         Set(events.filter { $0.end > now || $0.start >= now }).sorted(by: ordered)
-    }
-
-    /// Spread providers across the first visible rows: a busy local calendar must not
-    /// push another enabled provider entirely below the popup's scroll viewport.
-    /// Within each provider, keep pending invitations first, then order by time.
-    public static func balancedForDisplay(_ events: [Self], visibleRows: Int) -> [Self] {
-        guard visibleRows > 0, events.count > visibleRows else { return events }
-        var buckets: [WorkspaceCalendarProvider?: [Self]] = [:]
-        for event in events { buckets[event.sourceProvider, default: []].append(event) }
-        // An invitation the user has not answered yet must stay reachable near the top
-        // instead of being buried under later rows once the viewport scrolls.
-        for key in buckets.keys {
-            buckets[key]?.sort { lhs, rhs in
-                if lhs.displayPriority != rhs.displayPriority { return lhs.displayPriority > rhs.displayPriority }
-                return ordered(lhs, rhs)
-            }
-        }
-        guard buckets.count > 1 else {
-            return buckets.values.first ?? events
-        }
-        let keys = buckets.keys.sorted { ($0?.rawValue ?? "") < ($1?.rawValue ?? "") }
-        var result: [Self] = []
-        while result.count < events.count {
-            var added = false
-            for key in keys {
-                guard var bucket = buckets[key], !bucket.isEmpty else { continue }
-                result.append(bucket.removeFirst())
-                buckets[key] = bucket
-                added = true
-            }
-            if !added { break }
-        }
-        return result
-    }
-
-    fileprivate var displayPriority: Int {
-        if participationStatus == .needsAction { return isAllDay ? 3 : 5 }
-        // WeCom can omit the user's attendee response entirely until they reply.
-        guard participationStatus == nil, sourceProvider == .weCom || sourceProvider == .weComCLI else { return 0 }
-        if !isAllDay, isFromCalDAVInbox || calDAVOccurrence?.recurring == true { return 4 }
-        if isAllDay { return 1 }
-        return attendees.isEmpty ? 2 : 3
     }
 
     // Color is derived display data from EventKit. Keep persistence and equality
@@ -432,7 +361,7 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
                 if let identity = event.calDAVOccurrence {
                     occurrence.calDAVOccurrence = .init(uid: identity.uid, originalStart: start,
                                                         fromInbox: identity.fromInbox, recurring: identity.recurring,
-                                                        resourceURL: identity.resourceURL)
+                                                        resourceURL: identity.resourceURL, sequence: identity.sequence)
                 }
                 return occurrence
             }
@@ -831,7 +760,8 @@ public struct WorkspaceCalendarEvent: Hashable, Codable, Sendable {
                 let original = fields["RECURRENCE-ID"].flatMap { date(from: $0, defaultZone: timeZone) } ?? startDate
                 let recurring = fields["RRULE"] != nil || fields["RECURRENCE-ID"] != nil || !record.addedDates.isEmpty
                 event.calDAVOccurrence = .init(uid: uid, originalStart: original, fromInbox: record.fromInbox,
-                                              recurring: recurring, resourceURL: record.resourceURL)
+                                              recurring: recurring, resourceURL: record.resourceURL,
+                                              sequence: fields["SEQUENCE"].flatMap { Int($0.1) })
             }
         }
         return event

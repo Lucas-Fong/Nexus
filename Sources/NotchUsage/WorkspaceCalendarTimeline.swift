@@ -29,9 +29,7 @@ struct WorkspaceCalendarTimeline: View {
 
     private var dayList: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
-            // The same date can resume below the invitations in the first three rows.
-            ForEach(agenda.daysForDisplay(visibleRows: NotchCardLayout.maximumVisibleCalendarRows),
-                    id: \.events.first) { day in
+            ForEach(agenda.daysForDisplay, id: \.date) { day in
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(day.events, id: \.self) { event in
                         eventRow(event, day: day)
@@ -89,6 +87,7 @@ struct WorkspaceCalendarTimeline: View {
     private func eventRow(_ event: WorkspaceCalendarEvent, day: WorkspaceCalendarAgenda.Day) -> some View {
         let time = eventTime(event)
         var subtitleParts = [time]
+        if event.participationStatus == .needsAction { subtitleParts.append("未回复") }
         if let name = event.calendarName { subtitleParts.append(name) }
         if (showsProvider || event.calendarName == nil), let provider = event.sourceProvider {
             subtitleParts.append(provider.settingsTitle)

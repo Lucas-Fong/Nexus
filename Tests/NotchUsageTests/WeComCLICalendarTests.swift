@@ -122,8 +122,8 @@ enum WeComCLICalendarTests {
                                                  activeProviders: [.weComCLI], now: now + 1, calendar: calendar)
             TestCase.expectEqual(agenda.later.map(\.title), ["接受", "待定", "第一场周会", "第二场周会"])
             TestCase.expectEqual(agenda.later.map(\.participationStatus), [.accepted, .tentative, .needsAction, nil])
-            let rows = agenda.daysForDisplay(visibleRows: 3).flatMap(\.events)
-            TestCase.expectEqual(rows.map(\.title), ["接受", "第一场周会", "第二场周会", "待定"])
+            let rows = agenda.daysForDisplay.flatMap(\.events)
+            TestCase.expectEqual(rows.map(\.title), ["第二场周会", "第一场周会", "待定", "接受"])
         }
 
         TestCase.run("企微 CLI 本人状态冲突或未知继续显示，明确拒绝、取消和已结束不进入浮层") {
@@ -246,6 +246,162 @@ enum WeComCLICalendarTests {
                 TestCase.expectEqual(events.map(\.title), ["pending", "tuesday"])
                 TestCase.expectEqual(events.map(\.participationStatus), [.needsAction, .needsAction])
             }
+        }
+
+        await TestCase.run("N-018 以最近变更列出的企微日历，12 月 15 日更新的周会在 22 日按时间倒序显示") {
+            let sourceID = CalendarInboxDAVServer.workURL
+            let account = WeComCalendarCredential(account: "owner@example.test", password: "fixture")
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+            let now = try Date("2026-12-21T05:00:00Z", strategy: .iso8601)
+            let server: WeComCalendarClient.Transport = { request in
+                guard let url = request.url, url.absoluteString == sourceID, request.httpMethod == "REPORT"
+                else { throw URLError(.unsupportedURL) }
+                let query = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+                let lower = query.components(separatedBy: "<c:time-range start=\"").last?.prefix(16) ?? ""
+                let batch = query.contains("calendar-multiget")
+                // The collection reports hrefs by modification time. A query with
+                // expand/RRULE has the same limitation even on a non-empty week.
+                let meetings = [
+                    ("本周四", "20261220", "20261224T070000Z", "", "NEEDS-ACTION"),
+                    ("周二上午", "20261207", "20260623T030000Z", "RRULE:FREQ=WEEKLY;BYDAY=TU", "NEEDS-ACTION"),
+                    ("周二下午", "20261215", "20261208T060000Z", "RRULE:FREQ=WEEKLY;BYDAY=TU", "ACCEPTED"),
+                    ("周二傍晚", "20261215", "20260721T090000Z", "RRULE:FREQ=WEEKLY;BYDAY=TU", "NEEDS-ACTION"),
+                    ("拒绝", "20261214", "20261222T070000Z", "", "DECLINED"),
+                    ("已结束", "20261220", "20261221T020000Z", "", "NEEDS-ACTION"),
+                    ("下周", "20261215", "20261228T010000Z", "", "NEEDS-ACTION")
+                ]
+                var entries = ""
+                for (index, meeting) in meetings.enumerated() {
+                    let path = "/calendars/fixture/work/series-\(index).ics"
+                    guard batch ? query.contains(path) : lower <= meeting.1 + "T120000Z" else { continue }
+                    let ics = """
+                        BEGIN:VCALENDAR
+                        BEGIN:VEVENT
+                        UID:series-\(index)
+                        SUMMARY:\(meeting.0)
+                        DTSTAMP:\(meeting.1)T120000Z
+                        DTSTART:\(meeting.2)
+                        \(meeting.3)
+                        ATTENDEE;PARTSTAT=\(meeting.4):mailto:owner@example.test
+                        END:VEVENT
+                        END:VCALENDAR
+                        """
+                    let prop = batch ? "<c:calendar-data>\(ics)</c:calendar-data>" : "<d:getetag>1</d:getetag>"
+                    entries += "<d:response><d:href>\(path)</d:href><d:propstat><d:prop>\(prop)</d:prop></d:propstat></d:response>"
+                }
+                let xml = "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\">\(entries)</d:multistatus>"
+                return (Data(xml.utf8), HTTPURLResponse(url: url, statusCode: 207, httpVersion: nil, headerFields: nil)!)
+            }
+            let client = WeComCalendarClient(transport: server)
+            var previous: [WorkspaceCalendarEvent] = []
+            for reader in [client, client, WeComCalendarClient(transport: server)] {
+                let rows = try await reader.events(credential: account, sourceID: sourceID, now: now,
+                                                   calendar: calendar, previousEvents: previous)
+                previous = try JSONDecoder().decode([WorkspaceCalendarEvent].self, from: JSONEncoder().encode(rows))
+                let display = WorkspaceCalendarAgenda(events: previous, now: now, calendar: calendar).daysForDisplay
+                TestCase.expectEqual(display.flatMap(\.events).map(\.title), ["本周四", "周二傍晚", "周二下午", "周二上午"])
+                TestCase.expectEqual(display.last?.events.map(\.participationStatus), [.needsAction, .accepted, .needsAction])
+                TestCase.expectEqual(previous.count, 5)
+            }
+        }
+
+        await TestCase.run("周二会后不保留已结束的日程，隔天重启仍能复核较早的周会并显示下周实例") {
+            let work = CalendarInboxDAVServer.workURL
+            let now = try Date("2027-02-02T07:00:00Z", strategy: .iso8601)
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .gmt
+            let original = """
+                BEGIN:VCALENDAR
+                BEGIN:VEVENT
+                UID:series
+                SUMMARY:周会
+                DTSTART:20260721T060000Z
+                DTEND:20260721T063000Z
+                RRULE:FREQ=WEEKLY;BYDAY=TU
+                ATTENDEE:mailto:owner@example.test
+                END:VEVENT
+                END:VCALENDAR
+                """
+            let morning = now - 7200
+            let rows = WorkspaceCalendarEvent.parseCalDAV([(original, URL(string: work + "series.ics"))],
+                in: morning..<now, timeZone: .gmt, attendeeAccount: "owner@example.test")
+            let first = WeComCalendarAgendaSnapshot(events: rows, fetchedAt: morning)
+            let evening = WeComCalendarAgendaSnapshot(events: [], fetchedAt: now, previous: first, calendar: calendar)
+            let saved = try JSONEncoder().encode(evening)
+            TestCase.expectEqual(String(decoding: saved, as: UTF8.self).contains("周会"), false)
+            let restored = try JSONDecoder().decode(WeComCalendarAgendaSnapshot.self, from: saved)
+            let client = WeComCalendarClient { request in
+                guard let url = request.url else { throw URLError(.badURL) }
+                let body: String
+                switch (request.httpMethod, url.absoluteString) {
+                case ("REPORT", work): body = #"<d:multistatus xmlns:d="DAV:"/>"#
+                case ("GET", work + "series.ics"): body = original
+                default: throw URLError(.unsupportedURL)
+                }
+                return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+            let next = now + 86400
+            let events = try await client.events(credential: .init(account: "owner@example.test", password: "fixture"),
+                                                 sourceID: work, now: next, calendar: calendar,
+                                                 previousEvents: restored.events, previousSeries: restored.seriesURLs)
+            TestCase.expectEqual(events.map(\.start), [now - 3600 + 7 * 86400])
+            let expired = WeComCalendarAgendaSnapshot(events: [], fetchedAt: next, previous: restored, calendar: calendar)
+            TestCase.expectEqual(expired.seriesURLs.isEmpty, true)
+        }
+
+        await TestCase.run("企微回查跳过本周外未改变的正文，变更版本或跨天后重新核实") {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .gmt
+            let now = try Date("2026-12-21T07:00:00Z", strategy: .iso8601)
+            let source = CalendarInboxDAVServer.workURL
+            let credential = WeComCalendarCredential(account: "owner@example.test", password: "fixture")
+            let trace = AgendaPreviewTrace()
+            let client = WeComCalendarClient { request in
+                guard let url = request.url else { throw URLError(.badURL) }
+                let query = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+                if query.contains("RRULE") || request.httpMethod == "PROPFIND" { throw URLError(.unsupportedURL) }
+                let current = await trace.steps
+                let response: String
+                switch request.httpMethod {
+                case "REPORT":
+                    let tag = current.contains("改期") ? "2" : "1"
+                    response = """
+                        <d:multistatus xmlns:d="DAV:">
+                        <d:response><d:href>/calendars/fixture/work/series.ics</d:href>
+                        <d:propstat><d:prop><d:getetag>\(tag)</d:getetag></d:prop></d:propstat></d:response>
+                        <d:response><d:href>/calendars/fixture/work/today.ics</d:href><d:propstat>
+                        <d:prop><c:calendar-data xmlns:c="urn:ietf:params:xml:ns:caldav">BEGIN:VCALENDAR
+                        BEGIN:VEVENT
+                        UID:today
+                        SUMMARY:周三
+                        DTSTART:20261223T010000Z
+                        END:VEVENT
+                        END:VCALENDAR</c:calendar-data></d:prop></d:propstat></d:response>
+                        </d:multistatus>
+                        """
+                case "GET":
+                    await trace.record("正文")
+                    response = """
+                        BEGIN:VCALENDAR
+                        BEGIN:VEVENT
+                        UID:series
+                        SUMMARY:新增
+                        DTSTART:\(current.contains("改期") ? "20261228T010000Z" : "20261229T010000Z")
+                        END:VEVENT
+                        END:VCALENDAR
+                        """
+                default: throw URLError(.unsupportedURL)
+                }
+                return (Data(response.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+            for offset in [0, 30, 60, 86400] {
+                if offset == 60 { await trace.record("改期") }
+                let rows = try await client.events(credential: credential, sourceID: source,
+                                                   now: now + Double(offset), calendar: calendar)
+                TestCase.expectEqual(rows.map(\.title), offset == 86400 ? ["周三", "新增"] : ["周三"])
+            }
+            TestCase.expectEqual(await trace.steps, ["正文", "改期", "正文", "正文"])
         }
 
         await TestCase.run("企微忽略重复规则过滤返回大目录时不批量下载整个日历") {
@@ -375,11 +531,11 @@ enum WeComCLICalendarTests {
                 let agenda = WorkspaceCalendarAgenda(eventsByProvider: [.weCom: restored], activeProviders: [.weCom],
                                                      now: time, calendar: calendar)
                 TestCase.expectEqual(agenda.days.map { calendar.component(.day, from: $0.date) }, [20, 21, 22, 24])
-                let rows = agenda.daysForDisplay(visibleRows: 3).flatMap(\.events)
+                let rows = agenda.daysForDisplay.flatMap(\.events)
                 TestCase.expectEqual(rows.count, 5)
                 let meetings = rows.prefix(3).filter { $0.title.hasPrefix("周会") }
-                TestCase.expectEqual(meetings.map { calendar.component(.hour, from: $0.start) }, [14, 17])
-                TestCase.expectEqual(meetings.map(\.participationStatus), [.needsAction, nil])
+                TestCase.expectEqual(meetings.map { calendar.component(.hour, from: $0.start) }, [17, 14])
+                TestCase.expectEqual(meetings.map(\.participationStatus), [nil, .needsAction])
                 let failing = WeComCalendarClient { request in
                     guard let url = request.url else { throw URLError(.badURL) }
                     let body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)

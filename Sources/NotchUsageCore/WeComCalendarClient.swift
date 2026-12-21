@@ -80,7 +80,13 @@ public actor WeComCalendarClient {
                 + inline.map { (text: $0, resourceURL: Optional<URL>.none) }
         }
     }
-    private var resourceCache: [String: [CalendarResource: String]] = [:]
+    private struct WeekCache {
+        let end: Date
+        var active: [CalendarResource: String]
+        // Only ETags and URLs, never the contents of out-of-window events.
+        let outside: Set<CalendarResource>
+    }
+    private var resourceCache: [String: WeekCache] = [:]
     private var inboxResourceCache: [CalendarResource: String] = [:]
     private var cachedAccount: String?
     private var scheduleInboxURL: URL?
@@ -266,6 +272,7 @@ public actor WeComCalendarClient {
         includeUnassignedInbox: Bool = true,
         hasCachedInbox: Bool = false,
         previousEvents: [WorkspaceCalendarEvent] = [],
+        previousSeries: Set<URL> = [],
         onAgendaPreview: (@Sendable ([WorkspaceCalendarEvent]) async -> Void)? = nil,
         onFirstDay: (@Sendable ([WorkspaceCalendarEvent]) async -> Void)? = nil
     ) async throws -> [WorkspaceCalendarEvent] {
@@ -276,10 +283,13 @@ public actor WeComCalendarClient {
         let today = calendar.startOfDay(for: now)
         let end = calendar.date(byAdding: .day, value: 7, to: today) ?? now.addingTimeInterval(7 * 86400)
         // WeCom can list by change time (DTSTAMP), even for future meetings.
-        // Query recent changes across midnight, but only publish now..<end.
-        let lookupStart = calendar.date(byAdding: .day, value: -5, to: today) ?? today
+        // A recent, non-empty listing can still omit older invitations. Read
+        // a month of changes, but publish only unexpired instances this week.
+        let lookupStart = calendar.date(byAdding: .day, value: -30, to: today) ?? today
         prepareCache(for: credential.account)
-        var cached = resourceCache[sourceID] ?? [:]
+        let weekCache = resourceCache[sourceID]
+        var cached = weekCache?.active ?? [:]
+        let outside = weekCache.flatMap { $0.end == end ? $0.outside : nil } ?? []
         if let onFirstDay, let tomorrow = calendar.date(byAdding: .day, value: 1, to: today), now < tomorrow, tomorrow < end {
             do {
                 let first = try await calendarDocuments(
@@ -299,15 +309,15 @@ public actor WeComCalendarClient {
         // An unchanged invitation can age out of the change window before
         // it takes place. Recheck its original resource instead of copying stale
         // events forward. Never follow a cached link outside this calendar.
-        let previousURLs = Set(previousEvents.compactMap { event -> URL? in
-            guard event.end > now, event.start < end, !event.isFromCalDAVInbox,
-                  let resource = event.calDAVOccurrence?.resourceURL ?? event.calDAVInvitation?.resourceURL,
-                  resource.fragment == nil, Self.memberURL(resource.absoluteString, in: url) == resource else { return nil }
-            return resource
-        })
+        let previousURLs = previousSeries.union(previousEvents.compactMap { event -> URL? in
+            guard event.end > now || event.calDAVOccurrence?.recurring == true,
+                  event.start < end, !event.isFromCalDAVInbox else { return nil }
+            return event.calDAVOccurrence?.resourceURL ?? event.calDAVInvitation?.resourceURL
+        }).filter { $0.fragment == nil && Self.memberURL($0.absoluteString, in: url) == $0 }
         var calendarDocs = try await calendarDocuments(
             session, credential, calendarURL: url, interval: lookupStart..<end, cached: cached,
-            revalidate: previousURLs, previewFrom: now, onAgendaPreview: onAgendaPreview, timeZone: calendar.timeZone
+            revalidate: previousURLs, outside: outside, previewFrom: now,
+            onAgendaPreview: onAgendaPreview, timeZone: calendar.timeZone
         )
         try Task.checkCancellation()
         // Verify an empty weekly listing with shorter, non-overlapping local
@@ -355,7 +365,7 @@ public actor WeComCalendarClient {
         do {
             let series = try await calendarDocuments(
                 supplementalSession, credential, calendarURL: url, interval: today..<end, cached: cached,
-                supplementalSeriesExcluding: known
+                supplementalSeriesExcluding: known, outside: outside
             )
             calendarDocs = CalendarDocuments(
                 inline: calendarDocs.inline + series.inline,
@@ -378,8 +388,10 @@ public actor WeComCalendarClient {
                 if !missing.isEmpty {
                     let returned = Self.decodeEvents(calendarDocs, in: now..<end, timeZone: calendar.timeZone,
                                                      attendeeAccount: credential.account)
-                    let identities = Set(returned.compactMap(\.calDAVOccurrence))
-                    if missing.compactMap(\.calDAVOccurrence).contains(where: { !identities.contains($0) }) {
+                    let identities = returned.compactMap(\.calDAVOccurrence)
+                    if missing.compactMap(\.calDAVOccurrence).contains(where: { old in
+                        !identities.contains { $0.uid == old.uid && $0.originalStart == old.originalStart }
+                    }) {
                         throw WeComCalendarError.invalidResponse
                     }
                 }
@@ -387,10 +399,22 @@ public actor WeComCalendarClient {
         }
         try Task.checkCancellation()
         if cachedAccount == credential.account {
-            // Expanded responses are interval-specific even when their ETag is unchanged.
-            resourceCache[sourceID] = calendarDocs.resources.filter {
-                $0.key.etag != nil && (known.contains($0.key.url) || $0.value.contains("RRULE:"))
+            let week = Self.decodeEvents(calendarDocs, in: now..<end, timeZone: calendar.timeZone,
+                                         attendeeAccount: credential.account)
+            let active = Set(week.compactMap { $0.calDAVOccurrence?.resourceURL })
+            var excluded = outside
+            var retained: [CalendarResource: String] = [:]
+            for (key, text) in calendarDocs.resources where key.etag != nil {
+                // Refetch overrides even if cancellation or rescheduling removed
+                // the occurrence. An expanded response is specific to its range.
+                if active.contains(key.url) {
+                    if known.contains(key.url) || text.contains("RRULE:") { retained[key] = text }
+                } else if known.contains(key.url), !text.contains("RECURRENCE-ID"),
+                          !text.contains("RRULE:"), !text.contains("RDATE") {
+                    excluded.insert(key)
+                }
             }
+            resourceCache[sourceID] = WeekCache(end: end, active: retained, outside: excluded)
         }
         var inbox: CalendarDocuments?
         if let inboxURL = await resolvedScheduleInboxURL(supplementalSession, credential, retryMissing: hasCachedInbox) {
@@ -470,7 +494,7 @@ public actor WeComCalendarClient {
                WorkspaceCalendarEvent.calDAVReplyStatus(in: text, for: event, attendeeAccount: credential.account,
                                                         timeZone: timeZone) == choice {
                 if cachedAccount == credential.account {
-                    resourceCache[sourceID] = resourceCache[sourceID]?.filter { $0.key.url != url }
+                    resourceCache[sourceID]?.active = resourceCache[sourceID]?.active.filter { $0.key.url != url } ?? [:]
                     inboxResourceCache = inboxResourceCache.filter { $0.key.url != url }
                 }
                 return
@@ -639,6 +663,7 @@ public actor WeComCalendarClient {
         _ session: URLSession, _ credential: WeComCalendarCredential, calendarURL url: URL,
         interval: Range<Date>, cached: [CalendarResource: String],
         supplementalSeriesExcluding known: Set<URL>? = nil, revalidate: Set<URL> = [],
+        outside: Set<CalendarResource> = [],
         previewFrom: Date? = nil, onAgendaPreview: (@Sendable ([WorkspaceCalendarEvent]) async -> Void)? = nil,
         timeZone: TimeZone = .current
     ) async throws -> CalendarDocuments {
@@ -703,6 +728,7 @@ public actor WeComCalendarClient {
                 if known != nil && !data.contains("RRULE:") && !data.contains("RECURRENCE-ID") { continue }
                 if let resource { inlineResources[resource] = data } else { eventData.append(data) }
             } else if let resource {
+                if outside.contains(resource), !revalidate.contains(resource.url) { continue }
                 resources.append(resource)
             } else if known == nil {
                 // Never turn an unreadable listing into a successful empty snapshot.
