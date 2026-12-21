@@ -22,6 +22,9 @@ extension WorkspacePalette {
         case .mistBlue: "雾蓝"
         case .softMoss: "浅苔绿"
         case .mutedLavender: "灰紫"
+        case .warmApricot: "暖杏"
+        case .dustyRose: "烟粉"
+        case .graphite: "石墨灰"
         }
     }
 
@@ -41,6 +44,18 @@ extension WorkspacePalette {
             WorkspacePaletteColors(surface: 0x2A2531, sidebar: 0x352D3D, accent: 0xC4B0D2, controlFill: 0x68567A)
         case (.mutedLavender, _):
             WorkspacePaletteColors(surface: 0xF5F1F7, sidebar: 0xEEE7F2, accent: 0x68567A, controlFill: 0x68567A)
+        case (.warmApricot, .dark):
+            WorkspacePaletteColors(surface: 0x33271F, sidebar: 0x413126, accent: 0xE4AD85, controlFill: 0x875131)
+        case (.warmApricot, _):
+            WorkspacePaletteColors(surface: 0xFBF3EB, sidebar: 0xF5E6D8, accent: 0x875131, controlFill: 0x875131)
+        case (.dustyRose, .dark):
+            WorkspacePaletteColors(surface: 0x30242B, sidebar: 0x3C2D36, accent: 0xD9A9BD, controlFill: 0x804B65)
+        case (.dustyRose, _):
+            WorkspacePaletteColors(surface: 0xF8F1F3, sidebar: 0xF0E2E8, accent: 0x804B65, controlFill: 0x804B65)
+        case (.graphite, .dark):
+            WorkspacePaletteColors(surface: 0x252628, sidebar: 0x303236, accent: 0xBEC1C5, controlFill: 0x52565B)
+        case (.graphite, _):
+            WorkspacePaletteColors(surface: 0xF2F3F4, sidebar: 0xE6E8EA, accent: 0x52565B, controlFill: 0x52565B)
         }
     }
 }

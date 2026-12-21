@@ -5,6 +5,7 @@ struct WorkspaceAppearanceSettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Binding var preferences: PopupWorkspacePreferences
     @State private var editingSizes = false
+    @FocusState private var focusedPalette: WorkspacePalette?
 
     private var fontSummary: String {
         let applications = WorkspaceFontApplication.allCases
@@ -26,7 +27,7 @@ struct WorkspaceAppearanceSettingsView: View {
             }
 
             SettingsListGroup(title: "配色") {
-                HStack(spacing: 10) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 10)], spacing: 10) {
                     ForEach(WorkspacePalette.allCases, id: \.self) { palette in
                         paletteButton(palette)
                     }
@@ -68,6 +69,7 @@ struct WorkspaceAppearanceSettingsView: View {
                             .foregroundStyle(accent)
                     }
                 }
+                .frame(height: 14)
                 Text(palette.title)
                     .font(.callout.weight(isSelected ? .semibold : .regular))
                     .foregroundStyle(.primary)
@@ -81,6 +83,15 @@ struct WorkspaceAppearanceSettingsView: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .focused($focusedPalette, equals: palette)
+        .overlay {
+            if focusedPalette == palette {
+                RoundedRectangle(cornerRadius: 11)
+                    .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 2)
+                    .padding(-3)
+                    .allowsHitTesting(false)
+            }
+        }
         .accessibilityLabel(palette.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("nexus-palette-\(palette.rawValue)")

@@ -118,6 +118,33 @@ enum PopupWorkspacePreferencesTests {
                 TestCase.expectEqual(saved?["palette"] as? String, expected)
             }
         }
+        TestCase.run("N-020 新增配色与明暗模式独立保存和重读") {
+            let (defaults, suiteName) = makeDefaults()
+            defer { removeDefaults(defaults, suiteName: suiteName) }
+            let store = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+            let reopenedStore = UserDefaultsPopupWorkspacePreferencesStore(defaults: defaults)
+            let newPaletteValues = ["warmApricot", "dustyRose", "graphite"]
+            let newPalettes = WorkspacePalette.allCases.filter { newPaletteValues.contains($0.rawValue) }
+            TestCase.expectEqual(newPalettes.map(\.rawValue), newPaletteValues)
+
+            for palette in newPalettes {
+                var preferences = try reopenedStore.load()
+                let previousAppearance = preferences.appearance
+                preferences.palette = palette
+                try store.save(preferences)
+                let afterPaletteChange = try reopenedStore.load()
+                TestCase.expectEqual(afterPaletteChange.palette, palette)
+                TestCase.expectEqual(afterPaletteChange.appearance, previousAppearance)
+
+                for appearance in WorkspaceAppearance.allCases {
+                    preferences.appearance = appearance
+                    try store.save(preferences)
+                    let afterAppearanceChange = try reopenedStore.load()
+                    TestCase.expectEqual(afterAppearanceChange.palette, palette)
+                    TestCase.expectEqual(afterAppearanceChange.appearance, appearance)
+                }
+            }
+        }
         TestCase.run("workspace font sizes migrate older settings and save per application") {
             let encoded = try JSONEncoder().encode(PopupWorkspacePreferences.default)
             var settings = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] ?? [:]

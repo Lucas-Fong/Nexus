@@ -40,6 +40,9 @@ public enum WorkspacePalette: String, Codable, CaseIterable, Sendable {
     case mistBlue
     case softMoss
     case mutedLavender
+    case warmApricot
+    case dustyRose
+    case graphite
 }
 
 public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
