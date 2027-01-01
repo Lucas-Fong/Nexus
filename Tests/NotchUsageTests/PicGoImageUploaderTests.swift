@@ -50,6 +50,27 @@ enum PicGoImageUploaderTests {
             TestCase.expectEqual(try FileManager.default.contentsOfDirectory(atPath: temporaryRoot.path).isEmpty, true)
         }
 
+        await TestCase.run("PicGo 图片转存：向小红书图床发送站点来源，保留原分享链接") {
+            let temporaryRoot = try makeTemporaryRoot()
+            defer { try? FileManager.default.removeItem(at: temporaryRoot) }
+            let note = URL(string: "https://xhslink.com/o/Sample123")!
+            let xiaohongshuImage = URL(string: "https://sns-webpic-qc.xhscdn.com/one")!
+            let otherImage = URL(string: "https://xhscdn.com.example.net/two.png")!
+            let downloader = RecordingPicGoDownloader()
+            let host = RecordingPicGoImageHost(outcomes: [
+                .hosted(URL(string: "https://images.example.net/first.png")!),
+                .hosted(URL(string: "https://images.example.net/second.png")!)
+            ])
+            let uploader = makeUploader(temporaryRoot: temporaryRoot, downloader: downloader, imageHost: host)
+
+            _ = try await uploader.upload(images: [xiaohongshuImage, otherImage], referrer: note)
+
+            TestCase.expectEqual(await downloader.requests, [
+                .init(sourceURL: xiaohongshuImage, referrer: URL(string: "https://www.xiaohongshu.com/")!),
+                .init(sourceURL: otherImage, referrer: note)
+            ])
+        }
+
         await TestCase.run("PicGo 图片转存：微信无后缀和错误后缀均按文件实际格式命名") {
             let temporaryRoot = try makeTemporaryRoot()
             defer { try? FileManager.default.removeItem(at: temporaryRoot) }
