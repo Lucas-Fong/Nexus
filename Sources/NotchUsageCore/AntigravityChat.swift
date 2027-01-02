@@ -36,8 +36,31 @@ package enum AntigravityCLIOutcome: Equatable, Sendable {
     case completed, sourceStopped, locallyStopped, unconfirmed
 }
 
+package enum AntigravityCLIIncompleteReply: Equatable, Sendable {
+    case loginRequired, unsupportedArguments, nonzeroExit(Int32)
+    case unrecognizedOutput, sourceRejected, missingSession, missingCompletion, missingReply
+
+    package var detail: String {
+        switch self {
+        case .loginRequired: "agy 提示需要登录 Antigravity。"
+        case .unsupportedArguments: "agy 拒绝了当前对话参数。"
+        case let .nonzeroExit(status): "agy 异常退出（退出码 \(status)）。"
+        case .unrecognizedOutput: "agy 的对话输出无法解析。"
+        case .sourceRejected: "agy 返回了对话失败状态。"
+        case .missingSession: "agy 退出时未返回可确认的会话 ID。"
+        case .missingCompletion: "agy 退出时未返回可识别的完成事件。"
+        case .missingReply: "agy 返回了完成事件，但未收到回复正文。"
+        }
+    }
+}
+
 package struct AntigravityCLIStream: Sendable {
     private enum Terminal: Equatable, Sendable { case success, cancelled, failure }
+    private enum AgyEvent: String, CaseIterable {
+        case initialize = "init"
+        case stepUpdate = "step_update"
+        case result
+    }
     private static let maxLineBytes = 2_000_000
 
     private let expectedID: String?
@@ -57,13 +80,10 @@ package struct AntigravityCLIStream: Sendable {
     }
 
     package static func sessionIdentifier(_ value: String) -> String? {
-        guard value.utf8.count <= 128,
-              value.range(of: #"\A[A-Za-z0-9][A-Za-z0-9_.:-]*\z"#, options: .regularExpression) != nil else { return nil }
-        return UUID(uuidString: value)?.uuidString.lowercased() ?? value
-    }
-
-    package static func pastedSessionIdentifier(_ value: String) -> String? {
-        sessionIdentifier(value.trimmingCharacters(in: .whitespacesAndNewlines))
+        let id = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard id.utf8.count <= 128,
+              id.range(of: #"\A[A-Za-z0-9][A-Za-z0-9_.:-]*\z"#, options: .regularExpression) != nil else { return nil }
+        return UUID(uuidString: id)?.uuidString.lowercased() ?? id
     }
 
     package mutating func receive(_ chunk: Data, onUpdate: (String, String) -> Void) throws {
@@ -103,15 +123,27 @@ package struct AntigravityCLIStream: Sendable {
             throw AntigravityCLIError.invalidOutput
         }
         recordShape(of: event)
-        guard let type = event["type"] as? String else {
-            hadInvalidLine = true
-            return false
-        }
-
-        let subtype = event["subtype"] as? String
         let previousID = sessionID
         let previousReply = reply
 
+        if let type = event["type"] as? String {
+            try consumeTyped(type, event: event)
+        } else if let marker = event["event"] {
+            let named = (marker as? String).flatMap { AgyEvent(rawValue: $0.lowercased()) }
+            let payloads = AgyEvent.allCases.filter { event[$0.rawValue] != nil }
+            if payloads.count == 1, let kind = payloads.first, named == kind || marker is NSNumber {
+                try consumeAgy(kind, envelope: event)
+            } else if named != nil || !payloads.isEmpty {
+                hadInvalidLine = true
+            }
+        } else {
+            hadInvalidLine = true
+        }
+        return sessionID != previousID || reply != previousReply
+    }
+
+    private mutating func consumeTyped(_ type: String, event: [String: Any]) throws {
+        let subtype = event["subtype"] as? String
         switch type {
         case let kind where kind == "init" || (kind == "system" && subtype == "init"):
             try observeSession(in: event)
@@ -154,7 +186,84 @@ package struct AntigravityCLIStream: Sendable {
         default:
             break
         }
-        return sessionID != previousID || reply != previousReply
+    }
+
+    private mutating func consumeAgy(_ kind: AgyEvent, envelope: [String: Any]) throws {
+        let payload = envelope[kind.rawValue]
+        let fields = payload as? [String: Any] ?? [:]
+        switch kind {
+        case .initialize:
+            try observeSession(in: envelope, fields)
+        case .stepUpdate:
+            let step = fields["step"] as? [String: Any] ?? fields
+            try observeSession(in: envelope, fields, step)
+            if let text = Self.stepReply(step) {
+                try updateReply(text.content, delta: text.isDelta)
+            }
+        case .result:
+            try observeSession(in: envelope, fields)
+            let records = [envelope, fields]
+            let statuses = records.flatMap { record in
+                ["status", "subtype"].compactMap { key in
+                    (record[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                }
+            }
+            if statuses.contains(where: { ["cancelled", "canceled", "interrupted"].contains($0) })
+                || records.contains(where: { $0["cancelled"] as? Bool == true || $0["canceled"] as? Bool == true }) {
+                terminal = .cancelled
+            } else if payload as? Bool == false || records.contains(where: Self.resultFailed)
+                        || statuses.contains(where: { !["success", "succeeded", "completed", "complete", "done", "ok"].contains($0) }) {
+                terminal = .failure
+            } else {
+                if let text = Self.answerText(payload) {
+                    try updateReply(text, delta: false, final: true)
+                }
+                terminal = .success
+            }
+        }
+    }
+
+    private static func stepReply(_ step: [String: Any]) -> (content: String, isDelta: Bool)? {
+        let responseKeys = ["planner_response", "plannerResponse", "assistant_response", "assistantResponse",
+                            "assistant_message", "assistantMessage"]
+        let response = responseKeys.lazy.compactMap { step[$0] }.first
+        let role = step["role"] as? String
+        let kind = (step["type"] as? String ?? step["stepType"] as? String)?.lowercased()
+        guard response != nil || role == "assistant" || role == "model"
+                || kind == "planner_response" || kind == "cortex_step_type_planner_response" else { return nil }
+        let body = response ?? step
+        if let object = body as? [String: Any], let delta = answerText(object["delta"]) {
+            return (delta, true)
+        }
+        return answerText(body).map { ($0, (body as? [String: Any])?["delta"] as? Bool == true) }
+    }
+
+    private static func answerText(_ value: Any?, depth: Int = 0) -> String? {
+        if let text = value as? String {
+            return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+        }
+        if let blocks = value as? [[String: Any]] {
+            let parts = blocks.compactMap { block -> String? in
+                guard let type = block["type"] as? String, ["text", "output_text"].contains(type) else { return nil }
+                return block["text"] as? String
+            }
+            let text = parts.joined()
+            return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+        }
+        guard depth < 3, let object = value as? [String: Any] else { return nil }
+        if let role = object["role"] as? String, role != "assistant" && role != "model" { return nil }
+        let keys = ["final_response", "finalResponse", "response", "output", "answer", "reply", "text", "content", "message", "result"]
+        return keys.lazy.compactMap { answerText(object[$0], depth: depth + 1) }.first
+    }
+
+    private static func resultFailed(_ fields: [String: Any]) -> Bool {
+        if fields["is_error"] as? Bool == true || fields["isError"] as? Bool == true || fields["success"] as? Bool == false {
+            return true
+        }
+        if let errors = fields["errors"] as? [Any], !errors.isEmpty { return true }
+        guard let error = fields["error"], !(error is NSNull) else { return false }
+        if let message = error as? String { return !message.isEmpty }
+        return (error as? Bool) ?? true
     }
 
     package func outcome(exitStatus: Int32?, requestedStop: Bool) -> AntigravityCLIOutcome {
@@ -167,7 +276,28 @@ package struct AntigravityCLIStream: Sendable {
 
     var hasTerminalEvent: Bool { terminal != nil }
 
-    package func diagnostic(exitStatus: Int32?, requestedStop: Bool) -> String {
+    package func incompleteReply(exitStatus: Int32?, standardError: Data) -> AntigravityCLIIncompleteReply {
+        if let exitStatus, exitStatus != 0 {
+            let error = String(decoding: standardError, as: UTF8.self).lowercased()
+            if ["authentication required", "login required", "not logged in", "please log in",
+                "please sign in", "请先登录"].contains(where: error.contains) {
+                return .loginRequired
+            }
+            if ["unknown flag", "unknown option", "flag provided but not defined", "unrecognized argument",
+                "flag needs an argument"].contains(where: error.contains) {
+                return .unsupportedArguments
+            }
+            return .nonzeroExit(exitStatus)
+        }
+        if hadInvalidLine { return .unrecognizedOutput }
+        if terminal == .failure { return .sourceRejected }
+        if sessionID == nil { return .missingSession }
+        if terminal != .success { return .missingCompletion }
+        return .missingReply
+    }
+
+    package func diagnostic(exitStatus: Int32?, requestedStop: Bool,
+                            issue: AntigravityCLIIncompleteReply? = nil) -> String {
         let identity = if sawSessionMismatch {
             "标识冲突"
         } else if sessionID == nil {
@@ -177,7 +307,9 @@ package struct AntigravityCLIStream: Sendable {
         }
         var lines = ["退出码 \(exitStatus.map { String($0) } ?? "未获取")",
                      "本机停止请求 \(requestedStop ? "有" : "无")",
-                     "会话标识 \(identity)"]
+                     "会话标识 \(identity)",
+                     "回复正文 \(reply.isEmpty ? "未识别" : "已识别")"]
+        if let issue { lines.append(issue.detail) }
         if hadInvalidLine { lines.append("发现无法解析或截断的输出行") }
         if eventShapes.isEmpty { lines.append("未读取到结构化事件") }
         lines.append(contentsOf: eventShapes)
@@ -185,12 +317,12 @@ package struct AntigravityCLIStream: Sendable {
     }
 
     private mutating func recordShape(of event: [String: Any]) {
-        let tags = ["type", "subtype", "status", "role"].compactMap { key -> String? in
+        let tags = ["type", "event", "subtype", "status", "role"].compactMap { key -> String? in
             guard let raw = event[key] as? String, Self.isFieldName(raw) else { return nil }
             return "\(key)=\(raw)"
         }
         var fields = ["字段 " + Self.fieldNames(in: event)]
-        for key in ["message", "event", "delta", "data", "params"] {
+        for key in ["message", "event", "delta", "data", "params", "init", "step_update", "result"] {
             guard let object = event[key] as? [String: Any] else { continue }
             fields.append("\(key).\(Self.fieldNames(in: object, separator: " \(key)."))")
         }
@@ -200,6 +332,9 @@ package struct AntigravityCLIStream: Sendable {
         if let message = event["message"] as? [String: Any],
            let content = (message["content"] as? [[String: Any]])?.first {
             fields.append("message.content[].\(Self.fieldNames(in: content, separator: " message.content[]."))")
+        }
+        if let update = event["step_update"] as? [String: Any], let step = update["step"] as? [String: Any] {
+            fields.append("step_update.step.\(Self.fieldNames(in: step, separator: " step_update.step."))")
         }
         let shape = (tags + fields).joined(separator: " · ")
         guard eventShapes.last != shape else { return }
@@ -216,18 +351,20 @@ package struct AntigravityCLIStream: Sendable {
                                                options: .regularExpression) != nil
     }
 
-    private mutating func observeSession(in event: [String: Any]) throws {
+    private mutating func observeSession(in events: [String: Any]...) throws {
         guard terminal == nil else { throw AntigravityCLIError.invalidOutput }
         var observed = sessionID
-        for key in ["session_id", "conversation_id", "sessionId", "conversationId"] {
-            guard let value = event[key] else { continue }
-            guard let raw = value as? String, let id = Self.sessionIdentifier(raw),
-                  (observed ?? expectedID ?? id) == id,
-                  expectedID != nil || !previousIDs.contains(id) else {
-                sawSessionMismatch = true
-                throw AntigravityCLIError.sessionMismatch
+        for event in events {
+            for key in ["session_id", "conversation_id", "sessionId", "conversationId"] {
+                guard let value = event[key] else { continue }
+                guard let raw = value as? String, let id = Self.sessionIdentifier(raw),
+                      (observed ?? expectedID ?? id) == id,
+                      expectedID != nil || !previousIDs.contains(id) else {
+                    sawSessionMismatch = true
+                    throw AntigravityCLIError.sessionMismatch
+                }
+                observed = id
             }
-            observed = id
         }
         sessionID = observed
     }

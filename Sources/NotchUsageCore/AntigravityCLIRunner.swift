@@ -14,7 +14,7 @@ package struct AntigravityCLIRunner: Sendable {
     package enum Event: Sendable {
         case started
         case update(sessionID: String, reply: String)
-        case finished(AntigravityCLIOutcome, diagnostic: String?)
+        case finished(AntigravityCLIOutcome, diagnostic: String?, issue: AntigravityCLIIncompleteReply?)
         case failedOutput(diagnostic: String)
     }
 
@@ -72,7 +72,7 @@ package struct AntigravityCLIRunner: Sendable {
                          control: AntigravityCLIControl,
                          stream: AsyncThrowingStream<Event, Error>.Continuation) throws {
         guard !control.isStopped else {
-            stream.yield(.finished(.locallyStopped, diagnostic: nil))
+            stream.yield(.finished(.locallyStopped, diagnostic: nil, issue: nil))
             return
         }
         let path = try resolveExecutable()
@@ -93,24 +93,31 @@ package struct AntigravityCLIRunner: Sendable {
 
         var exitStatus: Int32?
         var started = false
+        var standardError = Data()
         do {
             let exit = try run(path, arguments: Self.arguments(prompt: prompt, sessionID: sessionID),
                                directory: directory, control: control, timeout: 180, onStarted: {
                 started = true
                 stream.yield(.started)
-            }, onExit: { exitStatus = $0 }) { chunk in
+            }, onExit: { exitStatus = $0 }, consumeStderr: { chunk in
+                // Only the error category leaves this method.
+                standardError.append(contentsOf: chunk.prefix(16_384 - standardError.count))
+            }) { chunk in
                 try output.receive(chunk, onUpdate: publish)
                 return output.hasTerminalEvent
             }
             try output.finishOutput(requestedStop: exit.requestedStop, onUpdate: publish)
             let outcome = output.outcome(exitStatus: exit.status, requestedStop: exit.requestedStop)
-            let diagnostic = started ? output.diagnostic(exitStatus: exit.status, requestedStop: exit.requestedStop) : nil
-            stream.yield(.finished(outcome, diagnostic: diagnostic))
+            let issue = outcome == .unconfirmed
+                ? output.incompleteReply(exitStatus: exit.status, standardError: standardError) : nil
+            let diagnostic = started
+                ? output.diagnostic(exitStatus: exit.status, requestedStop: exit.requestedStop, issue: issue) : nil
+            stream.yield(.finished(outcome, diagnostic: diagnostic, issue: issue))
         } catch {
             if started {
                 let diagnostic = output.diagnostic(exitStatus: exitStatus, requestedStop: control.isStopped)
                 if control.isStopped, error as? AntigravityCLIError == .invalidOutput {
-                    stream.yield(.finished(.locallyStopped, diagnostic: diagnostic))
+                    stream.yield(.finished(.locallyStopped, diagnostic: diagnostic, issue: nil))
                     return
                 }
                 stream.yield(.failedOutput(diagnostic: diagnostic))
@@ -155,10 +162,12 @@ package struct AntigravityCLIRunner: Sendable {
     private func run(_ path: String, arguments: [String], directory: URL? = nil, readStderr: Bool = false,
                      control: AntigravityCLIControl, timeout: TimeInterval, onStarted: () -> Void = {},
                      onExit: (Int32) -> Void = { _ in },
+                     consumeStderr: ((Data) -> Void)? = nil,
                      consume: (Data) throws -> Bool) throws -> (status: Int32?, requestedStop: Bool) {
         guard !control.isStopped else { return (nil, true) }
         let process = Process()
         let pipe = Pipe()
+        let errorPipe = !readStderr && consumeStderr != nil ? Pipe() : nil
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = arguments
         process.environment = environment
@@ -166,6 +175,7 @@ package struct AntigravityCLIRunner: Sendable {
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = pipe
         if readStderr { process.standardError = pipe }
+        else if let errorPipe { process.standardError = errorPipe }
         else { process.standardError = FileHandle.nullDevice }
         do {
             try process.run()
@@ -175,6 +185,7 @@ package struct AntigravityCLIRunner: Sendable {
         onStarted()
 
         let handle = pipe.fileHandleForReading
+        let errorHandle = errorPipe?.fileHandleForReading
         defer {
             if process.isRunning {
                 _ = Darwin.kill(process.processIdentifier, SIGKILL)
@@ -182,14 +193,16 @@ package struct AntigravityCLIRunner: Sendable {
             }
             onExit(Self.exitStatus(of: process))
             try? handle.close()
+            try? errorHandle?.close()
         }
-        var descriptor = pollfd(fd: handle.fileDescriptor, events: Int16(POLLIN | POLLHUP), revents: 0)
+        var descriptors = [
+            pollfd(fd: handle.fileDescriptor, events: Int16(POLLIN | POLLHUP), revents: 0),
+            pollfd(fd: errorHandle?.fileDescriptor ?? -1, events: Int16(POLLIN | POLLHUP), revents: 0)
+        ]
         var lastActivity = ProcessInfo.processInfo.systemUptime
         let deadline = lastActivity + timeout
         var finishing = false
         var interruptAt: TimeInterval?
-        var reachedEOF = false
-
         while true {
             let now = ProcessInfo.processInfo.systemUptime
             if control.isStopped, interruptAt == nil, process.isRunning {
@@ -203,12 +216,14 @@ package struct AntigravityCLIRunner: Sendable {
             if interruptAt == nil, (now >= deadline || (finishing && now - lastActivity >= 3)) {
                 throw AntigravityCLIError.timedOut
             }
-            if reachedEOF {
+            if descriptors.allSatisfy({ $0.fd == -1 }) {
                 if !process.isRunning { break }
                 Thread.sleep(forTimeInterval: 0.02)
                 continue
             }
-            let ready = Darwin.poll(&descriptor, 1, 100)
+            let ready = descriptors.withUnsafeMutableBufferPointer {
+                Darwin.poll($0.baseAddress, nfds_t($0.count), 100)
+            }
             if ready < 0 {
                 if errno == EINTR { continue }
                 throw AntigravityCLIError.invalidOutput
@@ -217,12 +232,26 @@ package struct AntigravityCLIRunner: Sendable {
                 if !process.isRunning { break }
                 continue
             }
-            guard let chunk = try handle.read(upToCount: 32_768), !chunk.isEmpty else {
-                reachedEOF = true
-                continue
+            if descriptors.contains(where: { $0.revents & Int16(POLLERR | POLLNVAL) != 0 }) {
+                throw AntigravityCLIError.invalidOutput
             }
-            lastActivity = now
-            finishing = try consume(chunk)
+            if descriptors[1].revents != 0, let errorHandle {
+                let chunk = errorHandle.availableData
+                if chunk.isEmpty {
+                    descriptors[1].fd = -1
+                } else {
+                    consumeStderr?(chunk)
+                }
+            }
+            if descriptors[0].revents != 0 {
+                let chunk = handle.availableData
+                if chunk.isEmpty {
+                    descriptors[0].fd = -1
+                } else {
+                    lastActivity = now
+                    finishing = try consume(chunk)
+                }
+            }
         }
         process.waitUntilExit()
         return (Self.exitStatus(of: process), control.isStopped)

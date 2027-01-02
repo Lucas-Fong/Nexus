@@ -3,7 +3,7 @@ import NotchUsageCore
 
 @MainActor
 enum AntigravityChatTests {
-    static func run() {
+    static func run() async {
         TestCase.run("N-024 从旧设置升级时默认关闭，切换显示保留现有 AI 顺序") {
             var original = PopupWorkspacePreferences(museComposerEnabled: true)
             original.moveConversation(.muse, relativeTo: .codex, after: false)
@@ -120,6 +120,78 @@ enum AntigravityChatTests {
             TestCase.expectEqual(output.outcome(exitStatus: 1, requestedStop: false), .unconfirmed)
             TestCase.expectEqual(output.outcome(exitStatus: 0, requestedStop: false), .completed)
         }
+        TestCase.run("N-024 agy 1.6.7 的 event 封装识别会话、回复和结束事件") {
+            // The event envelopes follow the supplied diagnostic. Payload values are synthetic.
+            var output = AntigravityCLIStream(expectedID: nil)
+            try output.consume(Data(#"{"event":"init","conversation_id":"fixture-new","init":{}}"#.utf8))
+            TestCase.expectEqual(output.sessionID, "fixture-new")
+            try output.consume(Data(#"{"event":"step_update","step_update":{"step":{"tool_result":{"text":"忽略工具正文"}}}}"#.utf8))
+            TestCase.expectEqual(output.reply, "")
+            try output.consume(Data(#"{"event":"step_update","step_update":{"step":{"planner_response":{"response":"部分回复","thinking":"忽略思考内容"}}}}"#.utf8))
+            TestCase.expectEqual(output.reply, "部分回复")
+            try output.consume(Data(#"{"event":"result","result":{"response":"完整回复"}}"#.utf8))
+            TestCase.expectEqual(output.reply, "完整回复")
+            TestCase.expectEqual(output.outcome(exitStatus: 0, requestedStop: false), .completed)
+            TestCase.expectEqual(output.outcome(exitStatus: 1, requestedStop: false), .unconfirmed)
+            let diagnostic = output.diagnostic(exitStatus: 0, requestedStop: false)
+            TestCase.expectEqual(diagnostic.contains("event=result"), true)
+            TestCase.expectEqual(diagnostic.contains("result.response"), true)
+            TestCase.expectEqual(diagnostic.contains("完整回复"), false)
+        }
+        TestCase.run("N-024 agy 原生结果中的冲突会话不覆盖已收到的回复") {
+            var output = AntigravityCLIStream(expectedID: "original")
+            try output.consume(Data(#"{"event":"init","conversation_id":"original","init":{}}"#.utf8))
+            try output.consume(Data(#"{"event":"step_update","step_update":{"step":{"plannerResponse":{"response":"部分回复"}}}}"#.utf8))
+            var failure: AntigravityCLIError?
+            do {
+                try output.consume(Data(#"{"event":"result","result":{"conversation_id":"other","response":"其他会话"}}"#.utf8))
+            } catch {
+                failure = error as? AntigravityCLIError
+            }
+            TestCase.expectEqual(failure, .sessionMismatch)
+            TestCase.expectEqual(output.reply, "部分回复")
+            TestCase.expectEqual(output.outcome(exitStatus: 0, requestedStop: false), .unconfirmed)
+        }
+        TestCase.run("N-024 agy 原生取消结果和本机停止保持区分") {
+            var output = AntigravityCLIStream(expectedID: "original")
+            try output.consume(Data(#"{"event":"init","conversation_id":"original","init":{}}"#.utf8))
+            try output.consume(Data(#"{"event":"step_update","step_update":{"step":{"plannerResponse":{"response":"部分回复"}}}}"#.utf8))
+            TestCase.expectEqual(output.outcome(exitStatus: 130, requestedStop: true), .locallyStopped)
+            try output.consume(Data(#"{"event":"result","result":{"status":"cancelled"}}"#.utf8))
+            TestCase.expectEqual(output.outcome(exitStatus: 130, requestedStop: true), .sourceStopped)
+            TestCase.expectEqual(output.reply, "部分回复")
+        }
+        TestCase.run("N-024 agy 原生结果报告失败时退出码 0 也不确认成功") {
+            var output = AntigravityCLIStream(expectedID: nil)
+            try output.consume(Data(#"{"event":"init","conversation_id":"fixture-session","init":{}}"#.utf8))
+            try output.consume(Data(#"{"event":"result","result":{"error":"测试错误","response":"错误载荷"}}"#.utf8))
+            TestCase.expectEqual(output.reply, "")
+            TestCase.expectEqual(output.outcome(exitStatus: 0, requestedStop: false), .unconfirmed)
+            TestCase.expectEqual(output.incompleteReply(exitStatus: 0, standardError: Data()), .sourceRejected)
+        }
+        TestCase.run("N-024 agy 无回复时区分进程错误、会话未确认和结束事件缺失") {
+            var output = AntigravityCLIStream(expectedID: "original")
+            TestCase.expectEqual(output.incompleteReply(exitStatus: 2, standardError: Data()), .nonzeroExit(2))
+            TestCase.expectEqual(output.incompleteReply(exitStatus: 0, standardError: Data()), .missingSession)
+            try output.consume(Data(#"{"type":"init","session_id":"original"}"#.utf8))
+            try output.consume(Data(#"{"type":"message","role":"assistant","content":"已有回复片段","delta":true}"#.utf8))
+            TestCase.expectEqual(output.incompleteReply(exitStatus: 0, standardError: Data()), .missingCompletion)
+            TestCase.expectEqual(output.outcome(exitStatus: 0, requestedStop: false), .unconfirmed)
+            TestCase.expectEqual(output.reply, "已有回复片段")
+        }
+        TestCase.run("N-024 agy 启动后报登录或参数错误时仅公开错误类别") {
+            let output = AntigravityCLIStream(expectedID: nil)
+            let authError = Data("Authentication required. Log in to continue. fixture-private-text".utf8)
+            let issue = output.incompleteReply(exitStatus: 1, standardError: authError)
+            TestCase.expectEqual(issue, .loginRequired)
+            TestCase.expectEqual(output.incompleteReply(exitStatus: 2, standardError: Data("unknown flag: fixture-private".utf8)),
+                                 .unsupportedArguments)
+            let diagnostic = output.diagnostic(exitStatus: 1, requestedStop: false, issue: issue)
+            TestCase.expectEqual(diagnostic.contains("退出码 1"), true)
+            TestCase.expectEqual(diagnostic.contains("需要登录"), true)
+            TestCase.expectEqual(diagnostic.contains("fixture-private-text"), false)
+            TestCase.expectEqual(output.outcome(exitStatus: 1, requestedStop: false), .unconfirmed)
+        }
         TestCase.run("N-024 agy 新对话返回旧会话标识时拒绝接收回复") {
             var output = AntigravityCLIStream(expectedID: nil, previousIDs: ["original"])
             var failure: AntigravityCLIError?
@@ -195,15 +267,15 @@ enum AntigravityChatTests {
             )
             TestCase.expectNil(AntigravityChatAnchor.desktopSessionID(transcriptIdentifier: "测试", panelIdentifier: other))
         }
-        TestCase.run("N-024 输入已有会话 ID 后只续接明确指定的会话") {
+        TestCase.run("N-024 agy 续接使用经过校验的会话 ID") {
             let id = "1F42F83E-A701-4D5F-9AB1-E7503CBD3E29"
-            let pasted = AntigravityCLIStream.pastedSessionIdentifier(" \(id)\n")
-            TestCase.expectEqual(pasted, id.lowercased())
-            TestCase.expectNil(AntigravityCLIStream.pastedSessionIdentifier("agy --conversation \(id)"))
-            TestCase.expectNil(AntigravityCLIStream.pastedSessionIdentifier("\(id)\n--continue"))
-            TestCase.expectNil(AntigravityCLIStream.pastedSessionIdentifier(" \n"))
+            let sessionID = AntigravityCLIStream.sessionIdentifier(" \(id)\n")
+            TestCase.expectEqual(sessionID, id.lowercased())
+            TestCase.expectNil(AntigravityCLIStream.sessionIdentifier("agy --conversation \(id)"))
+            TestCase.expectNil(AntigravityCLIStream.sessionIdentifier("\(id)\n--continue"))
+            TestCase.expectNil(AntigravityCLIStream.sessionIdentifier(" \n"))
 
-            let arguments = AntigravityCLIRunner.arguments(prompt: "继续", sessionID: pasted)
+            let arguments = AntigravityCLIRunner.arguments(prompt: "继续", sessionID: sessionID)
             TestCase.expectEqual(Array(arguments.suffix(4)), ["--conversation", id.lowercased(), "--print", "继续"])
             TestCase.expectEqual(AntigravityCLIRunner.arguments(prompt: "新对话", sessionID: nil).contains("--conversation"),
                                  false)
@@ -218,6 +290,87 @@ enum AntigravityChatTests {
             TestCase.expectEqual(current.matches(snapshot("original", ["来自 Nexus", "后来消息"]), allowingEarlierTurns: true),
                                  false)
             TestCase.expectEqual(current.matches(snapshot("original", []), allowingEarlierTurns: true), false)
+        }
+        await TestCase.run("N-024 agy 进程分别读取回复和错误并保留已收到的回复") {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let executable = directory.appendingPathComponent("agy")
+            try """
+                #!/bin/sh
+                printf '%s\\n' '{"type":"init","session_id":"fixture-session"}'
+                printf '%s\\n' '{"type":"message","role":"assistant","content":"已有回复片段","delta":true}'
+                printf '%s\\n' 'Authentication required. fixture-private-error' >&2
+                exit 3
+                """.write(to: executable, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+            let runner = AntigravityCLIRunner(environment: ["AGY_BIN": executable.path])
+            var reply: String?
+            var outcome: AntigravityCLIOutcome?
+            var lastDiagnostic: String?
+            var issue: AntigravityCLIIncompleteReply?
+            for try await event in runner.chat(prompt: "fixture", directory: directory, sessionID: "fixture-session",
+                                                previousIDs: ["fixture-session"], control: AntigravityCLIControl()) {
+                switch event {
+                case let .update(_, text):
+                    reply = text
+                case let .finished(result, diagnostic, reason):
+                    outcome = result
+                    lastDiagnostic = diagnostic
+                    issue = reason
+                case .failedOutput, .started:
+                    break
+                }
+            }
+            TestCase.expectEqual(reply, "已有回复片段")
+            TestCase.expectEqual(outcome, .unconfirmed)
+            TestCase.expectEqual(issue, .loginRequired)
+            TestCase.expectEqual(lastDiagnostic?.contains("退出码 3"), true)
+            TestCase.expectEqual(lastDiagnostic?.contains("fixture-private-error"), false)
+        }
+        await TestCase.run("N-024 agy 使用原生 init 返回的 ID 追问，新对话获得不同 ID") {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let executable = directory.appendingPathComponent("agy")
+            try """
+                #!/bin/sh
+                case "$6:$7" in
+                  --print:first) id=fixture-original; reply=first-reply ;;
+                  --conversation:fixture-original)
+                    [ "$8:$9" = "--print:follow-up" ] || exit 3
+                    id=fixture-original; reply=follow-up-reply ;;
+                  --print:new) id=fixture-new; reply=new-reply ;;
+                  *) exit 2 ;;
+                esac
+                printf '{"event":"init","conversation_id":"%s","init":{}}\\n' "$id"
+                printf '{"event":"result","result":{"response":"%s"}}\\n' "$reply"
+                """.write(to: executable, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+            let runner = AntigravityCLIRunner(environment: ["AGY_BIN": executable.path])
+            var previousIDs: Set<String> = []
+            var activeID: String?
+            for (prompt, expectedID) in [("first", "fixture-original"), ("follow-up", "fixture-original"), ("new", "fixture-new")] {
+                let resumeID = prompt == "follow-up" ? activeID : nil
+                var reply: String?
+                var result: AntigravityCLIOutcome?
+                for try await event in runner.chat(prompt: prompt, directory: directory, sessionID: resumeID,
+                                                   previousIDs: previousIDs, control: AntigravityCLIControl()) {
+                    if case let .update(id, text) = event {
+                        activeID = id
+                        reply = text
+                    }
+                    if case let .finished(outcome, _, _) = event {
+                        result = outcome
+                    }
+                }
+                TestCase.expectEqual(activeID, expectedID)
+                TestCase.expectEqual(reply, prompt + "-reply")
+                TestCase.expectEqual(result, .completed)
+                if let activeID { previousIDs.insert(activeID) }
+            }
         }
     }
 

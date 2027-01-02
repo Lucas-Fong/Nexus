@@ -12,20 +12,18 @@ final class AntigravityConversation: ObservableObject {
     let model = ChatModelDispatchModel()
     @Published private(set) var connection: AntigravityConnection = .unchecked
     @Published private(set) var isWorking = false
-    @Published private(set) var sessionID: String?
     @Published private var review: Review?
     @Published private var desktopMatch: AntigravityChatAnchor?
     @Published private var lastCLIDiagnostic: String?
     private lazy var runner = AntigravityCLIRunner()
     private let desktop = AntigravityDesktopBridge()
-    private var isContinuingExistingSession = false
+    private var sessionID: String?
     private var previousIDs: Set<String> = []
     private var control: AntigravityCLIControl?
     private var lastCheckedVersion: String?
 
     var canSend: Bool { !isWorking && review == nil }
     var canCreateConversation: Bool { canSend }
-    var canSelectExistingSession: Bool { canSend && model.turns.isEmpty }
     var canRefreshReply: Bool { !isWorking && (review?.sessionID ?? sessionID) != nil }
     var canContinueInDesktop: Bool { !isWorking && review == nil && desktopMatch != nil }
     var needsReview: Bool { review != nil }
@@ -35,7 +33,6 @@ final class AntigravityConversation: ObservableObject {
     var notice: String? {
         if let status = model.errorMessage ?? model.activityMessage { return status }
         if review != nil { return "请先核对 Antigravity 原会话，再从更多操作确认结果。" }
-        if isContinuingExistingSession && model.turns.isEmpty { return "下一条消息将续接所选 Antigravity 会话。" }
         return nil
     }
 
@@ -78,6 +75,7 @@ final class AntigravityConversation: ObservableObject {
             var started = false
             var observedID: String?
             var outcome: AntigravityCLIOutcome = .unconfirmed
+            var incompleteReply: AntigravityCLIIncompleteReply?
             var failure: Error?
             do {
                 for try await event in self.runner.chat(prompt: prompt, directory: directory, sessionID: originalID,
@@ -98,9 +96,10 @@ final class AntigravityConversation: ObservableObject {
                         if !reply.isEmpty && !self.model.isStopping {
                             self.model.activityMessage = "Antigravity 正在回复…"
                         }
-                    case let .finished(result, diagnostic):
+                    case let .finished(result, diagnostic, issue):
                         outcome = result
                         self.lastCLIDiagnostic = diagnostic
+                        incompleteReply = issue
                     case let .failedOutput(diagnostic):
                         self.lastCLIDiagnostic = diagnostic
                     }
@@ -140,7 +139,8 @@ final class AntigravityConversation: ObservableObject {
             switch outcome {
             case .sourceStopped: detail = "Antigravity 已确认停止，本条消息仍待核对。"
             case .locallyStopped: detail = "本机 agy 已退出，源端是否停止仍待核对。"
-            case .completed, .unconfirmed: detail = failure?.localizedDescription ?? "agy 未确认本轮回复完成。"
+            case .completed, .unconfirmed:
+                detail = failure?.localizedDescription ?? incompleteReply?.detail ?? "agy 未确认本轮回复完成。"
             }
             self.model.errorMessage = detail + " 请核对原会话后再继续。"
             if self.connection != .connected { self.connection = .available(self.lastCheckedVersion) }
@@ -158,25 +158,10 @@ final class AntigravityConversation: ObservableObject {
     func newConversation() {
         guard canCreateConversation else { return }
         sessionID = nil
-        isContinuingExistingSession = false
         desktopMatch = nil
         lastCLIDiagnostic = nil
         model.turns = []
         model.errorMessage = nil
-    }
-
-    @discardableResult
-    func selectExistingSession(_ input: String) -> Bool {
-        guard canSelectExistingSession, let id = AntigravityCLIStream.pastedSessionIdentifier(input) else {
-            return false
-        }
-        sessionID = id
-        isContinuingExistingSession = true
-        previousIDs.insert(id)
-        desktopMatch = nil
-        lastCLIDiagnostic = nil
-        model.errorMessage = nil
-        return true
     }
 
     func refreshReply() {
@@ -191,11 +176,6 @@ final class AntigravityConversation: ObservableObject {
                 return
             }
             if let review = self.review {
-                // Pre-existing turns may already contain the same prompt.
-                guard !self.isContinuingExistingSession else {
-                    self.model.errorMessage = "请在原会话核对这次发送，再从更多操作确认结果。"
-                    return
-                }
                 let before = AntigravityChatAnchor(sessionID: id, prompts: self.model.turns.dropLast().map(\.prompt))
                 switch before.preparing(review.prompt).delivery(in: snapshot) {
                 case .confirmed:
@@ -207,7 +187,7 @@ final class AntigravityConversation: ObservableObject {
                     self.model.errorMessage = fallback
                     return
                 }
-            } else if !expected.matches(snapshot, allowingEarlierTurns: self.isContinuingExistingSession) {
+            } else if !expected.matches(snapshot, allowingEarlierTurns: true) {
                 self.model.errorMessage = fallback
                 return
             }
@@ -296,7 +276,6 @@ final class AntigravityConversation: ObservableObject {
 
 struct AntigravitySettingsView: View {
     @ObservedObject var conversation: AntigravityConversation
-    @State private var existingSessionID = ""
     let preferences: PopupWorkspacePreferences
     let onChange: (Bool) -> Void
 
@@ -311,37 +290,7 @@ struct AntigravitySettingsView: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(conversation.isWorking)
         } options: {
-            SettingsListGroup(title: "续聊已有会话") {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let sessionID = conversation.sessionID {
-                        Text("当前会话 ID \(sessionID)")
-                            .font(.callout)
-                            .textSelection(.enabled)
-                    }
-                    if conversation.canSelectExistingSession {
-                        HStack {
-                            TextField("Antigravity 会话 ID", text: $existingSessionID)
-                                .textFieldStyle(.roundedBorder)
-                                .onSubmit(selectExistingSession)
-                            Button("选定会话", action: selectExistingSession)
-                                .disabled(AntigravityCLIStream.pastedSessionIdentifier(existingSessionID) == nil)
-                        }
-                        Text("选定后，工作台的下一条消息会续接该会话。")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    } else if !conversation.isWorking {
-                        Text("切换会话前，请先处理待核对消息，再在工作台新建对话。")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-            }
+            EmptyView()
         }
-    }
-
-    private func selectExistingSession() {
-        if conversation.selectExistingSession(existingSessionID) { existingSessionID = "" }
     }
 }
