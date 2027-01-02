@@ -57,7 +57,9 @@ private final class PopupWorkspaceSettingsModel: ObservableObject {
     @Published var codexConnectionState: CodexConnectionState
     @Published var workBuddyConnectionState: WorkBuddyConnectionState
     @Published var tickTickConnectionState: TickTickConnectionState
-    @Published var selectedSection: PopupWorkspaceSettingsSection = .display
+    @Published var sidebar = PopupWorkspaceSettingsSidebarState()
+
+    var selectedSection: PopupWorkspaceSettingsSection { sidebar.selectedSection }
 
     init(
         preferences: PopupWorkspacePreferences,
@@ -70,12 +72,17 @@ private final class PopupWorkspaceSettingsModel: ObservableObject {
         self.workBuddyConnectionState = workBuddyConnectionState
         self.tickTickConnectionState = tickTickConnectionState
     }
+
+    func openSection(_ section: PopupWorkspaceSettingsSection) {
+        sidebar.openSection(section)
+    }
 }
 
 @MainActor
 final class PopupWorkspaceSettingsWindowController: NSWindowController {
     private let model: PopupWorkspaceSettingsModel
     private var hasPositionedWindow = false
+    private var hasPresentedWindow = false
 
     init(
         initialPreferences: PopupWorkspacePreferences,
@@ -198,8 +205,13 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
 
     func show(section: PopupWorkspaceSettingsSection?) {
         if let section {
-            model.selectedSection = section
+            if hasPresentedWindow {
+                model.openSection(section)
+            } else {
+                model.sidebar = PopupWorkspaceSettingsSidebarState(selectedSection: section)
+            }
         }
+        hasPresentedWindow = true
         positionWindowIfNeeded()
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
@@ -279,12 +291,11 @@ private struct PopupWorkspaceSettingsView: View {
     var body: some View {
         ScrollViewReader { proxy in
             HStack(spacing: 0) {
-                WorkspaceSettingsSidebar(selected: model.selectedSection) { section in
+                WorkspaceSettingsSidebar(state: $model.sidebar) { section in
                     if section == model.selectedSection {
                         proxy.scrollTo("settings-page-top", anchor: .top)
-                    } else {
-                        model.selectedSection = section
                     }
+                    model.openSection(section)
                 }
                 .background(paletteColors?.sidebar ?? Color(nsColor: .controlBackgroundColor))
                 Divider()
@@ -328,9 +339,7 @@ private struct PopupWorkspaceSettingsView: View {
         case .sharedModel:
             SharedModelSettingsView(onConfigurationChanged: onSharedModelConfigurationChanged)
         case .permissions:
-            WorkspacePermissionSettingsView(localCalendar: localCalendarModel) { section in
-                model.selectedSection = section
-            }
+            WorkspacePermissionSettingsView(localCalendar: localCalendarModel) { model.openSection($0) }
         case .codex:
             CodexSettingsView(
                 preferences: preferenceBinding(\.self),
@@ -357,7 +366,7 @@ private struct PopupWorkspaceSettingsView: View {
             NaviSettingsView(
                 preferences: model.preferences,
                 onChange: { enabled in updatePreferences { $0.setNaviComposerEnabled(enabled) } },
-                openPermissions: { model.selectedSection = .permissions }
+                openPermissions: { model.openSection(.permissions) }
             )
         case .antigravity:
             AntigravitySettingsView(
@@ -379,13 +388,13 @@ private struct PopupWorkspaceSettingsView: View {
                 localSourceIDs: preferenceBinding(\.localCalendarSourceIDs),
                 weComSourceIDs: preferenceBinding(\.weComCalendarSourceIDs),
                 weComCLISourceID: preferenceBinding(\.weComCLICalendarSourceID),
-                openPermissions: { model.selectedSection = .permissions }
+                openPermissions: { model.openSection(.permissions) }
             )
         case .paste:
             WorkspacePasteSettingsView(
                 routing: preferenceBinding(\.pasteRouting),
                 webCollectionEnabled: model.preferences.webCollectionEnabled,
-                openSection: { model.selectedSection = $0 }
+                openSection: { model.openSection($0) }
             )
         case .collection:
             collectionSettingsSection
@@ -396,7 +405,7 @@ private struct PopupWorkspaceSettingsView: View {
                 notesProvider: preferenceBinding(\.notesProvider),
                 shortcuts: .init(meetingRecord: model.preferences.notionMeetingNotesShortcut, note: model.preferences.notionNoteShortcut),
                 loadNoteTargets: { noteTargets(for: $0) },
-                onOpenService: { model.selectedSection = $0 },
+                onOpenService: { model.openSection($0) },
                 onMeetingShortcutChanged: onMeetingNotesShortcutChanged,
                 onNoteShortcutChanged: onNoteShortcutChanged
             )
@@ -418,8 +427,8 @@ private struct PopupWorkspaceSettingsView: View {
                     quickCaptureModel.refreshTargets()
                     onObsidianConfigurationChanged()
                 },
-                openCollection: { model.selectedSection = .collection },
-                openNotes: { model.selectedSection = .notes }
+                openCollection: { model.openSection(.collection) },
+                openNotes: { model.openSection(.notes) }
             )
         case .feishu:
             FeishuConfigurationView(
@@ -552,7 +561,7 @@ private struct PopupWorkspaceSettingsView: View {
             destinationStore: collectionDestinationStore,
             picGoStore: picGoCollectionConfigurationStore,
             loadLocation: collectionLocation,
-            openService: { model.selectedSection = $0 }
+            openService: { model.openSection($0) }
         )
     }
 
@@ -615,24 +624,25 @@ private struct PopupWorkspaceSettingsView: View {
 
 private struct WorkspaceSettingsSidebar: View {
     @Environment(\.workspaceAccent) private var accent
-    @State private var search = ""
-    let selected: PopupWorkspaceSettingsSection
+    @State private var hoveredGroup: PopupWorkspaceSettingsSidebarGroup?
+    @Binding var state: PopupWorkspaceSettingsSidebarState
     let onSelect: (PopupWorkspaceSettingsSection) -> Void
 
     var body: some View {
-        let results = PopupWorkspaceSettingsSection.sections(matching: search)
+        let results = state.searchResults
+        let revealRequestID = state.isSearching ? nil : state.revealRequestID
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField("搜索设置", text: $search)
+                TextField("搜索设置", text: $state.search)
                     .textFieldStyle(.plain)
                     .onSubmit {
-                        if !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let first = results.first {
-                            select(first)
+                        if let first = state.searchResults.first {
+                            onSelect(first)
                         }
                     }
-                if !search.isEmpty {
-                    Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
+                if !state.search.isEmpty {
+                    Button { state.search = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("清空搜索")
                 }
             }
@@ -643,19 +653,22 @@ private struct WorkspaceSettingsSidebar: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 4) {
-                        if results.isEmpty {
+                        if state.isSearching && results.isEmpty {
                             Text("未找到匹配的设置").font(.callout).foregroundStyle(.secondary)
                         }
                         ForEach(PopupWorkspaceSettingsSidebarGroup.allCases) { group in
-                            let sections = results.filter { $0.sidebarGroup == group }
-                            if !sections.isEmpty {
-                                Text(group.rawValue)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.top, group == results.first?.sidebarGroup ? 0 : 12)
-                                    .padding(.bottom, 4)
-                                    .accessibilityAddTraits(.isHeader)
+                            let sections = state.visibleSections(in: group)
+                            if !state.isSearching || !sections.isEmpty {
+                                if state.isSearching {
+                                    Text(group.rawValue)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 8)
+                                        .padding(.top, group == results.first?.sidebarGroup ? 0 : 8)
+                                        .accessibilityAddTraits(.isHeader)
+                                } else {
+                                    groupButton(group).id(group)
+                                }
                                 ForEach(sections) { section in
                                     sectionButton(section).id(section)
                                 }
@@ -664,12 +677,17 @@ private struct WorkspaceSettingsSidebar: View {
                     }
                     .padding(12)
                 }
-                .onChange(of: selected) { section in
-                    search = ""
-                    proxy.scrollTo(section)
-                }
-                .onChange(of: search) { query in
-                    if query.isEmpty { proxy.scrollTo(selected) }
+                .task(id: revealRequestID) {
+                    guard let revealRequestID else { return }
+                    // 等新展开的条目进入布局后再定位。
+                    await Task.yield()
+                    guard !Task.isCancelled, state.revealRequestID == revealRequestID, !state.isSearching else { return }
+                    let section = state.selectedSection
+                    if state.expandedGroups.contains(section.sidebarGroup) {
+                        proxy.scrollTo(section)
+                    } else {
+                        proxy.scrollTo(section.sidebarGroup)
+                    }
                 }
             }
         }
@@ -677,16 +695,54 @@ private struct WorkspaceSettingsSidebar: View {
         .frame(maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func select(_ section: PopupWorkspaceSettingsSection) {
-        search = ""
-        onSelect(section)
+    private func groupButton(_ group: PopupWorkspaceSettingsSidebarGroup) -> some View {
+        let expanded = state.expandedGroups.contains(group)
+        let currentSection = !expanded && state.selectedSection.sidebarGroup == group ? state.selectedSection : nil
+        let backgroundOpacity = currentSection != nil ? 0.18 : (hoveredGroup == group ? 0.06 : 0)
+        let accessibilityStatus = currentSection.map { "已收起，当前页面\($0.rawValue)" } ?? (expanded ? "已展开" : "已收起")
+
+        return Button {
+            state.toggleGroup(group)
+        } label: {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(group.rawValue).font(.callout.weight(.semibold))
+                    if let currentSection {
+                        Text(currentSection.rawValue)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 12)
+                    .accessibilityHidden(true)
+            }
+            .padding(8)
+            .background(accent.opacity(backgroundOpacity), in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering {
+                hoveredGroup = group
+            } else if hoveredGroup == group {
+                hoveredGroup = nil
+            }
+        }
+        .accessibilityLabel(group.rawValue)
+        .accessibilityValue(accessibilityStatus)
     }
 
     private func sectionButton(_ section: PopupWorkspaceSettingsSection) -> some View {
-        Button {
-            select(section)
+        let selected = state.selectedSection == section
+        return Button {
+            onSelect(section)
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 WorkspaceApplicationIconView(icon: section.sidebarIcon)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(section.rawValue)
@@ -694,18 +750,20 @@ private struct WorkspaceSettingsSidebar: View {
                         Text(summary).font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
+            .padding(.leading, 20)
+            .padding(.trailing, 8)
             .padding(.vertical, 6)
             .background {
-                if selected == section {
+                if selected {
                     RoundedRectangle(cornerRadius: 7).fill(accent.opacity(0.18))
                 }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(selected == section ? .isSelected : [])
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

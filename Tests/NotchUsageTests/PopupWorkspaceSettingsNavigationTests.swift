@@ -55,6 +55,88 @@ enum PopupWorkspaceSettingsNavigationTests {
         TestCase.run("设置侧栏分别列出 AI 平台、工具和功能入口") {
             sectionsAreGroupedByResponsibility()
         }
+        TestCase.run("N-026 首次打开只展开当前设置页所在组") {
+            let sidebar = PopupWorkspaceSettingsSidebarState()
+            TestCase.expectEqual(sidebar.selectedSection, .display)
+            TestCase.expectEqual(sidebar.expandedGroups, [.common])
+            TestCase.expectEqual(sidebar.visibleSections(in: .common), [
+                .display, .appearance, .sharedModel, .permissions, .support
+            ])
+            TestCase.expectEqual(sidebar.visibleSections(in: .aiPlatforms), [])
+
+            let linkedSidebar = PopupWorkspaceSettingsSidebarState(selectedSection: .calendar)
+            TestCase.expectEqual(linkedSidebar.selectedSection, .calendar)
+            TestCase.expectEqual(linkedSidebar.expandedGroups, [.tools])
+            TestCase.expectEqual(linkedSidebar.visibleSections(in: .tools).contains(.calendar), true)
+        }
+        TestCase.run("N-026 各组可独立折叠且收起当前组时保留选中页面") {
+            var sidebar = PopupWorkspaceSettingsSidebarState()
+            sidebar.toggleGroup(.aiPlatforms)
+            sidebar.toggleGroup(.tools)
+            TestCase.expectEqual(sidebar.expandedGroups, [.common, .aiPlatforms, .tools])
+            TestCase.expectEqual(sidebar.visibleSections(in: .aiPlatforms).last, .antigravity)
+
+            sidebar.openSection(.calendar)
+            sidebar.toggleGroup(.tools)
+            TestCase.expectEqual(sidebar.expandedGroups, [.common, .aiPlatforms])
+            TestCase.expectEqual(sidebar.visibleSections(in: .tools), [])
+            TestCase.expectEqual(sidebar.selectedSection, .calendar)
+
+            sidebar.toggleGroup(.tools)
+            TestCase.expectEqual(sidebar.visibleSections(in: .tools).contains(.calendar), true)
+            TestCase.expectEqual(sidebar.selectedSection, .calendar)
+        }
+        TestCase.run("N-026 搜索显示折叠组的匹配项并在清空后恢复展开状态") {
+            var sidebar = PopupWorkspaceSettingsSidebarState()
+            sidebar.toggleGroup(.aiPlatforms)
+            sidebar.search = " 速记 "
+            TestCase.expectEqual(sidebar.searchResults, [.notes])
+            TestCase.expectEqual(sidebar.visibleSections(in: .featureEntries), [.notes])
+            TestCase.expectEqual(sidebar.visibleSections(in: .common), [])
+            TestCase.expectEqual(sidebar.selectedSection, .display)
+
+            sidebar.search = "不存在的设置"
+            TestCase.expectEqual(sidebar.isSearching, true)
+            TestCase.expectEqual(sidebar.searchResults, [])
+            sidebar.search = "  "
+            TestCase.expectEqual(sidebar.isSearching, false)
+            TestCase.expectEqual(sidebar.searchResults, [])
+            TestCase.expectEqual(sidebar.expandedGroups, [.common, .aiPlatforms])
+            TestCase.expectEqual(sidebar.visibleSections(in: .featureEntries), [])
+            TestCase.expectEqual(sidebar.visibleSections(in: .aiPlatforms).contains(.antigravity), true)
+        }
+        TestCase.run("N-026 选择首条搜索结果会展开所属组并请求定位") {
+            var sidebar = PopupWorkspaceSettingsSidebarState()
+            sidebar.search = "o"
+            let results = sidebar.searchResults
+            TestCase.expectEqual(Array(results.prefix(2)), [.codex, .workBuddy])
+            let initialReveal = sidebar.revealRequestID
+            if let first = results.first {
+                sidebar.openSection(first)
+            }
+            TestCase.expectEqual(sidebar.search, "")
+            TestCase.expectEqual(sidebar.selectedSection, .codex)
+            TestCase.expectEqual(sidebar.expandedGroups, [.common, .aiPlatforms])
+            TestCase.expectEqual(sidebar.visibleSections(in: .aiPlatforms).contains(.codex), true)
+            TestCase.expectEqual(sidebar.revealRequestID == initialReveal, false)
+        }
+        TestCase.run("N-026 跳转到已选页面时重新展开所属组并再次请求定位") {
+            var sidebar = PopupWorkspaceSettingsSidebarState(selectedSection: .calendar)
+            sidebar.toggleGroup(.aiPlatforms)
+            sidebar.toggleGroup(.tools)
+            sidebar.search = "速记"
+            let initialReveal = sidebar.revealRequestID
+
+            sidebar.openSection(.calendar)
+            TestCase.expectEqual(sidebar.search, "")
+            TestCase.expectEqual(sidebar.selectedSection, .calendar)
+            TestCase.expectEqual(sidebar.expandedGroups, [.aiPlatforms, .tools])
+            TestCase.expectEqual(sidebar.revealRequestID == initialReveal, false)
+
+            let lastReveal = sidebar.revealRequestID
+            sidebar.openSection(.calendar)
+            TestCase.expectEqual(sidebar.revealRequestID == lastReveal, false)
+        }
         TestCase.run("Codex 本地连接标明四种状态，未启用和检测中禁止再次测试，失败后可重试") {
             let failure = CodexConnectionState.unavailable("未找到 Codex CLI")
             let states: [CodexConnectionState] = [.disabled, .checking, .connected, failure]

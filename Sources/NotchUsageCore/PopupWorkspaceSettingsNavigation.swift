@@ -19,6 +19,45 @@ public enum PopupWorkspaceSettingsSidebarGroup: String, CaseIterable, Identifiab
     public var id: Self { self }
 }
 
+public struct PopupWorkspaceSettingsSidebarState: Sendable {
+    public private(set) var selectedSection: PopupWorkspaceSettingsSection
+    public private(set) var expandedGroups: Set<PopupWorkspaceSettingsSidebarGroup>
+    public private(set) var revealRequestID = UUID()
+    public var search = ""
+
+    public init(selectedSection: PopupWorkspaceSettingsSection = .display) {
+        self.selectedSection = selectedSection
+        expandedGroups = [selectedSection.sidebarGroup]
+    }
+
+    public var isSearching: Bool {
+        !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public var searchResults: [PopupWorkspaceSettingsSection] {
+        isSearching ? PopupWorkspaceSettingsSection.sections(matching: search) : []
+    }
+
+    public func visibleSections(in group: PopupWorkspaceSettingsSidebarGroup) -> [PopupWorkspaceSettingsSection] {
+        guard isSearching || expandedGroups.contains(group) else { return [] }
+        return PopupWorkspaceSettingsSection.sections(in: group, matching: search)
+    }
+
+    public mutating func toggleGroup(_ group: PopupWorkspaceSettingsSidebarGroup) {
+        guard !isSearching else { return }
+        if expandedGroups.remove(group) == nil {
+            expandedGroups.insert(group)
+        }
+    }
+
+    public mutating func openSection(_ section: PopupWorkspaceSettingsSection) {
+        selectedSection = section
+        expandedGroups.insert(section.sidebarGroup)
+        search = ""
+        revealRequestID = UUID()
+    }
+}
+
 public enum PopupWorkspaceSettingsConnectedApplication: String, Equatable, Sendable {
     case codex
     case dsh
