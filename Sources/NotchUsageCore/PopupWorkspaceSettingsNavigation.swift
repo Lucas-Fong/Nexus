@@ -92,6 +92,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
     case muse = "Muse"
     case dsh = "DeepSeek Harness"
     case navi = "Navi"
+    case antigravity = "Antigravity"
     case tickTick = "滴答清单"
     case calendar = "日历"
     case notion = "Notion"
@@ -120,7 +121,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         switch self {
         case .display, .appearance, .sharedModel, .permissions, .support:
             .common
-        case .codex, .workBuddy, .muse, .dsh, .navi:
+        case .codex, .workBuddy, .muse, .dsh, .navi, .antigravity:
             .aiPlatforms
         case .tickTick, .calendar, .notion, .obsidian, .feishu, .flomo, .cubox:
             .tools
@@ -157,6 +158,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .dsh: .application(.dsh)
         case .muse: .application(.muse)
         case .navi: .application(.navi)
+        case .antigravity: .system("sparkles")
         case .workBuddy: .application(.codeBuddy)
         case .tickTick: .application(.tickTick)
         case .calendar: .system("calendar")
@@ -188,6 +190,7 @@ public enum PopupWorkspaceSettingsSection: String, CaseIterable, Identifiable, S
         case .dsh: "设置本机 DSH、测试连接并管理工作台对话入口。"
         case .muse: "连接个人版 Muse 的主聊天，设置刘海工作台显示。"
         case .navi: "在刘海工作台使用本机 Navi 对话。"
+        case .antigravity: "检查本机 Antigravity 连接，管理工作台对话入口。"
         case .workBuddy: "检测本机 CodeBuddy CLI，设置默认模型和工作台显示。"
         case .tickTick: "管理 Open API 连接、默认清单和工作台任务。"
         case .calendar: "可启用多个来源，日程按时间合并显示。"

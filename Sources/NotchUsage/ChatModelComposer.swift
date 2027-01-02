@@ -37,9 +37,10 @@ struct ChatModelComposer: View {
     let fontSize: WorkspaceFontSize
     let inputPlaceholder: String
     let unavailablePlaceholder: String
+    var allowsSending = true
 
     private var trimmedDraft: String { model.draft.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var canSend: Bool { model.modelName != nil && !model.isSending && !trimmedDraft.isEmpty }
+    private var canSend: Bool { allowsSending && model.modelName != nil && !model.isSending && !trimmedDraft.isEmpty }
 
     var body: some View {
         HStack(spacing: 6) {

@@ -129,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let museChatModel = MuseChatModel()
     private let dshChatModel = DSHChatModel()
     private let naviConversation = NaviConversation()
+    private let antigravityConversation = AntigravityConversation()
     private let collectionStatusModel = CollectionStatusModel()
     private let notionConnectionCardModel = NotionConnectionCardModel()
     private var cardHostingView: FirstMouseHostingView<UsageCardView>?
@@ -853,6 +854,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             initialPreferences: workspacePreferences,
             museChatModel: museChatModel,
             dshChatModel: dshChatModel,
+            antigravityConversation: antigravityConversation,
             localCalendarModel: localCalendarModel,
             weComCalendarModel: weComCalendarModel,
             weComCLICalendarModel: weComCLICalendarModel,
@@ -2060,6 +2062,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .muse: !museChatModel.transcript.messages.isEmpty
             case .dsh: !dshChatModel.conversation.turns.isEmpty
             case .navi: !naviConversation.model.turns.isEmpty
+            case .antigravity: !antigravityConversation.model.turns.isEmpty
             }
             guard hasMessages else { return false }
             transcriptModel.selectsText = true
@@ -2074,6 +2077,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 museChatModel: museChatModel,
                 dshChatModel: dshChatModel,
                 naviConversation: naviConversation,
+                antigravityConversation: antigravityConversation,
                 collectionStatusModel: collectionStatusModel,
                 notionConnectionModel: notionConnectionCardModel,
                 quickCaptureModel: quickCaptureModel,
@@ -2131,6 +2135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onChooseChatAttachments: { [weak self] source in self?.chooseChatAttachments(for: source) },
                 onOpenMuseSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .muse) },
                 onOpenNaviSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .navi) },
+                onOpenAntigravitySettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .antigravity) },
                 onOpenPermissionSettings: { [weak self] in self?.openPopupWorkspaceSettings(section: .permissions) },
                 onActionTriggered: { [weak self] in self?.overlay.dismissCardAfterAction() },
                 onComposerFocusChanged: { [weak self] isFocused in self?.overlay.setComposerFocused(isFocused) },
@@ -2191,7 +2196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Binding(get: { self.dshChatModel.conversation.attachmentDraft }, set: { self.dshChatModel.conversation.attachmentDraft = $0 })
         case .navi:
             Binding(get: { self.naviConversation.model.attachmentDraft }, set: { self.naviConversation.model.attachmentDraft = $0 })
-        case .workBuddy, .muse: nil
+        case .workBuddy, .muse, .antigravity: nil
         }
     }
 

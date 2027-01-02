@@ -1,6 +1,10 @@
 import Foundation
 
 Task { @MainActor in
+    if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "antigravity-chat" {
+        AntigravityChatTests.run()
+        exit(TestCase.failureCount == 0 ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["NEXUS_TEST_FOCUS"] == "nexus-updates" {
         await NexusUpdateTests.run()
         exit(TestCase.failureCount == 0 ? 0 : 1)
@@ -232,6 +236,7 @@ Task { @MainActor in
     SharedModelTests.run()
     WorkspaceAIChatStatusTests.run()
     NaviDesktopTranscriptTests.run()
+    AntigravityChatTests.run()
     MuseChatTests.run()
     await MuseReconnectTests.run()
     UsageSnapshotTests.run()

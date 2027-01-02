@@ -320,7 +320,7 @@ enum PopupWorkspaceSettingsNavigationTests {
         let groups = PopupWorkspaceSettingsSidebarGroup.allCases
         let expectedSections: [[PopupWorkspaceSettingsSection]] = [
             [.display, .appearance, .sharedModel, .permissions, .support],
-            [.codex, .workBuddy, .muse, .dsh, .navi],
+            [.codex, .workBuddy, .muse, .dsh, .navi, .antigravity],
             [.tickTick, .calendar, .notion, .obsidian, .feishu, .flomo, .cubox],
             [.paste, .collection, .notes]
         ]

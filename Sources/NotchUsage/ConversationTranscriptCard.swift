@@ -55,7 +55,7 @@ struct ConversationTranscriptCard: View {
                 Text(notice)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("nexus-navi-transcript-status")
+                    .accessibilityIdentifier("nexus-\(title.lowercased())-transcript-status")
             }
             if let codexUsage {
                 HStack(spacing: 8) {
@@ -148,8 +148,8 @@ struct ConversationTranscriptPanel<Header: View, Content: View>: View {
                         Image(systemName: "arrow.clockwise")
                     }
                     .accessibilityLabel("刷新回复")
-                    .accessibilityIdentifier("nexus-navi-refresh-reply")
-                    .help("刷新 Navi 回复")
+                    .accessibilityIdentifier("nexus-\(title.lowercased())-refresh-reply")
+                    .help("刷新 \(title) 回复")
                     .disabled(!canRefreshReply)
                 }
                 if hasMessages {

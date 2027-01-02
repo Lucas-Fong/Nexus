@@ -315,7 +315,7 @@ enum PopupWorkspacePreferencesTests {
             """.utf8)
             let settings = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: data)
             TestCase.expectEqual(settings.visibleConversationSources, [.dsh, .workBuddy, .codex])
-            TestCase.expectEqual(settings.conversationOrder, [.dsh, .workBuddy, .codex, .navi, .muse])
+            TestCase.expectEqual(settings.conversationOrder, [.dsh, .workBuddy, .codex, .navi, .muse, .antigravity])
             TestCase.expectEqual(settings.fontSizes, ["dsh": .small])
             let saved = try JSONEncoder().encode(settings)
             TestCase.expectEqual(String(decoding: saved, as: UTF8.self).contains("chatModel"), false)

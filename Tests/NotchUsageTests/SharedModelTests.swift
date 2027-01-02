@@ -113,7 +113,7 @@ enum SharedModelTests {
             let decoded = try JSONDecoder().decode(PopupWorkspacePreferences.self, from: data)
             TestCase.expectEqual(decoded.dshChatEnabled, false)
             TestCase.expectEqual(decoded.sectionOrder, [.tickTick, .aiChat, .quickCapture, .calendar])
-            TestCase.expectEqual(decoded.conversationOrder, [.codex, .workBuddy, .muse, .dsh, .navi])
+            TestCase.expectEqual(decoded.conversationOrder, [.codex, .workBuddy, .muse, .dsh, .navi, .antigravity])
 
             TestCase.expectEqual(decoded.visibleConversationSources, [.workBuddy])
         }

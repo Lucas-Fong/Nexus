@@ -81,6 +81,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
         initialPreferences: PopupWorkspacePreferences,
         museChatModel: MuseChatModel,
         dshChatModel: DSHChatModel,
+        antigravityConversation: AntigravityConversation,
         localCalendarModel: LocalCalendarModel,
         weComCalendarModel: WeComCalendarModel,
         weComCLICalendarModel: WeComCLICalendarModel,
@@ -124,6 +125,7 @@ final class PopupWorkspaceSettingsWindowController: NSWindowController {
             model: model,
             museChatModel: museChatModel,
             dshChatModel: dshChatModel,
+            antigravityConversation: antigravityConversation,
             localCalendarModel: localCalendarModel,
             weComCalendarModel: weComCalendarModel,
             weComCLICalendarModel: weComCLICalendarModel,
@@ -239,6 +241,7 @@ private struct PopupWorkspaceSettingsView: View {
     @ObservedObject var model: PopupWorkspaceSettingsModel
     let museChatModel: MuseChatModel
     let dshChatModel: DSHChatModel
+    let antigravityConversation: AntigravityConversation
     let localCalendarModel: LocalCalendarModel
     let weComCalendarModel: WeComCalendarModel
     let weComCLICalendarModel: WeComCLICalendarModel
@@ -355,6 +358,12 @@ private struct PopupWorkspaceSettingsView: View {
                 preferences: model.preferences,
                 onChange: { enabled in updatePreferences { $0.setNaviComposerEnabled(enabled) } },
                 openPermissions: { model.selectedSection = .permissions }
+            )
+        case .antigravity:
+            AntigravitySettingsView(
+                conversation: antigravityConversation,
+                preferences: model.preferences,
+                onChange: { enabled in updatePreferences { $0.setAntigravityComposerEnabled(enabled) } }
             )
         case .workBuddy:
             workBuddySettingsSection

@@ -85,6 +85,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
     public var museComposerEnabled: Bool
     public private(set) var dshChatEnabled: Bool
     public var naviComposerEnabled: Bool
+    public private(set) var antigravityComposerEnabled: Bool
     public var workBuddyStatusEnabled: Bool
     public var tickTickTasksEnabled: Bool
     public var tickTickTaskRange: TickTickTaskRange
@@ -164,6 +165,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         self.museComposerEnabled = museComposerEnabled
         self.dshChatEnabled = dshChatEnabled
         self.naviComposerEnabled = naviComposerEnabled
+        self.antigravityComposerEnabled = false
         self.workBuddyStatusEnabled = workBuddyStatusEnabled
         self.tickTickTasksEnabled = tickTickTasksEnabled
         self.tickTickTaskRange = tickTickTaskRange
@@ -200,6 +202,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         case museComposerEnabled
         case dshChatEnabled
         case naviComposerEnabled
+        case antigravityComposerEnabled
         case workBuddyStatusEnabled
         case tickTickTasksEnabled
         case tickTickTaskRange
@@ -246,6 +249,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         museComposerEnabled = try container.decodeIfPresent(Bool.self, forKey: .museComposerEnabled) ?? false
         dshChatEnabled = try container.decodeIfPresent(Bool.self, forKey: .dshChatEnabled) ?? false
         naviComposerEnabled = try container.decodeIfPresent(Bool.self, forKey: .naviComposerEnabled) ?? false
+        antigravityComposerEnabled = try container.decodeIfPresent(Bool.self, forKey: .antigravityComposerEnabled) ?? false
         workBuddyStatusEnabled = try container.decodeIfPresent(Bool.self, forKey: .workBuddyStatusEnabled) ?? true
         tickTickTasksEnabled = try container.decode(Bool.self, forKey: .tickTickTasksEnabled)
         let storedTaskRange = try? container.decode(TickTickTaskRange.self, forKey: .tickTickTaskRange)
@@ -327,6 +331,7 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         try container.encode(museComposerEnabled, forKey: .museComposerEnabled)
         try container.encode(dshChatEnabled, forKey: .dshChatEnabled)
         try container.encode(naviComposerEnabled, forKey: .naviComposerEnabled)
+        try container.encode(antigravityComposerEnabled, forKey: .antigravityComposerEnabled)
         try container.encode(workBuddyStatusEnabled, forKey: .workBuddyStatusEnabled)
         try container.encode(tickTickTasksEnabled, forKey: .tickTickTasksEnabled)
         try container.encode(tickTickTaskRange, forKey: .tickTickTaskRange)
@@ -428,6 +433,13 @@ public struct PopupWorkspacePreferences: Codable, Equatable, Sendable {
         let visible = visibleConversationSources
         if enabled, !visible.contains(.dsh), let last = visible.last {
             moveConversation(.dsh, relativeTo: last, after: false)
+        }
+    }
+
+    public mutating func setAntigravityComposerEnabled(_ enabled: Bool) {
+        antigravityComposerEnabled = enabled
+        if enabled, !visibleConversationSources.contains(.antigravity), let last = visibleConversationSources.last {
+            moveConversation(.antigravity, relativeTo: last, after: false)
         }
     }
 

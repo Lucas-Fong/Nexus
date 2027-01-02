@@ -191,7 +191,7 @@ extension PopupWorkspacePreferences {
                 : "CodeBuddy 已隐藏，保留默认模型设置。"
         case .muse:
             return "已隐藏对话框。连接 Muse CLI 时会同时开启显示。"
-        case .dsh, .navi:
+        case .dsh, .navi, .antigravity:
             return "已隐藏对话入口。开启后将排入工作台前 \(Self.visibleConversationLimit) 位。"
         }
     }

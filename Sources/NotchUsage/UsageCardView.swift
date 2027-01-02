@@ -98,6 +98,8 @@ struct UsageCardView: View {
     @ObservedObject var dshConversation: ChatModelDispatchModel
     @ObservedObject var naviModel: ChatModelDispatchModel
     @ObservedObject var naviConversation: NaviConversation
+    @ObservedObject var antigravityModel: ChatModelDispatchModel
+    @ObservedObject var antigravityConversation: AntigravityConversation
     @ObservedObject var collectionStatusModel: CollectionStatusModel
     @ObservedObject var notionConnectionModel: NotionConnectionCardModel
     @ObservedObject var quickCaptureModel: QuickCaptureModel
@@ -124,6 +126,7 @@ struct UsageCardView: View {
     let onChooseChatAttachments: (WorkspaceTranscriptSource) -> Void
     let onOpenMuseSettings: () -> Void
     let onOpenNaviSettings: () -> Void
+    let onOpenAntigravitySettings: () -> Void
     let onOpenPermissionSettings: () -> Void
     let onActionTriggered: () -> Void
     let onComposerFocusChanged: (Bool) -> Void
@@ -141,6 +144,7 @@ struct UsageCardView: View {
     @FocusState private var museComposerFocused: Bool
     @State private var dshComposerFocused = false
     @State private var naviComposerFocused = false
+    @FocusState private var antigravityComposerFocused: Bool
 
     init(
         model: UsageCardModel,
@@ -151,6 +155,7 @@ struct UsageCardView: View {
         museChatModel: MuseChatModel = MuseChatModel(),
         dshChatModel: DSHChatModel = DSHChatModel(),
         naviConversation: NaviConversation = NaviConversation(),
+        antigravityConversation: AntigravityConversation = AntigravityConversation(),
         collectionStatusModel: CollectionStatusModel = CollectionStatusModel(),
         notionConnectionModel: NotionConnectionCardModel = NotionConnectionCardModel(),
         quickCaptureModel: QuickCaptureModel,
@@ -176,6 +181,7 @@ struct UsageCardView: View {
         onChooseChatAttachments: @escaping (WorkspaceTranscriptSource) -> Void = { _ in },
         onOpenMuseSettings: @escaping () -> Void = {},
         onOpenNaviSettings: @escaping () -> Void = {},
+        onOpenAntigravitySettings: @escaping () -> Void = {},
         onOpenPermissionSettings: @escaping () -> Void = {},
         onActionTriggered: @escaping () -> Void = {},
         onComposerFocusChanged: @escaping (Bool) -> Void = { _ in },
@@ -194,6 +200,8 @@ struct UsageCardView: View {
         self.dshConversation = dshChatModel.conversation
         self.naviConversation = naviConversation
         self.naviModel = naviConversation.model
+        self.antigravityConversation = antigravityConversation
+        self.antigravityModel = antigravityConversation.model
         self.collectionStatusModel = collectionStatusModel
         self.notionConnectionModel = notionConnectionModel
         self.quickCaptureModel = quickCaptureModel
@@ -219,6 +227,7 @@ struct UsageCardView: View {
         self.onChooseChatAttachments = onChooseChatAttachments
         self.onOpenMuseSettings = onOpenMuseSettings
         self.onOpenNaviSettings = onOpenNaviSettings
+        self.onOpenAntigravitySettings = onOpenAntigravitySettings
         self.onOpenPermissionSettings = onOpenPermissionSettings
         self.onActionTriggered = onActionTriggered
         self.onComposerFocusChanged = onComposerFocusChanged
@@ -354,6 +363,7 @@ struct UsageCardView: View {
         .onChange(of: dshConversation.isSending) { noteReplyCompletion($0, from: .dsh) }
         .onChange(of: museChatModel.isResponding) { noteReplyCompletion($0, from: .muse) }
         .onChange(of: naviModel.isSending) { noteReplyCompletion($0, from: .navi) }
+        .onChange(of: antigravityModel.isSending) { noteReplyCompletion($0, from: .antigravity) }
         .onChange(of: calendarEventsByProvider) { _ in calendarNow = .now }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { time in
             if preferences.calendarEnabled { calendarNow = time }
@@ -418,7 +428,8 @@ struct UsageCardView: View {
     }
 
     private var hasFocusedComposer: Bool {
-        composerFocused || codexComposerFocused || workBuddyComposerFocused || museComposerFocused || naviComposerFocused || dshComposerFocused
+        composerFocused || codexComposerFocused || workBuddyComposerFocused || museComposerFocused
+            || naviComposerFocused || dshComposerFocused || antigravityComposerFocused
     }
 
     private func workspaceHeader(_ section: WorkspaceCardSection) -> some View {
@@ -654,6 +665,7 @@ struct UsageCardView: View {
                 case .muse: museInput
                 case .dsh: dshComposer
                 case .navi: naviInput
+                case .antigravity: antigravityInput
                 }
             }
             .task(id: chatComposerFocusRequest) { await focusRequestedChatComposer(source) }
@@ -707,6 +719,17 @@ struct UsageCardView: View {
             connectionDetail = naviConversation.availability.message ?? "可使用本机 Navi 对话"
             replyDetail = naviModel.errorMessage ?? naviModel.activityMessage
             hasError = naviModel.errorMessage != nil
+        case .antigravity:
+            let summary = antigravityConversation.connection.summary
+            connection = switch summary.indicator {
+            case .connected: .ready
+            case .checking: .busy
+            case .warning: .warning
+            case .idle, .available: .unconfigured
+            }
+            connectionDetail = summary.detail
+            replyDetail = antigravityConversation.notice
+            hasError = antigravityModel.errorMessage != nil
         }
         return .init(
             connection: connection, connectionDetail: connectionDetail,
@@ -722,6 +745,7 @@ struct UsageCardView: View {
         case .muse: museChatModel.isResponding
         case .dsh: dshConversation.isSending
         case .navi: naviModel.isSending
+        case .antigravity: antigravityModel.isSending
         }
     }
 
@@ -732,6 +756,7 @@ struct UsageCardView: View {
         case .muse: !museChatModel.transcript.messages.isEmpty
         case .dsh: !dshConversation.turns.isEmpty
         case .navi: !naviModel.turns.isEmpty
+        case .antigravity: !antigravityModel.turns.isEmpty
         }
     }
 
@@ -748,6 +773,7 @@ struct UsageCardView: View {
         museComposerFocused = false
         dshComposerFocused = false
         naviComposerFocused = false
+        antigravityComposerFocused = false
         transcriptModel.selectedChat = source
         transcriptModel.unreadSources.remove(source)
         onTranscriptVisibilityChanged(showTranscript ? source : nil)
@@ -769,6 +795,7 @@ struct UsageCardView: View {
         case .muse: museComposerFocused = true
         case .dsh: dshComposerFocused = true
         case .navi: naviComposerFocused = true
+        case .antigravity: antigravityComposerFocused = true
         }
     }
 
@@ -792,7 +819,8 @@ struct UsageCardView: View {
                     "新对话", symbol: "square.and.pencil",
                     help: source == .muse ? "Muse 使用同一个主聊天" : "开始新对话"
                 ) { startNewChat(source) }
-                .disabled(source == .muse || isResponding(source) || (source == .dsh && dshChatModel.isOpeningDesktop))
+                .disabled(source == .muse || isResponding(source) || (source == .dsh && dshChatModel.isOpeningDesktop)
+                          || (source == .antigravity && !antigravityConversation.canCreateConversation))
 
                 chatContinueButton(source)
             }
@@ -832,6 +860,10 @@ struct UsageCardView: View {
         case .muse: return
         case .dsh: dshChatModel.reset()
         case .navi: naviConversation.newConversation()
+        case .antigravity:
+            antigravityConversation.newConversation()
+            onTranscriptVisibilityChanged(.antigravity)
+            return
         }
         if visibleTranscript == source { onTranscriptVisibilityChanged(nil) }
         chatComposerFocusRequest = source
@@ -884,6 +916,14 @@ struct UsageCardView: View {
                 help: "打开 Navi 桌面端的当前会话", action: openNaviDesktop
             )
             .disabled(naviModel.isSending)
+        case .antigravity:
+            if antigravityConversation.canContinueInDesktop {
+                chatToolbarButton("在 Antigravity 继续", symbol: "arrow.up.right.square",
+                                  help: "打开 Antigravity 中已确认的当前会话") {
+                    onTranscriptVisibilityChanged(.antigravity)
+                    antigravityConversation.continueInDesktop(onOpened: onActionTriggered)
+                }
+            }
         case .muse:
             chatToolbarButton(
                 "在 Muse 继续", symbol: "arrow.up.right.square",
@@ -902,11 +942,31 @@ struct UsageCardView: View {
 
         let naviNeedsPermission = source == .navi && naviConversation.availability == .authorizationRequired
 
-        if naviNeedsPermission || workBuddyRetry != nil || dshRetry {
+        if naviNeedsPermission || workBuddyRetry != nil || dshRetry || source == .antigravity {
             Menu {
                 if let workBuddyRetry { Button("重试") { _ = sendWorkBuddy(workBuddyRetry) } }
                 if dshRetry { Button("重试") { if dshChatModel.retry() { onTranscriptVisibilityChanged(.dsh) } } }
                 if naviNeedsPermission { Button("应用权限", action: onOpenPermissionSettings) }
+                if source == .antigravity {
+                    Button("Antigravity 设置", action: onOpenAntigravitySettings)
+                    if antigravityConversation.canCopyResumeCommand {
+                        Button("复制原会话命令", action: antigravityConversation.copyResumeCommand)
+                    }
+                    if antigravityConversation.canCopyCLIDiagnostic {
+                        Button("复制 CLI 诊断", action: antigravityConversation.copyCLIDiagnostic)
+                    }
+                    if antigravityConversation.needsReview {
+                        Divider()
+                        if antigravityConversation.reviewSessionID != nil {
+                            Button("已核对送达，继续原会话") { antigravityConversation.confirmDelivery(received: true) }
+                            if antigravityConversation.canMarkUndelivered {
+                                Button("已核对未送达，保留草稿") { antigravityConversation.confirmDelivery(received: false) }
+                            }
+                        } else {
+                            Button("已核对，结束本轮") { antigravityConversation.acknowledgeUnknownSession() }
+                        }
+                    }
+                }
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 11, weight: .medium))
@@ -1061,6 +1121,25 @@ struct UsageCardView: View {
         naviModel.errorMessage ?? naviConversation.availability.message ?? naviModel.activityMessage
     }
 
+    private var antigravityInput: some View {
+        ChatModelComposer(
+            model: antigravityModel,
+            isFocused: $antigravityComposerFocused,
+            onSend: { prompt in
+                guard antigravityConversation.send(prompt) else { return false }
+                onTranscriptVisibilityChanged(.antigravity)
+                return true
+            },
+            onStop: antigravityConversation.stop,
+            title: "Antigravity",
+            fontSize: preferences.fontSize(for: .antigravity),
+            inputPlaceholder: "给 Antigravity 发消息…",
+            unavailablePlaceholder: "检查本机 Antigravity CLI",
+            allowsSending: antigravityConversation.canSend
+        )
+        .accessibilityIdentifier("nexus-antigravity-composer")
+    }
+
     @ViewBuilder
     private func transcriptCard(_ source: WorkspaceTranscriptSource) -> some View {
         let fontSize = preferences.fontSize(for: source.fontApplication)
@@ -1077,14 +1156,20 @@ struct UsageCardView: View {
             )
             .id(source)
         } else {
-            let refreshReply: (() -> Void)? = source == .navi ? { naviConversation.refreshReply() } : nil
+            let refreshReply: (() -> Void)? = switch source {
+            case .navi: naviConversation.refreshReply
+            case .antigravity: antigravityConversation.refreshReply
+            default: nil
+            }
             let turns: [ChatModelTurn] = switch source {
             case .codex: codexDispatchModel.turns
             case .workBuddy: workBuddyConversation.turns
             case .muse: []
             case .dsh: dshConversation.turns
             case .navi: naviModel.turns
+            case .antigravity: antigravityModel.turns
             }
+            let notice = source == .antigravity ? antigravityConversation.notice : source == .navi ? naviNotice : nil
             ConversationTranscriptCard(
                 title: source.settingsSection.rawValue,
                 turns: turns,
@@ -1094,15 +1179,16 @@ struct UsageCardView: View {
                 background: cardBackground,
                 fontSize: fontSize,
                 selectsText: $transcriptModel.selectsText,
-                notice: source == .navi ? naviNotice : nil,
+                notice: notice,
                 onRefreshReply: refreshReply,
-                canRefreshReply: naviConversation.canRefreshReply,
+                canRefreshReply: source == .antigravity ? antigravityConversation.canRefreshReply : naviConversation.canRefreshReply,
                 onClose: { onTranscriptVisibilityChanged(nil) },
                 onFocusTranscript: {
                     codexComposerFocused = false
                     workBuddyComposerFocused = false
                     dshComposerFocused = false
                     naviComposerFocused = false
+                    antigravityComposerFocused = false
                 }
             )
             .id(source)
@@ -1172,7 +1258,7 @@ struct UsageCardView: View {
         case .codex: $codexDispatchModel.attachmentDraft
         case .dsh: $dshConversation.attachmentDraft
         case .navi: $naviModel.attachmentDraft
-        case .workBuddy, .muse: nil
+        case .workBuddy, .muse, .antigravity: nil
         }
     }
 

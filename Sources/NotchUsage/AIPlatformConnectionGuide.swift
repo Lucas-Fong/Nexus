@@ -123,6 +123,15 @@ struct AIPlatformConnectionGuide: View {
             Text("从团队的 Navi 分发渠道安装 macOS 桌面版。打开并登录 Navi，保持聊天主窗口打开。")
             Text("在 Nexus「公共设置 → 应用权限 → 辅助功能」中为 Nexus 授权。")
             Text("回到此页点击「检查连接」，再开启「在工作台显示 Navi」。")
+        case .antigravity:
+            Text("Nexus 使用已安装的 Antigravity CLI。先在终端打开 agy 并完成登录。")
+            TerminalCommand(command: "agy --help")
+            Text("点击「检查连接」检测本机命令。开启工作台入口后，发送一条消息即可验证对话。")
+            Text("发送结果待核对时，可从工作台的更多操作复制原会话命令，在终端确认送达情况。")
+            Text("排查回复识别问题时，可从更多操作复制 CLI 诊断。诊断包含事件字段、会话匹配状态和退出码。")
+            GuideLinks {
+                GuideLink(title: "Antigravity 官网", destination: URL(string: "https://antigravity.google/")!)
+            }
         default:
             EmptyView()
         }

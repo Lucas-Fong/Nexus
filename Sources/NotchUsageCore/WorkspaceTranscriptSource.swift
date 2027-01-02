@@ -4,6 +4,7 @@ public enum WorkspaceTranscriptSource: String, CaseIterable, Identifiable, Senda
     case muse
     case dsh
     case navi
+    case antigravity
 
     public var id: Self { self }
 
@@ -18,6 +19,7 @@ public enum WorkspaceTranscriptSource: String, CaseIterable, Identifiable, Senda
         case .muse: .muse
         case .dsh: .dsh
         case .navi: .navi
+        case .antigravity: .antigravity
         }
     }
 
@@ -28,6 +30,7 @@ public enum WorkspaceTranscriptSource: String, CaseIterable, Identifiable, Senda
         case .muse: preferences.museComposerEnabled
         case .dsh: preferences.dshChatEnabled
         case .navi: preferences.naviComposerEnabled
+        case .antigravity: preferences.antigravityComposerEnabled
         }
     }
 }
